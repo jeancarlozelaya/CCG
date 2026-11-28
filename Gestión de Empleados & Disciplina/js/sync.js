@@ -156,6 +156,9 @@ const PB_SYNC = {
             fd.append('accion', item.accion);
             fd.append('codigo', item.payload.codigo);
             fd.append('estado', item.payload.estado);
+            if (item.payload.motivoRechazo !== undefined) {
+                fd.append('motivoRechazo', item.payload.motivoRechazo);
+            }
 
             const res = await fetch(PERMISOS_GESTION_URL, { method: 'POST', body: fd });
             const text = await res.text();

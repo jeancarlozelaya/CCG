@@ -709,7 +709,9 @@
     // LIMPIAR SUFIJO "(contenido)" DEL NOMBRE
     // =========================================================================
     function limpiarNombreArchivo(nombreArchivo) {
-        let nombre = nombreArchivo.replace(/\.pdf$/i, '').replace(/_/g, ' ').trim();
+        let nombre = normalizarNombreArchivo(nombreArchivo)
+            .replace(/\.pdf$/i, '')
+            .trim();
 
         let anterior;
         do {
@@ -724,7 +726,7 @@
     // PARSEAR NOMBRE
     // =========================================================================
     function parsearNombreArchivo(nombreArchivo) {
-        const nombreNormalizado = nombreArchivo.replace(/_/g, ' ');
+        const nombreNormalizado = normalizarNombreArchivo(nombreArchivo);
         const nombre = limpiarNombreArchivo(nombreNormalizado);
         const problemas = [];
 
@@ -882,9 +884,9 @@
         let conProblemas = 0;
 
         for (const file of archivosValidos) {
-            const nombreNormalizado = file.name.replace(/_/g, ' ');
-            const existe = archivosPendientes.some(a => a.nombreOriginal.replace(/_/g, ' ') === nombreNormalizado) ||
-                          archivosSubidos.some(a => a.nombreOriginal.replace(/_/g, ' ') === nombreNormalizado);
+            const nombreNormalizado = normalizarNombreArchivo(file.name);
+            const existe = archivosPendientes.some(a => normalizarNombreArchivo(a.nombreOriginal) === nombreNormalizado) ||
+                          archivosSubidos.some(a => normalizarNombreArchivo(a.nombreOriginal) === nombreNormalizado);
             if (existe) continue;
 
             try {
@@ -1394,7 +1396,7 @@
             }
 
             try {
-                const nombreFinal = (archivo.nombreLimpio || archivo.nombreOriginal || '').replace(/_/g, ' ');
+                const nombreFinal = normalizarNombreArchivo(archivo.nombreLimpio || archivo.nombreOriginal || '');
 
                 const requestData = {
                     reporteId: archivo.reporteId,
@@ -1513,8 +1515,9 @@
                 archivosSubidos = parsed.filter(a => a.subido);
                 archivosPendientes.forEach(a => {
                     if (!a.reporteId) a.reporteId = generarReporteId();
-                    if (a.nombreOriginal && a.nombreOriginal.includes('_')) {
-                        a.nombreOriginal = a.nombreOriginal.replace(/_/g, ' ');
+                    const nombreNorm = normalizarNombreArchivo(a.nombreOriginal);
+                    if (a.nombreOriginal && a.nombreOriginal !== nombreNorm) {
+                        a.nombreOriginal = nombreNorm;
                         if (!a.nombreLimpio) {
                             const parseo = parsearNombreArchivo(a.nombreOriginal);
                             Object.assign(a, parseo.datos);
@@ -1690,6 +1693,15 @@
             $('#pdfViewerTitulo').text('Visualizador de PDF');
         });
     });
+
+    function normalizarNombreArchivo(nombreArchivo) {
+        if (!nombreArchivo) return '';
+        return nombreArchivo
+            .replace(/\bTorre[_\s]+#?[_\s]*(\d+)\b/gi, 'Torre #$1')
+            .replace(/Ba[_ ]os[_ ]P[_ ]blicos/gi, 'Baños Públicos')
+            .replace(/Sin[_ ]n[_ ]mero/gi, 'Sin número')
+            .replace(/_/g, ' ');
+    }
 
 </script>
 </body>

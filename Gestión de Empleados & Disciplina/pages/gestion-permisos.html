@@ -38,6 +38,7 @@
         .permiso-detalle-item { background: #f8f9fa; border-radius: 8px; padding: 6px 12px; display: inline-block; font-size: 0.8rem; color: #495057; margin-right: 5px; margin-top: 4px; }
         .permiso-detalle-item i { margin-right: 5px; color: #6c757d; }
         .permiso-motivo-box { background: #f8f9fa; border-radius: 8px; padding: 12px 16px; border-left: 4px solid #3498db; margin-top: 10px; }
+        .permiso-rechazo-box { background: #fdf2f2; border-radius: 8px; padding: 12px 16px; border-left: 4px solid #e74c3c; margin-top: 10px; }
         .permiso-evidencias { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 
         .estado-pendiente-bg { background: #fff3cd; color: #856404; border-color: #ffc107; }
@@ -147,7 +148,18 @@
                     await cargarPermisos(false);
                 };
             }
+
+            window.addEventListener('message', async (event) => {
+                if (event.data && event.data.tipo === 'PB_DB_EVENT') {
+                    await cargarDatosBase();
+                    await cargarPermisos(false);
+                }
+            });
         });
+
+        function escaparHtml(texto) {
+            return $('<div>').text(texto || '').html().replace(/\n/g, '<br>');
+        }
 
         async function cargarDatosBase() {
             datos = await PB_DB.obtenerDatosPrincipales();
@@ -233,7 +245,8 @@
                 filtrados = filtrados.filter(p =>
                     (p.colaborador && p.colaborador.toLowerCase().includes(textoBusqueda)) ||
                     (p.codigo && p.codigo.toLowerCase().includes(textoBusqueda)) ||
-                    (p.motivo && p.motivo.toLowerCase().includes(textoBusqueda))
+                    (p.motivo && p.motivo.toLowerCase().includes(textoBusqueda)) ||
+                    (p.motivoRechazo && p.motivoRechazo.toLowerCase().includes(textoBusqueda))
                 );
             }
             mostrarPermisosFiltrados(filtrados);
@@ -299,6 +312,15 @@
                     ? `<span class="badge-offline-pending"><i class="fas fa-clock me-1"></i>Pendiente Sync</span>`
                     : '';
 
+                const motivoRechazoHtml = (permiso.estado === 'Rechazado' && permiso.motivoRechazo && String(permiso.motivoRechazo).trim())
+                    ? `<div class="permiso-rechazo-box">
+                           <strong style="font-size: 0.85rem; color: #922b21;">
+                               <i class="fas fa-ban me-1"></i>Motivo del rechazo:
+                           </strong>
+                           <p class="mb-0" style="font-size: 0.9rem; color: #721c24; margin-top: 4px;">${escaparHtml(permiso.motivoRechazo)}</p>
+                       </div>`
+                    : '';
+
                 html += `
                     <div class="permiso-card-modern">
                         <div class="card-header-modern">
@@ -349,8 +371,9 @@
                                     </div>
                                     <div class="permiso-motivo-box" style="margin-top: 10px;">
                                         <strong style="font-size: 0.85rem; color: #2c3e50;">Motivo:</strong>
-                                        <p class="mb-0" style="font-size: 0.9rem; color: #495057; margin-top: 4px;">${permiso.motivo}</p>
+                                        <p class="mb-0" style="font-size: 0.9rem; color: #495057; margin-top: 4px;">${escaparHtml(permiso.motivo)}</p>
                                     </div>
+                                    ${motivoRechazoHtml}
                                     ${fotosHtml}
                                 </div>
                             </div>
@@ -371,35 +394,61 @@
             const solicitud = solicitudesPermisos.find(p => p.codigo === codigo);
             const nombreColaborador = solicitud ? solicitud.colaborador : 'el colaborador';
             const estadoActual = solicitud ? solicitud.estado : 'desconocido';
+            const esRechazo = nuevoEstado === 'Rechazado';
+            const motivoPrevio = (solicitud && solicitud.motivoRechazo) ? solicitud.motivoRechazo : '';
+
+            const campoRechazoHtml = esRechazo ? `
+                <div class="mt-3">
+                    <label for="motivo-rechazo-input" class="form-label fw-bold text-danger" style="font-size: 0.9rem;">
+                        <i class="fas fa-comment-slash me-1"></i>Motivo del rechazo *
+                    </label>
+                    <textarea id="motivo-rechazo-input" class="form-control" rows="3" placeholder="Explique brevemente por qué se rechaza el permiso...">${$('<div>').text(motivoPrevio).html()}</textarea>
+                </div>` : '';
 
             Swal.fire({
-                title: 'Cambiar estado de solicitud',
+                title: esRechazo ? 'Rechazar solicitud de permiso' : 'Cambiar estado de solicitud',
                 html: `
                     <div style="text-align: left; padding: 5px 0;">
                         <p><strong>Solicitud:</strong> ${codigo}</p>
                         <p><strong>Colaborador:</strong> ${nombreColaborador}</p>
                         <p><strong>Estado actual:</strong> <span class="badge bg-${estadoActual === 'Pendiente' ? 'warning' : (estadoActual === 'Aprobado' ? 'success' : 'danger')}">${estadoActual}</span></p>
                         <p><strong>Nuevo estado:</strong> <span class="badge" style="background: ${coloresEstados[nuevoEstado]}; color: white;">${nombresEstados[nuevoEstado]}</span></p>
+                        ${campoRechazoHtml}
                         <p style="font-size: 0.85rem; color: #7f8c8d; margin-top: 8px;">Se guardará localmente y quedará pendiente de sincronizar desde la pantalla principal.</p>
                     </div>`,
-                icon: 'question',
+                icon: esRechazo ? 'warning' : 'question',
                 showCancelButton: true,
                 confirmButtonText: `Sí, cambiar a ${nombresEstados[nuevoEstado]}`,
                 cancelButtonText: 'Cancelar',
-                confirmButtonColor: coloresEstados[nuevoEstado]
+                confirmButtonColor: coloresEstados[nuevoEstado],
+                preConfirm: () => {
+                    if (!esRechazo) return '';
+                    const el = document.getElementById('motivo-rechazo-input');
+                    const motivo = el ? el.value.trim() : '';
+                    if (!motivo) {
+                        Swal.showValidationMessage('Debes ingresar el motivo del rechazo.');
+                        return false;
+                    }
+                    return motivo;
+                }
             }).then(async (result) => {
                 if (!result.isConfirmed) return;
 
+                const motivoRechazo = esRechazo ? String(result.value || '').trim() : '';
+                const detallePendiente = esRechazo
+                    ? `${nombreColaborador} — Motivo: ${motivoRechazo}`
+                    : nombreColaborador;
+
                 await PB_DB.agregarPendiente({
                     titulo: `Permiso #${codigo} → ${nuevoEstado}`,
-                    detalle: nombreColaborador,
+                    detalle: detallePendiente,
                     destino: 'permisos',
                     accion: 'actualizarEstado',
-                    payload: { codigo, estado: nuevoEstado }
+                    payload: { codigo, estado: nuevoEstado, motivoRechazo }
                 });
 
                 solicitudesPermisos = solicitudesPermisos.map(p =>
-                    p.codigo === codigo ? { ...p, estado: nuevoEstado, _pendienteSync: true } : p
+                    p.codigo === codigo ? { ...p, estado: nuevoEstado, motivoRechazo, _pendienteSync: true } : p
                 );
                 await PB_DB.guardarCache('permisos', solicitudesPermisos);
                 PB_DB.notificarCambio('permisos_actualizado');
@@ -413,8 +462,9 @@
                     html: `<p>La solicitud <strong>${codigo}</strong> cambió localmente a:</p>
                            <span class="badge" style="background:${coloresEstados[nuevoEstado]};color:#fff;font-size:1.1rem;padding:8px 18px;">
                                <i class="fas ${iconosEstados[nuevoEstado]} me-2"></i>${nombresEstados[nuevoEstado]}
-                           </span>`,
-                    timer: 2000
+                           </span>
+                           ${esRechazo ? `<p class="small text-muted mt-2 mb-0"><strong>Motivo:</strong> ${escaparHtml(motivoRechazo)}</p>` : ''}`,
+                    timer: 2200
                 });
             });
         }
@@ -604,7 +654,7 @@
                 : '<div style="max-height:350px;overflow-y:auto;text-align:left;">' + historialAusencias.map(a => `<div class="p-2 mb-1 bg-light rounded border-start border-4 border-warning"><span class="badge bg-warning text-dark me-1">${a.motivo}</span><strong>${formatearFecha(a.fecha)}</strong> (${a.diasIncapacidad || 1}d) ${a.observaciones ? `<div class="small text-muted">${a.observaciones}</div>` : ''}</div>`).join('') + '</div>';
             const genDisc = () => !historialDisciplina.length
                 ? `<div class="text-center py-5"><i class="fas fa-check-circle fa-2x text-success mb-2"></i><h6>Sin Disciplina</h6></div>`
-                : '<div style="max-height:350px;overflow-y:auto;text-align:left;">' + historialDisciplina.map(d => `<div class="p-2 mb-1 bg-light rounded border-start border-4 border-danger"><span class="badge bg-danger me-1">${formatearFecha(d.fechaFalta)}</span><div class="small mt-1">${d.descripcionFaltas}</div></div>`).join('') + '</div>';
+                : '<div style="max-height:350px;overflow-y:auto;text-align:left;">' + historialDisciplina.map(d => `<div class="p-2 mb-1 bg-light rounded border-start border-4 border-danger"><span class="badge bg-danger me-1">${formatearFecha(d.fechaFalta)}</span><div class="small mt-1">${d.motivo || d.descripcionFaltas}</div></div>`).join('') + '</div>';
             const genEval = () => !historialEvaluaciones.length
                 ? `<div class="text-center py-5"><i class="fas fa-chart-line fa-2x text-success mb-2"></i><h6>Sin Evaluaciones</h6></div>`
                 : `<div class="chart-container" style="height:140px;"><canvas id="graficoProgresoCompleto"></canvas></div>` + historialEvaluaciones.map(e => `<div class="p-2 mb-1 bg-light rounded d-flex justify-content-between small"><span>${formatearFecha(e.fechaEvaluacion)}</span><strong>${e.notaFinal}</strong></div>`).join('');

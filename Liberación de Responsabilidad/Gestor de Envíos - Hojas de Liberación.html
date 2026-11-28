@@ -709,7 +709,7 @@
     // LIMPIAR SUFIJO "(contenido)" DEL NOMBRE
     // =========================================================================
     function limpiarNombreArchivo(nombreArchivo) {
-        let nombre = nombreArchivo.replace(/\.pdf$/i, '').trim();
+        let nombre = nombreArchivo.replace(/\.pdf$/i, '').replace(/_/g, ' ').trim();
 
         let anterior;
         do {
@@ -724,7 +724,8 @@
     // PARSEAR NOMBRE
     // =========================================================================
     function parsearNombreArchivo(nombreArchivo) {
-        const nombre = limpiarNombreArchivo(nombreArchivo);
+        const nombreNormalizado = nombreArchivo.replace(/_/g, ' ');
+        const nombre = limpiarNombreArchivo(nombreNormalizado);
         const problemas = [];
 
         const datos = {
@@ -733,7 +734,7 @@
             nivel: '',
             ubicacion: '',
             numeroOficina: '',
-            nombreOriginal: nombreArchivo
+            nombreOriginal: nombreNormalizado
         };
 
         const fechaMatch = nombre.match(/^(\d{2})-(\d{2})-(\d{4})(?:\s|$)/);
@@ -744,10 +745,11 @@
             const mes = parseInt(fechaMatch[2]);
             const anio = parseInt(fechaMatch[3]);
             const fechaObj = new Date(anio, mes - 1, dia);
+            const fechaTexto = `${fechaMatch[1]}-${fechaMatch[2]}-${fechaMatch[3]}`;
             if (fechaObj.getFullYear() !== anio || fechaObj.getMonth() !== mes - 1 || fechaObj.getDate() !== dia) {
-                problemas.push(`Fecha inválida: "${fechaMatch[0]}"`);
+                problemas.push(`Fecha inválida: "${fechaTexto}"`);
             } else {
-                datos.fecha = fechaMatch[0];
+                datos.fecha = fechaTexto;
             }
         }
 
@@ -880,13 +882,14 @@
         let conProblemas = 0;
 
         for (const file of archivosValidos) {
-            const existe = archivosPendientes.some(a => a.nombreOriginal === file.name) ||
-                          archivosSubidos.some(a => a.nombreOriginal === file.name);
+            const nombreNormalizado = file.name.replace(/_/g, ' ');
+            const existe = archivosPendientes.some(a => a.nombreOriginal.replace(/_/g, ' ') === nombreNormalizado) ||
+                          archivosSubidos.some(a => a.nombreOriginal.replace(/_/g, ' ') === nombreNormalizado);
             if (existe) continue;
 
             try {
                 const base64 = await leerArchivoComoBase64(file);
-                const parseo = parsearNombreArchivo(file.name);
+                const parseo = parsearNombreArchivo(nombreNormalizado);
 
                 archivosPendientes.push({
                     id: Date.now() + Math.random(),
@@ -1391,6 +1394,8 @@
             }
 
             try {
+                const nombreFinal = (archivo.nombreLimpio || archivo.nombreOriginal || '').replace(/_/g, ' ');
+
                 const requestData = {
                     reporteId: archivo.reporteId,
                     tipoActividad: TIPO_ACTIVIDAD,
@@ -1399,7 +1404,7 @@
                     ubicacion: archivo.ubicacion || '',
                     numeroOficina: archivo.numeroOficina || '',
                     fecha: archivo.fecha || new Date().toISOString().split('T')[0],
-                    nombreArchivo: archivo.nombreOriginal,
+                    nombreArchivo: nombreFinal,
                     pdfBase64: archivo.base64
                 };
 
@@ -1410,7 +1415,7 @@
                     body: JSON.stringify(requestData)
                 });
 
-                const subido = { ...archivo, subido: true, subidoEn: new Date().toISOString() };
+                const subido = { ...archivo, nombreOriginal: nombreFinal, subido: true, subidoEn: new Date().toISOString() };
                 archivosSubidos.push(subido);
                 archivosPendientes.splice(index, 1);
                 exitos++;
@@ -1508,7 +1513,15 @@
                 archivosSubidos = parsed.filter(a => a.subido);
                 archivosPendientes.forEach(a => {
                     if (!a.reporteId) a.reporteId = generarReporteId();
-                    if (a.valido === undefined) {
+                    if (a.nombreOriginal && a.nombreOriginal.includes('_')) {
+                        a.nombreOriginal = a.nombreOriginal.replace(/_/g, ' ');
+                        if (!a.nombreLimpio) {
+                            const parseo = parsearNombreArchivo(a.nombreOriginal);
+                            Object.assign(a, parseo.datos);
+                            a.valido = parseo.valido;
+                            a.problemas = parseo.problemas;
+                        }
+                    } else if (a.valido === undefined) {
                         const parseo = parsearNombreArchivo(a.nombreOriginal);
                         a.valido = parseo.valido;
                         a.problemas = parseo.problemas;

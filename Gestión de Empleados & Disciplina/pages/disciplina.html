@@ -90,8 +90,7 @@
                                 <th>Fecha de la Falta</th>
                                 <th>Nombre</th>
                                 <th>Identidad</th>
-                                <th>Faltas Cometidas</th>
-                                <th>Observaciones</th>
+                                <th>Motivo</th>
                                 <th class="col-acciones-disciplina">Acciones</th>
                             </tr>
                         </thead>
@@ -185,6 +184,12 @@
             });
 
             if (syncChannel) syncChannel.onmessage = () => cargarYRenderizar(false);
+
+            window.addEventListener('message', (event) => {
+                if (event.data && event.data.tipo === 'PB_DB_EVENT') {
+                    cargarYRenderizar(false);
+                }
+            });
         });
 
         function aplicarEstadoAdmin() {
@@ -217,7 +222,7 @@
             const meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
             meses.forEach((m, i) => fMes.append(`<option value="${i}">${m}</option>`));
 
-            const anos = [...new Set(disciplina.map(d => d.fechaFalta ? new Date(d.fechaFalta).getFullYear() : null).filter(Boolean))];
+            const anos = [...new Set(disciplina.map(d => d.fechaFalta ? new Date(d.fechaFalta + 'T00:00:00').getFullYear() : null).filter(Boolean))];
             const act = new Date().getFullYear();
             if (!anos.includes(act)) anos.push(act);
             anos.sort((a, b) => b - a).forEach(a => fAno.append(`<option value="${a}">${a}</option>`));
@@ -237,7 +242,7 @@
             const periodos = [{ id: 'mes', meses: 0 }, { id: '3meses', meses: 3 }, { id: '6meses', meses: 6 }, { id: '12meses', meses: 12 }];
             periodos.forEach(p => {
                 const fechaInicio = p.meses === 0 ? new Date(hoy.getFullYear(), hoy.getMonth(), 1) : new Date(hoy.getFullYear(), hoy.getMonth() - p.meses, 1);
-                const accionesPeriodo = disciplina.filter(d => new Date(d.fechaFalta) >= fechaInicio).length;
+                const accionesPeriodo = disciplina.filter(d => new Date(d.fechaFalta + 'T00:00:00') >= fechaInicio).length;
                 const porcentaje = totalActivos > 0 ? ((accionesPeriodo / totalActivos) * 100).toFixed(2) : '0.00';
                 $(`#disciplina-${p.id}`).text(porcentaje + '%');
             });
@@ -378,13 +383,17 @@
             renderizarPaginaDisciplina();
         }
 
+        function escaparHtmlTexto(texto) {
+            return $('<div>').text(texto || '').html().replace(/\n/g, '<br>');
+        }
+
         function renderizarPaginaDisciplina() {
             const esAdmin = isAdminMode();
             const tablaDisciplina = $('#tabla-disciplina').empty();
             const total = disciplinaFiltrada.length;
 
             if (total === 0) {
-                tablaDisciplina.append(`<tr><td colspan="${esAdmin ? 6 : 5}" class="text-center">No hay registros de disciplina para el filtro seleccionado.</td></tr>`);
+                tablaDisciplina.append(`<tr><td colspan="${esAdmin ? 5 : 4}" class="text-center">No hay registros de disciplina para el filtro seleccionado.</td></tr>`);
                 $('#info-paginacion-disciplina').text('0 registros');
                 $('#paginacion-disciplina').empty();
                 return;
@@ -399,7 +408,7 @@
             const items = disciplinaFiltrada.slice(inicioIdx, finIdx);
 
             items.forEach((registro) => {
-                const faltasLista = (registro.descripcionFaltas || '').split('; ').map(falta => `<li>${falta}</li>`).join('');
+                const motivoTexto = registro.motivo || registro.descripcionFaltas || '';
                 const tdAcciones = esAdmin
                     ? `<td style="white-space: nowrap;">
                             <button class="btn btn-danger btn-sm btn-action btn-delete-disciplina"
@@ -414,10 +423,9 @@
                 tablaDisciplina.append(`
                     <tr>
                         <td>${formatearFecha(registro.fechaFalta)}</td>
-                        <td>${registro.nombre}</td>
-                        <td>${registro.identidad}</td>
-                        <td><ul>${faltasLista}</ul></td>
-                        <td>${registro.observaciones || ''}</td>
+                        <td>${escaparHtmlTexto(registro.nombre)}</td>
+                        <td>${escaparHtmlTexto(registro.identidad)}</td>
+                        <td>${escaparHtmlTexto(motivoTexto)}</td>
                         ${tdAcciones}
                     </tr>`);
             });
@@ -499,7 +507,7 @@
             });
         }
 
-        // ==================== RESUMEN Y DETALLE DE DISCIPLINA (DISEÑO ORIGINAL) ====================
+        // ==================== RESUMEN Y DETALLE DE DISCIPLINA ====================
         function mostrarResumenDisciplina() {
             if (disciplina.length === 0) {
                 Swal.fire('Sin Datos', 'No hay acciones disciplinarias registradas para mostrar un resumen.', 'info');
@@ -588,13 +596,11 @@
             let historialHtml = '<div style="max-height: 300px; overflow-y: auto; text-align: left; padding: 10px; background-color: #f8f9fa; border-radius: 5px;">';
             if (historial.length > 0) {
                 historial.forEach((reg, index) => {
+                    const motivoTexto = reg.motivo || reg.descripcionFaltas || 'Sin motivo especificado';
                     historialHtml += `
                         <div class="mb-2">
                             <strong>${formatearFecha(reg.fechaFalta)}:</strong>
-                            <ul class="mb-1 mt-1">
-                                ${reg.descripcionFaltas.split('; ').map(f => `<li>${f}</li>`).join('')}
-                            </ul>
-                            ${reg.observaciones ? `<small class="d-block text-muted"><em>Observación: ${reg.observaciones}</em></small>` : ''}
+                            <p class="mb-1 mt-1">${escaparHtmlTexto(motivoTexto)}</p>
                         </div>
                         ${index < historial.length - 1 ? '<hr class="my-2">' : ''}`;
                 });

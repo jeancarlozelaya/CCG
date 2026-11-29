@@ -480,7 +480,7 @@
             });
         }
 
-        // ==================== VISOR DE FOTOS PANTALLA COMPLETA CON ZOOM Y GALERÍA ====================
+        // ==================== VISOR DE FOTOS PANTALLA COMPLETA CON ZOOM, GIRO Y GALERÍA ====================
         function verFotoPermiso(codigo, indice = 0) {
             const permiso = solicitudesPermisos.find(p => p.codigo === codigo);
             if (!permiso || !permiso.fotos) return;
@@ -1163,7 +1163,7 @@
             }, 500);
         }
 
-        // ==================== HISTORIAL COMPLETO AL HACER CLIC EN AVATAR (IGUAL A PERSONAL ACTIVO / EGRESADOS) ====================
+        // ==================== HISTORIAL COMPLETO AL HACER CLIC EN AVATAR (CON PESTAÑA PERMISOS APROBADOS) ====================
         function abrirHistorialColaborador(identidad) {
             if (!identidad) return Swal.fire('Error', 'No se pudo identificar al colaborador.', 'error');
             let colaborador = colaboradoresActivos.find(c => c.identidad === identidad);
@@ -1175,6 +1175,9 @@
             if (!colaborador) return Swal.fire('Error', 'No se encontró información del colaborador.', 'error');
 
             const historialAusencias = ausencias.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
+            const historialPermisos = (solicitudesPermisos || [])
+                .filter(p => p.identidad === identidad && p.estado === 'Aprobado')
+                .sort((a, b) => new Date(b.fechaPermiso || b.fechaSolicitud) - new Date(a.fechaPermiso || a.fechaSolicitud));
             const historialDisciplina = disciplina.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
             const historialEvaluaciones = evaluaciones.filter(d => d.identidad === identidad).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
             const historialIncidentes = incidentes.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
@@ -1216,6 +1219,37 @@
                                 <span style="font-weight: 600; color: #2c3e50; font-size: 0.85rem;">${formatearFecha(a.fecha)}${fechaFin}</span>
                                 <span class="badge bg-secondary ms-1" style="font-size: 0.65rem;">${a.diasIncapacidad || 1} día(s)</span>
                                 ${a.observaciones ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #7f8c8d;"><i class="fas fa-comment me-1"></i>${a.observaciones}</div>` : ''}
+                            </div>
+                        </div>`;
+                });
+                html += '</div>';
+                return html;
+            }
+
+            function generarContenidoPermisos() {
+                if (historialPermisos.length === 0) {
+                    return `
+                        <div class="text-center py-5">
+                            <div style="width: 60px; height: 60px; background: rgba(46, 204, 113, 0.1); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;">
+                                <i class="fas fa-file-alt" style="font-size: 28px; color: #2ecc71;"></i>
+                            </div>
+                            <h6 style="color: #2c3e50; font-weight: 600; margin: 0; font-size: 0.95rem;">Sin Permisos Aprobados</h6>
+                            <p style="color: #95a5a6; font-size: 0.8rem; margin: 4px 0 0;">No hay permisos aprobados registrados</p>
+                        </div>`;
+                }
+                let html = '<div style="max-height: 350px; overflow-y: auto; padding-right: 5px; text-align: left;">';
+                historialPermisos.forEach((p, index) => {
+                    const detalle = p.tipoPermiso === 'dias'
+                        ? `${p.cantidadDias || 1} día(s)`
+                        : (p.horasPermiso || 'Horas');
+                    html += `
+                        <div style="background: ${index % 2 === 0 ? '#f8f9fa' : 'white'}; border-radius: 8px; padding: 10px 12px; margin-bottom: 5px; border-left: 4px solid #2ecc71;">
+                            <div>
+                                <span class="badge bg-success me-1" style="font-size: 0.7rem;">Aprobado</span>
+                                <span class="badge bg-secondary me-1" style="font-size: 0.65rem;">#${escaparHtml(p.codigo)}</span>
+                                <span style="font-weight: 600; color: #2c3e50; font-size: 0.85rem;">${formatearFecha(p.fechaPermiso)}</span>
+                                <span class="badge bg-info text-dark ms-1" style="font-size: 0.65rem;">${escaparHtml(detalle)}</span>
+                                ${p.motivo ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #555;"><i class="fas fa-comment me-1 text-muted"></i>${escaparHtml(p.motivo)}</div>` : ''}
                             </div>
                         </div>`;
                 });
@@ -1332,6 +1366,7 @@
             }
 
             const totalAusencias = historialAusencias.length;
+            const totalPermisos = historialPermisos.length;
             const totalDisciplina = historialDisciplina.length;
             const totalEvaluaciones = historialEvaluaciones.length;
             const totalIncidentes = historialIncidentes.length;
@@ -1400,6 +1435,13 @@
                             </button>
                         </li>
                         <li class="nav-item" role="presentation" style="flex: 0 0 auto;">
+                            <button class="nav-link" id="tab-permisos" data-bs-toggle="tab" data-bs-target="#content-permisos" type="button" role="tab"
+                                    style="border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 0.75rem; transition: all 0.3s; white-space: nowrap;">
+                                <i class="fas fa-file-alt me-1"></i>Permisos
+                                <span class="badge ${totalPermisos > 0 ? 'bg-success' : 'bg-secondary'}" style="margin-left: 3px; font-size: 0.6rem;">${totalPermisos}</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation" style="flex: 0 0 auto;">
                             <button class="nav-link" id="tab-disciplina" data-bs-toggle="tab" data-bs-target="#content-disciplina" type="button" role="tab"
                                     style="border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 0.75rem; transition: all 0.3s; white-space: nowrap;">
                                 <i class="fas fa-gavel me-1"></i>Disciplina
@@ -1424,6 +1466,7 @@
 
                     <div class="tab-content" style="background: white; border-radius: 10px; padding: 5px;">
                         <div class="tab-pane fade show active" id="content-ausencias" role="tabpanel">${generarContenidoAusencias()}</div>
+                        <div class="tab-pane fade" id="content-permisos" role="tabpanel">${generarContenidoPermisos()}</div>
                         <div class="tab-pane fade" id="content-disciplina" role="tabpanel">${generarContenidoDisciplina()}</div>
                         <div class="tab-pane fade" id="content-evaluaciones" role="tabpanel">${generarContenidoEvaluaciones()}</div>
                         <div class="tab-pane fade" id="content-incidentes" role="tabpanel">${generarContenidoIncidentes()}</div>
@@ -1445,14 +1488,14 @@
                 didOpen: () => {
                     if (historialEvaluaciones.length > 0) {
                         const ctx = document.getElementById('graficoProgresoCompleto').getContext('2d');
-                        const ordenadas = [...historialEvaluaciones].sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
+                        const ord = [...historialEvaluaciones].sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
                         new Chart(ctx, {
                             type: 'line',
                             data: {
-                                labels: ordenadas.map(e => formatearFecha(e.fechaEvaluacion)),
+                                labels: ord.map(e => formatearFecha(e.fechaEvaluacion)),
                                 datasets: [{
                                     label: 'Nota Final',
-                                    data: ordenadas.map(e => parseFloat(e.notaFinal)),
+                                    data: ord.map(e => parseFloat(e.notaFinal)),
                                     borderColor: '#3498db',
                                     backgroundColor: 'rgba(52, 152, 219, 0.15)',
                                     fill: true,
@@ -1479,9 +1522,9 @@
                         });
                     }
 
-                    const style = document.createElement('style');
-                    style.id = styleId;
-                    style.textContent = `
+                    const s = document.createElement('style');
+                    s.id = styleId;
+                    s.textContent = `
                         #historialTabs .nav-link { color: #7f8c8d; background: transparent; }
                         #historialTabs .nav-link:hover { color: #2c3e50; background: rgba(52, 152, 219, 0.05); }
                         #historialTabs .nav-link.active { color: #2c3e50; background: white; box-shadow: 0 2px 8px rgba(0,0,0,0.08); border-bottom: none; }
@@ -1494,7 +1537,7 @@
                             #historialTabs .nav-link { font-size: 0.65rem !important; padding: 4px 8px !important; }
                         }
                     `;
-                    document.head.appendChild(style);
+                    document.head.appendChild(s);
                 },
                 willClose: () => {
                     const el = document.getElementById(styleId);

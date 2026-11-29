@@ -11,7 +11,38 @@
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-        /* ==================== ENCABEZADO STICKY ==================== */
+        /* ==================== ENCABEZADO Y PESTAÑAS INMOVILIZADOS ==================== */
+        .pb-sticky-header {
+            position: sticky;
+            top: 0;
+            z-index: 1001;
+        }
+        .pb-tabs-card {
+            position: sticky;
+            top: var(--pb-header-height, 70px);
+            z-index: 1000;
+            margin-bottom: 0 !important;
+            border-radius: 12px 12px 0 0 !important;
+            background-color: white;
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+            border-bottom: 1px solid #dee2e6;
+            transition: border-radius 0.15s ease;
+        }
+        .pb-tabs-card.is-stuck {
+            border-radius: 0 !important;
+        }
+        .pb-tabs-card .nav-tabs {
+            border-bottom: none;
+        }
+        .pb-body-card {
+            border-radius: 0 0 12px 12px !important;
+            margin-top: 0;
+        }
+        .pb-body-card .tab-content {
+            border-radius: 0 0 12px 12px;
+        }
+
+        /* ==================== ENCABEZADO ==================== */
         .header {
             background: linear-gradient(135deg, var(--primary-color), var(--dark-color));
             color: white;
@@ -23,9 +54,8 @@
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            position: sticky;
-            top: 0;
-            z-index: 100;
+            position: relative;
+            z-index: 10;
         }
         .header-title { flex: 1; text-align: center; }
         .header-actions { display: flex; align-items: center; gap: 8px; }
@@ -317,6 +347,7 @@
             .conexion-indicator, .header-btn { width: 38px; height: 38px; font-size: 0.9rem; }
             .modal-sync-content { max-height: 90vh; }
             .modal-sync-footer { flex-direction: column; align-items: stretch; }
+            .pb-tabs-card .nav-tabs .nav-link { padding: 8px 12px; font-size: 0.85rem; }
         }
         @media (max-width: 480px) {
             .conexion-indicator, .header-btn { width: 34px; height: 34px; font-size: 0.82rem; }
@@ -326,70 +357,72 @@
 </head>
 <body>
     <div id="main-content">
-        <!-- ENCABEZADO STICKY -->
-        <div class="header">
-            <div class="header-left">
-                <button id="btn-descargar-servidor" class="header-btn" title="Actualizar datos del sistema">
-                    <i class="fas fa-sync-alt"></i>
-                </button>
-            </div>
-            <div class="header-title">Pisos Brillantes</div>
-            <div class="header-actions">
-                <!-- BOTÓN ASISTENCIA PENDIENTE (SOLO ADMIN) -->
-                <button id="btn-asistencia-header" class="header-btn asistencia-btn" style="display: none;" title="Asistencia pendiente de hoy">
-                    <i class="fas fa-calendar-check"></i>
-                    <span id="badge-asistencia" class="badge-pendientes">1</span>
-                </button>
-
-                <!-- BOTÓN SUGERENCIAS NUEVAS (SOLO ADMIN) -->
-                <button id="btn-sugerencias-header" class="header-btn sugerencias-btn" style="display: none;" title="Sugerencias nuevas sin ver en el buzón">
-                    <i class="fas fa-comment-dots"></i>
-                    <span id="badge-sugerencias" class="badge-pendientes">0</span>
-                </button>
-
-                <!-- BOTÓN SOLICITUDES DE CARNET NUEVAS (SOLO ADMIN) -->
-                <button id="btn-carnets-header" class="header-btn carnets-btn" style="display: none;" title="Solicitudes de carnet nuevas sin ver">
-                    <i class="fas fa-id-badge"></i>
-                    <span id="badge-carnets" class="badge-pendientes">0</span>
-                </button>
-
-                <!-- BOTÓN PERMISOS PENDIENTES (SOLO ADMIN) -->
-                <button id="btn-permisos-header" class="header-btn permisos-btn" style="display: none;" title="Solicitudes de permiso pendientes">
-                    <i class="fas fa-clock"></i>
-                    <span id="badge-permisos" class="badge-pendientes">0</span>
-                </button>
-
-                <!-- INDICADOR WIFI -->
-                <div class="conexion-indicator online" id="conexion-indicator">
-                    <i class="fas fa-wifi" id="conexion-icon"></i>
-                    <div class="conexion-tooltip" id="conexion-tooltip">Conectado a internet</div>
+        <!-- ENCABEZADO Y BANNER OFFLINE INMOVILIZADOS -->
+        <div class="pb-sticky-header" id="pb-sticky-header">
+            <div class="header">
+                <div class="header-left">
+                    <button id="btn-descargar-servidor" class="header-btn" title="Actualizar datos del sistema">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
                 </div>
+                <div class="header-title">Pisos Brillantes</div>
+                <div class="header-actions">
+                    <!-- BOTÓN ASISTENCIA PENDIENTE (SOLO ADMIN) -->
+                    <button id="btn-asistencia-header" class="header-btn asistencia-btn" style="display: none;" title="Asistencia pendiente de hoy">
+                        <i class="fas fa-calendar-check"></i>
+                        <span id="badge-asistencia" class="badge-pendientes">1</span>
+                    </button>
 
-                <!-- BOTÓN PENDIENTES / SINCRONIZAR (SOLO ADMIN) -->
-                <button id="btn-sync" class="header-btn" style="display: none;" title="Revisar y sincronizar pendientes">
-                    <i class="fas fa-cloud-upload-alt"></i>
-                    <span id="badge-pendientes" class="badge-pendientes" style="display: none;">0</span>
-                </button>
+                    <!-- BOTÓN SUGERENCIAS NUEVAS (SOLO ADMIN) -->
+                    <button id="btn-sugerencias-header" class="header-btn sugerencias-btn" style="display: none;" title="Sugerencias nuevas sin ver en el buzón">
+                        <i class="fas fa-comment-dots"></i>
+                        <span id="badge-sugerencias" class="badge-pendientes">0</span>
+                    </button>
 
-                <!-- BOTÓN CONFIGURACIÓN / MODO ADMINISTRADOR -->
-                <button class="header-btn" id="btnConfig" onclick="abrirConfig()" title="Configuraciones">
-                    <i class="fas fa-cog"></i>
-                </button>
+                    <!-- BOTÓN SOLICITUDES DE CARNET NUEVAS (SOLO ADMIN) -->
+                    <button id="btn-carnets-header" class="header-btn carnets-btn" style="display: none;" title="Solicitudes de carnet nuevas sin ver">
+                        <i class="fas fa-id-badge"></i>
+                        <span id="badge-carnets" class="badge-pendientes">0</span>
+                    </button>
+
+                    <!-- BOTÓN PERMISOS PENDIENTES (SOLO ADMIN) -->
+                    <button id="btn-permisos-header" class="header-btn permisos-btn" style="display: none;" title="Solicitudes de permiso pendientes">
+                        <i class="fas fa-clock"></i>
+                        <span id="badge-permisos" class="badge-pendientes">0</span>
+                    </button>
+
+                    <!-- INDICADOR WIFI -->
+                    <div class="conexion-indicator online" id="conexion-indicator">
+                        <i class="fas fa-wifi" id="conexion-icon"></i>
+                        <div class="conexion-tooltip" id="conexion-tooltip">Conectado a internet</div>
+                    </div>
+
+                    <!-- BOTÓN PENDIENTES / SINCRONIZAR (SOLO ADMIN) -->
+                    <button id="btn-sync" class="header-btn" style="display: none;" title="Revisar y sincronizar pendientes">
+                        <i class="fas fa-cloud-upload-alt"></i>
+                        <span id="badge-pendientes" class="badge-pendientes" style="display: none;">0</span>
+                    </button>
+
+                    <!-- BOTÓN CONFIGURACIÓN / MODO ADMINISTRADOR -->
+                    <button class="header-btn" id="btnConfig" onclick="abrirConfig()" title="Configuraciones">
+                        <i class="fas fa-cog"></i>
+                    </button>
+                </div>
             </div>
-        </div>
 
-        <!-- BANNER MODO OFFLINE -->
-        <div class="offline-banner" id="offline-banner">
-            <i class="fas fa-plug-circle-xmark"></i> Modo offline: consulta disponible. Los cambios pendientes se sincronizarán al volver la conexión.
+            <!-- BANNER MODO OFFLINE -->
+            <div class="offline-banner" id="offline-banner">
+                <i class="fas fa-plug-circle-xmark"></i> Modo offline: consulta disponible. Los cambios pendientes se sincronizarán al volver la conexión.
+            </div>
         </div>
 
         <div class="container">
             <h1>Gestión de Empleados</h1>
 
-            <div class="admin-indicator" id="indicadorAdmin">
-            </div>
+            <div class="admin-indicator" id="indicadorAdmin"></div>
 
-            <div class="card">
+            <!-- PESTAÑAS INMOVILIZADAS JUSTO DEBAJO DEL ENCABEZADO -->
+            <div class="card pb-tabs-card" id="pb-tabs-card">
                 <div class="card-body p-0">
                     <ul class="nav nav-tabs" id="myTab" role="tablist">
                         <li class="nav-item" role="presentation">
@@ -425,15 +458,15 @@
                         </li>
 
                         <li class="nav-item dropdown">
-    <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
-        <i class="fas fa-clipboard-check me-2"></i>Desempeño
-    </a>
-    <ul class="dropdown-menu">
-        <li class="admin-only-menu"><a class="dropdown-item open-iframe" data-title="Registrar Disciplina" data-icon="fas fa-gavel" data-url="pages/registrar-disciplina.html"><i class="fas fa-edit me-2"></i>Registrar Disciplina</a></li>
-        <li><a class="dropdown-item open-iframe" data-title="Historial de Disciplina" data-icon="fas fa-gavel" data-url="pages/disciplina.html"><i class="fas fa-gavel me-2"></i>Historial de Disciplina</a></li>
-        <li><a class="dropdown-item open-iframe" data-title="Historial de Evaluaciones" data-icon="fas fa-chart-bar" data-url="pages/evaluaciones.html"><i class="fas fa-chart-bar me-2"></i>Historial de Evaluaciones</a></li>
-    </ul>
-</li>
+                            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
+                                <i class="fas fa-clipboard-check me-2"></i>Desempeño
+                            </a>
+                            <ul class="dropdown-menu">
+                                <li class="admin-only-menu"><a class="dropdown-item open-iframe" data-title="Registrar Disciplina" data-icon="fas fa-gavel" data-url="pages/registrar-disciplina.html"><i class="fas fa-edit me-2"></i>Registrar Disciplina</a></li>
+                                <li><a class="dropdown-item open-iframe" data-title="Historial de Disciplina" data-icon="fas fa-gavel" data-url="pages/disciplina.html"><i class="fas fa-gavel me-2"></i>Historial de Disciplina</a></li>
+                                <li><a class="dropdown-item open-iframe" data-title="Historial de Evaluaciones" data-icon="fas fa-chart-bar" data-url="pages/evaluaciones.html"><i class="fas fa-chart-bar me-2"></i>Historial de Evaluaciones</a></li>
+                            </ul>
+                        </li>
 
                         <li class="nav-item dropdown">
                             <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
@@ -466,7 +499,12 @@
                             </button>
                         </li>
                     </ul>
+                </div>
+            </div>
 
+            <!-- CONTENIDO DESPLAZABLE -->
+            <div class="card pb-body-card">
+                <div class="card-body p-0">
                     <div class="tab-content" id="myTabContent">
                         <!-- CONTENEDOR ÚNICO PARA TODAS LAS PÁGINAS (INCLUYENDO DASHBOARD Y CUMPLEAÑEROS) -->
                         <div class="tab-pane fade show active" id="subpagina-pane" role="tabpanel">
@@ -626,6 +664,17 @@
             if (input) input.value = '';
             if (container) container.innerHTML = '';
         };
+
+        // ==================== STICKY DE PESTAÑAS BAJO ENCABEZADO ====================
+        function actualizarOffsetStickyTabs() {
+            const headerEl = document.getElementById('pb-sticky-header');
+            const tabsEl = document.getElementById('pb-tabs-card');
+            if (!headerEl || !tabsEl) return;
+            const h = headerEl.getBoundingClientRect().height;
+            document.documentElement.style.setProperty('--pb-header-height', h + 'px');
+            const rect = tabsEl.getBoundingClientRect();
+            tabsEl.classList.toggle('is-stuck', rect.top <= h + 1);
+        }
 
         // ==================== PUENTE GLOBAL PARA SUBPÁGINAS EN IFRAME ====================
         function limpiarPuenteSwal() {
@@ -1089,8 +1138,10 @@
             iframe.src = url;
 
             if (hacerScroll) {
-                const navTop = $('.card').first().offset()?.top || 0;
-                window.scrollTo({ top: Math.max(0, navTop - 80), behavior: 'smooth' });
+                const headerH = $('#pb-sticky-header').outerHeight() || 70;
+                const tabsH = $('.pb-tabs-card').outerHeight() || 48;
+                const bodyTop = $('.pb-body-card').offset()?.top || 0;
+                window.scrollTo({ top: Math.max(0, bodyTop - headerH - tabsH), behavior: 'smooth' });
             }
         }
 
@@ -1177,6 +1228,7 @@
             configurarEventos();
             aplicarEstadoAdminUI();
             actualizarEstadoConexion();
+            actualizarOffsetStickyTabs();
 
             // Abrir Dashboard por defecto dentro del contenedor integrado
             abrirSubpaginaInline('pages/dashboard.html', 'Resumen de Colaboradores', 'fas fa-home', $('#dashboard-tab'), false);
@@ -1334,6 +1386,7 @@
             actualizarBadgeCarnets();
             actualizarBadgePermisos();
             actualizarBadgePendientes();
+            actualizarOffsetStickyTabs();
         }
 
         async function cargarVistaDesdeIndexedDB() {
@@ -1378,6 +1431,7 @@
                 btnSync.title = 'Sin conexión - No se puede sincronizar';
             }
             actualizarBotonesSel();
+            actualizarOffsetStickyTabs();
         }
 
         async function actualizarBadgePendientes() {
@@ -1396,6 +1450,14 @@
         }
 
         function configurarEventos() {
+            actualizarOffsetStickyTabs();
+            window.addEventListener('resize', actualizarOffsetStickyTabs);
+            window.addEventListener('scroll', actualizarOffsetStickyTabs, { passive: true });
+            if (typeof ResizeObserver !== 'undefined') {
+                const headerEl = document.getElementById('pb-sticky-header');
+                if (headerEl) new ResizeObserver(actualizarOffsetStickyTabs).observe(headerEl);
+            }
+
             window.addEventListener('online', () => {
                 actualizarEstadoConexion();
                 if (modoAdmin) {
@@ -1617,8 +1679,7 @@
                     if (dd) dd.hide();
                 }
 
-                const hacerScroll = !($item.is('#dashboard-tab') || $item.is('#cumpleaneros-tab'));
-                abrirSubpaginaInline(url, title, icon, $item, hacerScroll);
+                abrirSubpaginaInline(url, title, icon, $item, true);
             });
 
             $('#btn-descargar-servidor').on('click', async () => {

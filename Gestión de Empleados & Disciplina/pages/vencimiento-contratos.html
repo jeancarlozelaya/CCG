@@ -46,6 +46,7 @@
         let disciplina = [];
         let evaluaciones = [];
         let incidentes = [];
+        let solicitudesPermisos = [];
 
         $(document).ready(async function() {
             await cargarYRenderizar();
@@ -60,7 +61,35 @@
             if (syncChannel) {
                 syncChannel.onmessage = cargarYRenderizar;
             }
+
+            window.addEventListener('message', (event) => {
+                if (event.data && event.data.tipo === 'PB_DB_EVENT') {
+                    cargarYRenderizar();
+                }
+            });
         });
+
+        function escaparHtml(texto) {
+            return $('<div>').text(texto || '').html().replace(/\n/g, '<br>');
+        }
+
+        async function cargarPermisosCache() {
+            const permCache = await PB_DB.obtenerCache('permisos');
+            if (permCache && permCache.datos) {
+                solicitudesPermisos = permCache.datos;
+            } else if (navigator.onLine) {
+                try {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
+                    });
+                    const data = await resp.json();
+                    if (data && data.success) {
+                        solicitudesPermisos = data.solicitudes || [];
+                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
+                    }
+                } catch (e) {}
+            }
+        }
 
         async function cargarYRenderizar() {
             datos = await PB_DB.obtenerDatosPrincipales();
@@ -70,6 +99,7 @@
             disciplina = datos.disciplina || [];
             evaluaciones = datos.evaluaciones || [];
             incidentes = datos.incidentes || [];
+            await cargarPermisosCache();
 
             actualizarVencimientosContrato();
             filtrarVencimientos();
@@ -170,7 +200,7 @@
             });
         }
 
-        // ==================== MODAL HISTORIAL COMPLETO (DISEÑO ORIGINAL) ====================
+        // ==================== MODAL HISTORIAL COMPLETO (CON PESTAÑA PERMISOS APROBADOS) ====================
         function mostrarDetalleColaboradorCompleto(identidad, esEgresado = false) {
             const colaborador = esEgresado
                 ? colaboradoresEgresos.find(c => c.identidad === identidad)
@@ -179,6 +209,9 @@
             if (!colaborador) return;
 
             const historialAusencias = ausencias.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
+            const historialPermisos = (solicitudesPermisos || [])
+                .filter(p => p.identidad === identidad && p.estado === 'Aprobado')
+                .sort((a, b) => new Date(b.fechaPermiso || b.fechaSolicitud) - new Date(a.fechaPermiso || a.fechaSolicitud));
             const historialDisciplina = disciplina.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
             const historialEvaluaciones = evaluaciones.filter(d => d.identidad === identidad).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
             const historialIncidentes = incidentes.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
@@ -228,6 +261,37 @@
                 return html;
             }
 
+            function generarContenidoPermisos() {
+                if (historialPermisos.length === 0) {
+                    return `
+                        <div class="text-center py-5">
+                            <div style="width: 60px; height: 60px; background: rgba(46, 204, 113, 0.1); border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px;">
+                                <i class="fas fa-file-alt" style="font-size: 28px; color: #2ecc71;"></i>
+                            </div>
+                            <h6 style="color: #2c3e50; font-weight: 600; margin: 0; font-size: 0.95rem;">Sin Permisos Aprobados</h6>
+                            <p style="color: #95a5a6; font-size: 0.8rem; margin: 4px 0 0;">No hay permisos aprobados registrados</p>
+                        </div>`;
+                }
+                let html = '<div style="max-height: 350px; overflow-y: auto; padding-right: 5px; text-align: left;">';
+                historialPermisos.forEach((p, index) => {
+                    const detalle = p.tipoPermiso === 'dias'
+                        ? `${p.cantidadDias || 1} día(s)`
+                        : (p.horasPermiso || 'Horas');
+                    html += `
+                        <div style="background: ${index % 2 === 0 ? '#f8f9fa' : 'white'}; border-radius: 8px; padding: 10px 12px; margin-bottom: 5px; border-left: 4px solid #2ecc71;">
+                            <div>
+                                <span class="badge bg-success me-1" style="font-size: 0.7rem;">Aprobado</span>
+                                <span class="badge bg-secondary me-1" style="font-size: 0.65rem;">#${escaparHtml(p.codigo)}</span>
+                                <span style="font-weight: 600; color: #2c3e50; font-size: 0.85rem;">${formatearFecha(p.fechaPermiso)}</span>
+                                <span class="badge bg-info text-dark ms-1" style="font-size: 0.65rem;">${escaparHtml(detalle)}</span>
+                                ${p.motivo ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #555;"><i class="fas fa-comment me-1 text-muted"></i>${escaparHtml(p.motivo)}</div>` : ''}
+                            </div>
+                        </div>`;
+                });
+                html += '</div>';
+                return html;
+            }
+
             function generarContenidoDisciplina() {
                 if (historialDisciplina.length === 0) {
                     return `
@@ -241,13 +305,12 @@
                 }
                 let html = '<div style="max-height: 350px; overflow-y: auto; padding-right: 5px; text-align: left;">';
                 historialDisciplina.forEach((d, index) => {
-                    const faltasLista = d.descripcionFaltas.split('; ').map(f => `<li style="font-size: 0.8rem;">${f}</li>`).join('');
+                    const motivoTexto = d.motivo || d.descripcionFaltas || 'No especificado';
                     html += `
                         <div style="background: ${index % 2 === 0 ? '#f8f9fa' : 'white'}; border-radius: 8px; padding: 10px 12px; margin-bottom: 5px; border-left: 4px solid #e74c3c;">
                             <div>
                                 <span class="badge bg-danger me-1" style="font-size: 0.7rem;">${formatearFecha(d.fechaFalta)}</span>
-                                <ul style="margin: 4px 0 0 0; padding-left: 18px;">${faltasLista}</ul>
-                                ${d.observaciones ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #7f8c8d;"><i class="fas fa-comment me-1"></i>${d.observaciones}</div>` : ''}
+                                <div style="margin-top: 4px; font-size: 0.82rem; color: #2c3e50;">${escaparHtml(motivoTexto)}</div>
                             </div>
                         </div>`;
                 });
@@ -338,6 +401,7 @@
             }
 
             const totalAusencias = historialAusencias.length;
+            const totalPermisos = historialPermisos.length;
             const totalDisciplina = historialDisciplina.length;
             const totalEvaluaciones = historialEvaluaciones.length;
             const totalIncidentes = historialIncidentes.length;
@@ -400,6 +464,13 @@
                             </button>
                         </li>
                         <li class="nav-item" role="presentation" style="flex: 0 0 auto;">
+                            <button class="nav-link" id="tab-permisos" data-bs-toggle="tab" data-bs-target="#content-permisos" type="button" role="tab"
+                                    style="border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 0.75rem; transition: all 0.3s; white-space: nowrap;">
+                                <i class="fas fa-file-alt me-1"></i>Permisos
+                                <span class="badge ${totalPermisos > 0 ? 'bg-success' : 'bg-secondary'}" style="margin-left: 3px; font-size: 0.6rem;">${totalPermisos}</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation" style="flex: 0 0 auto;">
                             <button class="nav-link" id="tab-disciplina" data-bs-toggle="tab" data-bs-target="#content-disciplina" type="button" role="tab"
                                     style="border: none; border-radius: 6px; padding: 6px 12px; font-weight: 600; font-size: 0.75rem; transition: all 0.3s; white-space: nowrap;">
                                 <i class="fas fa-gavel me-1"></i>Disciplina
@@ -424,6 +495,7 @@
 
                     <div class="tab-content" style="background: white; border-radius: 10px; padding: 5px;">
                         <div class="tab-pane fade show active" id="content-ausencias" role="tabpanel">${generarContenidoAusencias()}</div>
+                        <div class="tab-pane fade" id="content-permisos" role="tabpanel">${generarContenidoPermisos()}</div>
                         <div class="tab-pane fade" id="content-disciplina" role="tabpanel">${generarContenidoDisciplina()}</div>
                         <div class="tab-pane fade" id="content-evaluaciones" role="tabpanel">${generarContenidoEvaluaciones()}</div>
                         <div class="tab-pane fade" id="content-incidentes" role="tabpanel">${generarContenidoIncidentes()}</div>

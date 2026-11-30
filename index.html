@@ -11,6 +11,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.29.4/moment.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment-timezone/0.5.43/moment-timezone-with-data-1970-2030.min.js"></script>
 
     <style>
         :root {
@@ -48,6 +50,10 @@
             min-height: 100vh;
             padding-bottom: 80px;
             user-select: none;
+        }
+
+        .d-none-auth {
+            display: none !important;
         }
 
         #install-button {
@@ -133,6 +139,43 @@
             0% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.7); }
             70% { box-shadow: 0 0 0 10px rgba(255, 107, 107, 0); }
             100% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0); }
+        }
+
+        .gift-header-button {
+            position: absolute;
+            right: 15px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            border-radius: 0;
+            padding: 4px;
+            color: white;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.65em;
+            line-height: 1;
+            transition: var(--transition);
+            z-index: 10;
+            filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+            animation: giftPulse 1.6s ease-in-out infinite;
+        }
+
+        .gift-header-button:hover {
+            transform: translateY(-50%) scale(1.16);
+        }
+
+        @keyframes giftPulse {
+            0%, 100% {
+                transform: translateY(-50%) scale(1);
+                filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+            }
+            50% {
+                transform: translateY(-50%) scale(1.14) rotate(-6deg);
+                filter: drop-shadow(0 0 10px rgba(255, 215, 0, 0.85));
+            }
         }
 
         .app-container {
@@ -523,7 +566,7 @@
 
         .update-modal-content {
             background: white;
-            width: 85%;
+            width: 88%;
             max-width: 450px;
             border-radius: var(--border-radius);
             box-shadow: var(--shadow-lg);
@@ -637,6 +680,7 @@
             display: flex;
             gap: 12px;
             justify-content: center;
+            margin-top: 15px;
         }
 
         .btn-update {
@@ -667,6 +711,66 @@
             cursor: not-allowed;
             transform: none;
             box-shadow: none;
+        }
+
+        .sync-collab-box {
+            margin-top: 22px;
+            padding-top: 18px;
+            border-top: 1px solid var(--gray-200);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .sync-collab-hint {
+            font-size: 0.8em;
+            color: var(--gray-600);
+        }
+
+        .btn-sync-collab {
+            padding: 10px 20px;
+            border: 1.5px solid var(--primary);
+            background: #eef5ff;
+            color: var(--primary-dark);
+            border-radius: 30px;
+            font-family: 'Poppins', sans-serif;
+            font-size: 0.9em;
+            font-weight: 600;
+            cursor: pointer;
+            transition: var(--transition);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+
+        .btn-sync-collab:hover:not(:disabled) {
+            background: var(--primary);
+            color: white;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(44, 115, 210, 0.25);
+        }
+
+        .btn-sync-collab:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .sync-collab-status {
+            font-size: 0.82em;
+            font-weight: 500;
+            min-height: 18px;
+            color: var(--gray-600);
+        }
+
+        .sync-collab-status.success {
+            color: var(--success);
+        }
+
+        .sync-collab-status.error {
+            color: var(--secondary);
         }
 
         .loading-spinner {
@@ -775,6 +879,11 @@
                 font-size: 1em;
                 left: 10px;
             }
+
+            .gift-header-button {
+                font-size: 1.4em;
+                right: 12px;
+            }
         }
 
         @media screen and (max-width: 480px) {
@@ -804,161 +913,341 @@
     </style>
 </head>
 
-<button id="install-button">
-  <i class="fas fa-download"></i> Instalar App
-</button>
-
 <body>
-    <div class="header">
-        <button class="update-button" id="update-button" onclick="abrirModalActualizacion()" title="Verificar actualizaciones">
-            <i class="fas fa-sync-alt"></i>
+    <div id="appMain" class="d-none-auth">
+        <button id="install-button">
+            <i class="fas fa-download"></i> Instalar App
         </button>
-        Menú Principal
-    </div>
-    
-    <div class="app-container">
-        <div class="menu-container">
-            <div class="menu-item folder-item" onclick="window.location.href='Pag - Inventario.html';">
-                <span><i class="fas fa-folder"></i></span>
-                <p>Control de Inventario</p>
-            </div>
 
-            <div class="menu-item folder-item" onclick="window.location.href='Pag - Reportería.html';">
-                <span><i class="fas fa-folder"></i></span>
-                <p>Reportería</p>
-            </div>
-            
-            <div class="separator"></div>
-
-            <div class="menu-item folder-item" onclick="promptForRRHH()">
-                <span><i class="fas fa-folder"></i></span>
-                <p>Gestión de Empleados y Disciplina</p>
-            </div>    
-            
-            <div class="menu-item folder-item" onclick="window.location.href='Pag - Gestión y Bienestar.html';">
-                <span><i class="fas fa-folder"></i></span>
-                <p>Gestión y Bienestar</p>
-            </div>        
-            
-            <div class="separator"></div>
-
-            <div class="menu-item folder-item" onclick="window.location.href='Primeros Pasos/Pag - Primeros Pasos.html';">
-                <span><i class="fas fa-folder"></i></span>
-                <p>Primeros Pasos</p>
-            </div>
-
-            <div class="menu-item" onclick="window.location.href='Control de Llaves.html';">
-                <span><i class="fa-solid fa-key"></i></span>
-                <p>Control de Llaves</p>
-            </div>  
-
-            <div class="separator"></div>
-            
-            <div class="menu-item" onclick="window.location.href='Registro de Participación.html';">
-                <span><i class="fa-solid fa-graduation-cap"></i></span>
-                <p>Registro de Participación</p>
-            </div>
-            
-            <div class="menu-item" onclick="mostrarInfo()">
-                <span><i class="fas fa-info-circle"></i></span>
-                <p>Acerca de</p>
-            </div>
-        </div>
-    </div>
-
-    <div id="iframe-container">
-        <iframe id="iframe" src=""></iframe>
-        <a href="javascript:void(0);" class="back-button" onclick="goBack()">
-            <i class="fas fa-arrow-left"></i> Volver
-        </a>
-    </div>
-
-    <div id="qr-icon" onclick="window.location.href='QR.html';">
-        <i class="fas fa-qrcode"></i>
-    </div>
-
-    <div id="notification-icon" onclick="mostrarNotificaciones()">
-        <i class="fas fa-bell"></i>
-        <span id="notification-badge" class="notification-badge"></span>
-    </div>
-
-    <div id="notification-modal" class="notification-modal">
-        <div class="notification-modal-content">
-            <div class="notification-header">
-                <h2>Notificaciones 
-                    <button class="refresh-button" onclick="actualizarNotificaciones()">
-                        <i class="fas fa-sync-alt"></i>
-                    </button>
-                </h2>
-                <button class="close-modal" onclick="cerrarNotificaciones()">&times;</button>
-            </div>
-            <ul class="notification-list" id="notification-list"></ul>
-        </div>
-    </div>
-
-    <div id="info-modal" class="info-modal">
-        <div class="info-modal-content">
-            <div class="info-header">
-                <h2>Información de la Aplicación</h2>
-                <button class="close-modal" onclick="cerrarInfo()">&times;</button>
-            </div>
-            <div class="creator-info">
-                <div style="background-color: #2C73D2; color: white; width: 100px; height: 100px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 15px auto; font-size: 2.5em;">
-                    JZ
-                </div>
-                <h3>Jeancarlo Zelaya</h3>
-                <p>Ingeniero Industrial</p>
-                <p><a>Jz.92@live.com</a></p>
-                <p>Desarrollador de la APP</p>
-            </div>
-        </div>
-    </div>
-
-    <div id="update-modal" class="update-modal">
-        <div class="update-modal-content">
-            <button class="update-close-modal" onclick="cerrarModalActualizacion()">&times;</button>
-            <div class="update-icon" id="update-icon">
+        <div class="header">
+            <button class="update-button" id="update-button" onclick="abrirModalActualizacion()" title="Verificar actualizaciones">
                 <i class="fas fa-sync-alt"></i>
-            </div>
-            <h2 id="update-title">Verificando Actualizaciones</h2>
-            
-            <div class="version-info">
-                <div class="version-row">
-                    <span class="version-label">Versión actual:</span>
-                    <span class="version-value" id="current-version">Detectando...</span>
+            </button>
+            Menú Principal
+            <button class="gift-header-button" id="gift-header-button" onclick="window.location.href='Pag - Gestión y Bienestar.html?cumple=1';" title="¡Hay cumpleañeros hoy!">
+                🎁
+            </button>
+        </div>
+        
+        <div class="app-container">
+            <div class="menu-container">
+                <div class="menu-item folder-item" onclick="window.location.href='Pag - Inventario.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Control de Inventario</p>
                 </div>
-                <div class="version-row">
-                    <span class="version-label">Versión disponible:</span>
-                    <span class="version-value" id="available-version">Verificando...</span>
+
+                <div class="menu-item folder-item" onclick="window.location.href='Pag - Reportería.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Reportería</p>
                 </div>
-            </div>
+                
+                <div class="separator"></div>
 
-            <div class="status-message" id="update-status"></div>
+                <div class="menu-item folder-item" onclick="window.location.href='Pag - RRHH.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Gestión de Empleados y Disciplina</p>
+                </div>    
+                
+                <div class="menu-item folder-item" onclick="window.location.href='Pag - Gestión y Bienestar.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Gestión y Bienestar</p>
+                </div>        
+                
+                <div class="separator"></div>
 
-            <div class="update-buttons">
-                <button class="btn-update btn-confirm" id="btn-confirm-update" onclick="forzarActualizacion()" disabled>
-                    <i class="fas fa-download"></i> Actualizar
-                </button>
+                <div class="menu-item folder-item" onclick="window.location.href='Primeros Pasos/Pag - Primeros Pasos.html';">
+                    <span><i class="fas fa-folder"></i></span>
+                    <p>Primeros Pasos</p>
+                </div>
+
+                <div class="menu-item" onclick="window.location.href='Control de Llaves.html';">
+                    <span><i class="fa-solid fa-key"></i></span>
+                    <p>Control de Llaves</p>
+                </div>  
+
+                <div class="separator"></div>
+                
+                <div class="menu-item" onclick="window.location.href='Registro de Participación.html';">
+                    <span><i class="fa-solid fa-graduation-cap"></i></span>
+                    <p>Registro de Participación</p>
+                </div>
+                
+                <div class="menu-item" onclick="mostrarInfo()">
+                    <span><i class="fas fa-info-circle"></i></span>
+                    <p>Acerca de</p>
+                </div>
             </div>
         </div>
-    </div>
 
-    <footer>
-        JZ © <span id="current-year"></span> - Sistema de Gestión
-    </footer>
+        <div id="iframe-container">
+            <iframe id="iframe" src=""></iframe>
+            <a href="javascript:void(0);" class="back-button" onclick="goBack()">
+                <i class="fas fa-arrow-left"></i> Volver
+            </a>
+        </div>
+
+        <div id="qr-icon" onclick="window.location.href='QR.html';">
+            <i class="fas fa-qrcode"></i>
+        </div>
+
+        <div id="notification-icon" onclick="mostrarNotificaciones()">
+            <i class="fas fa-bell"></i>
+            <span id="notification-badge" class="notification-badge"></span>
+        </div>
+
+        <div id="notification-modal" class="notification-modal">
+            <div class="notification-modal-content">
+                <div class="notification-header">
+                    <h2>Notificaciones 
+                        <button class="refresh-button" onclick="actualizarNotificaciones()">
+                            <i class="fas fa-sync-alt"></i>
+                        </button>
+                    </h2>
+                    <button class="close-modal" onclick="cerrarNotificaciones()">&times;</button>
+                </div>
+                <ul class="notification-list" id="notification-list"></ul>
+            </div>
+        </div>
+
+        <div id="info-modal" class="info-modal">
+            <div class="info-modal-content">
+                <div class="info-header">
+                    <h2>Información de la Aplicación</h2>
+                    <button class="close-modal" onclick="cerrarInfo()">&times;</button>
+                </div>
+                <div class="creator-info">
+                    <div style="background-color: #2C73D2; color: white; width: 100px; height: 100px; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 15px auto; font-size: 2.5em;">
+                        JZ
+                    </div>
+                    <h3>Jeancarlo Zelaya</h3>
+                    <p>Ingeniero Industrial</p>
+                    <p><a>Jz.92@live.com</a></p>
+                    <p>Desarrollador de la APP</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="update-modal" class="update-modal">
+            <div class="update-modal-content">
+                <button class="update-close-modal" onclick="cerrarModalActualizacion()">&times;</button>
+                <div class="update-icon" id="update-icon">
+                    <i class="fas fa-sync-alt"></i>
+                </div>
+                <h2 id="update-title">Verificando Actualizaciones</h2>
+                
+                <div class="version-info">
+                    <div class="version-row">
+                        <span class="version-label">Versión actual:</span>
+                        <span class="version-value" id="current-version">Detectando...</span>
+                    </div>
+                    <div class="version-row">
+                        <span class="version-label">Versión disponible:</span>
+                        <span class="version-value" id="available-version">Verificando...</span>
+                    </div>
+                </div>
+
+                <div class="status-message" id="update-status"></div>
+
+                <div class="update-buttons">
+                    <button class="btn-update btn-confirm" id="btn-confirm-update" onclick="forzarActualizacion()" disabled>
+                        <i class="fas fa-download"></i> Actualizar
+                    </button>
+                </div>
+
+                <div class="sync-collab-box">
+                    <span class="sync-collab-hint">¿Se agregó un colaborador nuevo?</span>
+                    <button class="btn-sync-collab" id="btn-sync-collab" onclick="actualizarListaColaboradores()">
+                        <i class="fas fa-users"></i> Actualizar lista de colaboradores
+                    </button>
+                    <div class="sync-collab-status" id="sync-collab-status"></div>
+                </div>
+            </div>
+        </div>
+
+        <footer>
+            JZ © <span id="current-year"></span> - Sistema de Gestión
+        </footer>
+    </div>
 
     <script>
+        // ============================================
+        // VERIFICACIÓN LOCAL DE SESIÓN (SIN SCRIPT)
+        // ============================================
+        const DB_AUTH_NAME = "PibrisaAuthDB";
+        const DB_AUTH_VERSION = 1;
+        const STORE_AUTH = "sesion";
+        const SESSION_KEY = "colaborador_activo";
+        const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
+        let dbAuth = null;
+
+        function abrirDBAuth() {
+            return new Promise((resolve) => {
+                if (!("indexedDB" in window)) return resolve(null);
+                try {
+                    const req = indexedDB.open(DB_AUTH_NAME, DB_AUTH_VERSION);
+                    req.onupgradeneeded = (e) => {
+                        const db = e.target.result;
+                        if (!db.objectStoreNames.contains(STORE_AUTH)) {
+                            db.createObjectStore(STORE_AUTH, { keyPath: "key" });
+                        }
+                    };
+                    req.onsuccess = (e) => { dbAuth = e.target.result; resolve(dbAuth); };
+                    req.onerror = () => resolve(null);
+                } catch (err) {
+                    resolve(null);
+                }
+            });
+        }
+
+        function obtenerSesionAuth() {
+            return new Promise((resolve) => {
+                const leerLS = () => {
+                    try {
+                        const raw = localStorage.getItem(FALLBACK_LS_KEY);
+                        return raw ? JSON.parse(raw) : null;
+                    } catch (e) { return null; }
+                };
+                if (!dbAuth) return resolve(leerLS());
+                try {
+                    const tx = dbAuth.transaction([STORE_AUTH], "readonly");
+                    const req = tx.objectStore(STORE_AUTH).get(SESSION_KEY);
+                    req.onsuccess = () => {
+                        if (req.result && req.result.datos) return resolve(req.result.datos);
+                        resolve(leerLS());
+                    };
+                    req.onerror = () => resolve(leerLS());
+                } catch (e) { resolve(leerLS()); }
+            });
+        }
+
+        document.addEventListener("DOMContentLoaded", async () => {
+            await abrirDBAuth();
+            const sesion = await obtenerSesionAuth();
+
+            if (!sesion || !sesion.identidad || !sesion.sessionToken) {
+                window.location.replace("login.html");
+                return;
+            }
+
+            document.getElementById("appMain").classList.remove("d-none-auth");
+            verificarCumpleañosIndexSilencioso();
+        });
+
         // ============================================
         // AÑO EN FOOTER
         // ============================================
         document.getElementById('current-year').textContent = new Date().getFullYear();
 
         // ============================================
+        // 🎁 CUMPLEAÑOS Y LISTA DE COLABORADORES (CACHEADA)
+        // ============================================
+        const BIRTHDAY_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzzc0oprrMXsDIAOIkdHZaVj3gwI2u0uliSLtIKWRueTfHn8jJWAbYXkWOz0uPNwDDK/exec";
+        const ACTIVOS_CACHE_KEY = "pibrisa_activos_cache";
+
+        function getCurrentDateInHonduras() {
+            return moment.tz('America/Tegucigalpa');
+        }
+
+        function parseFechaNacimientoHonduras(fechaStr) {
+            if (!fechaStr) return null;
+            const limpia = String(fechaStr).trim();
+            let m = moment.tz(limpia, 'YYYY-MM-DD', true, 'America/Tegucigalpa');
+            if (!m.isValid()) {
+                m = moment.tz(limpia, 'America/Tegucigalpa');
+            }
+            return m.isValid() ? m : null;
+        }
+
+        function mostrarIconoRegaloSiHayCumple(activos) {
+            if (!Array.isArray(activos)) return;
+            const hoy = getCurrentDateInHonduras();
+            const diaHoy = hoy.date();
+            const mesHoy = hoy.month();
+
+            const hayCumple = activos.some(persona => {
+                const fn = parseFechaNacimientoHonduras(persona.fechaNacimiento);
+                return fn && fn.date() === diaHoy && fn.month() === mesHoy;
+            });
+
+            const giftBtn = document.getElementById('gift-header-button');
+            if (giftBtn) {
+                giftBtn.style.display = hayCumple ? 'flex' : 'none';
+            }
+        }
+
+        async function verificarCumpleañosIndexSilencioso() {
+            // Si ya existe en caché local, usarla sin volver a consultar automáticamente
+            try {
+                const rawCache = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                if (rawCache) {
+                    const cache = JSON.parse(rawCache);
+                    if (cache && Array.isArray(cache.activos)) {
+                        mostrarIconoRegaloSiHayCumple(cache.activos);
+                        return;
+                    }
+                }
+            } catch (e) {}
+
+            // Primera vez: consultar silenciosamente y guardar
+            try {
+                const resp = await fetch(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now());
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (data && Array.isArray(data.activos)) {
+                    try {
+                        localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                            fecha: getCurrentDateInHonduras().format('YYYY-MM-DD'),
+                            timestamp: Date.now(),
+                            activos: data.activos
+                        }));
+                    } catch (e) {}
+                    mostrarIconoRegaloSiHayCumple(data.activos);
+                }
+            } catch (e) {}
+        }
+
+        async function actualizarListaColaboradores() {
+            const btn = document.getElementById('btn-sync-collab');
+            const statusEl = document.getElementById('sync-collab-status');
+            if (!btn || !statusEl) return;
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-sync-alt fa-spin"></i> Actualizando lista...';
+            statusEl.className = 'sync-collab-status';
+            statusEl.textContent = 'Consultando lista actualizada en el servidor...';
+
+            try {
+                const resp = await fetch(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now(), { cache: 'no-store' });
+                if (!resp.ok) throw new Error('Error HTTP ' + resp.status);
+
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                const activos = Array.isArray(data.activos) ? data.activos : [];
+
+                localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                    fecha: getCurrentDateInHonduras().format('YYYY-MM-DD'),
+                    timestamp: Date.now(),
+                    activos: activos
+                }));
+
+                mostrarIconoRegaloSiHayCumple(activos);
+
+                statusEl.className = 'sync-collab-status success';
+                statusEl.innerHTML = `<i class="fas fa-check-circle"></i> Lista actualizada.`;
+            } catch (err) {
+                console.error('Error al actualizar lista de colaboradores:', err);
+                statusEl.className = 'sync-collab-status error';
+                statusEl.innerHTML = '<i class="fas fa-exclamation-circle"></i> No se pudo actualizar. Verifica tu conexión.';
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-users"></i> Actualizar lista de colaboradores';
+            }
+        }
+
+        // ============================================
         // ⚙️ CONFIGURACIÓN DE NOTIFICACIONES
         // ============================================
-        // ⚠️ IMPORTANTE: Si SCRIPT_URL está vacío (""), las notificaciones
-        // se desactivan COMPLETAMENTE y no aparecerá el ícono de campana.
-        // Cuando quieras activarlas, pon la URL del script de Google.
         const SCRIPT_URL = "";
         const NOTIFICACIONES_ACTIVAS = SCRIPT_URL.trim() !== "";
 
@@ -970,11 +1259,7 @@
         let versionActual = 'Desconocida';
         let versionDisponible = 'Desconocida';
 
-        // ============================================
-        // OBTENER VERSIÓN ACTUAL (3 estrategias en cascada)
-        // ============================================
         async function obtenerVersionActual() {
-            // ESTRATEGIA 1: Preguntar al SW activo
             if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
                 try {
                     const versionDesdeSW = await new Promise((resolve) => {
@@ -996,7 +1281,6 @@
                                 [messageChannel.port2]
                             );
                         } catch (e) {
-                            console.log('Error al enviar mensaje al SW:', e);
                             resolve(null);
                             return;
                         }
@@ -1007,47 +1291,31 @@
                     });
 
                     if (versionDesdeSW) {
-                        console.log('✅ Versión obtenida del SW:', versionDesdeSW);
                         localStorage.setItem('pibrisa_version_actual', versionDesdeSW);
                         return versionDesdeSW;
                     }
-                } catch (e) {
-                    console.log('Estrategia 1 falló:', e);
-                }
+                } catch (e) {}
             }
 
-            // ESTRATEGIA 2: Leer de localStorage
             const versionGuardada = localStorage.getItem('pibrisa_version_actual');
-            if (versionGuardada) {
-                console.log('📦 Versión obtenida de localStorage:', versionGuardada);
-                return versionGuardada;
-            }
+            if (versionGuardada) return versionGuardada;
 
-            // ESTRATEGIA 3: Leer del archivo sw-index.js del servidor
             try {
-                const swResponse = await fetch('sw-index.js?t=' + Date.now(), {
-                    cache: 'no-store'
-                });
+                const swResponse = await fetch('sw-index.js?t=' + Date.now(), { cache: 'no-store' });
                 if (swResponse.ok) {
                     const swText = await swResponse.text();
                     const versionMatch = swText.match(/CACHE_NAME_INDEX\s*=\s*['"]pibrisa-index-([^'"]+)['"]/);
                     if (versionMatch) {
                         const version = versionMatch[1];
-                        console.log('🌐 Versión obtenida del servidor:', version);
                         localStorage.setItem('pibrisa_version_actual', version);
                         return version;
                     }
                 }
-            } catch (e) {
-                console.log('Estrategia 3 falló:', e);
-            }
+            } catch (e) {}
 
             return 'Desconocida';
         }
 
-        // ============================================
-        // OBTENER VERSIÓN DISPONIBLE (lee del servidor)
-        // ============================================
         async function obtenerVersionDisponible() {
             try {
                 const swResponse = await fetch('sw-index.js?t=' + Date.now(), {
@@ -1062,16 +1330,11 @@
                         return versionMatch[1];
                     }
                 }
-            } catch (e) {
-                console.log('No se pudo obtener versión del SW:', e);
-            }
+            } catch (e) {}
             
             return versionActual;
         }
 
-        // ============================================
-        // ABRIR MODAL DE ACTUALIZACIÓN
-        // ============================================
         async function abrirModalActualizacion() {
             const modal = document.getElementById('update-modal');
             const updateIcon = document.getElementById('update-icon');
@@ -1080,6 +1343,7 @@
             const availableVersionEl = document.getElementById('available-version');
             const statusEl = document.getElementById('update-status');
             const btnConfirm = document.getElementById('btn-confirm-update');
+            const syncStatusEl = document.getElementById('sync-collab-status');
 
             modal.classList.add('active');
             updateIcon.className = 'update-icon';
@@ -1090,39 +1354,32 @@
             availableVersionEl.textContent = 'Verificando...';
             availableVersionEl.classList.remove('new-version');
             statusEl.textContent = 'Buscando nueva versión...';
+            if (syncStatusEl) {
+                syncStatusEl.className = 'sync-collab-status';
+                syncStatusEl.textContent = '';
+            }
             btnConfirm.disabled = true;
             nuevaVersionDisponible = false;
 
-            // 🔥 IMPORTANTE: Siempre leer la versión DISPONIBLE del servidor
-            // (no confiar en el localStorage que puede estar desactualizado)
             versionDisponible = await obtenerVersionDisponible();
-            
-            // Leer la versión ACTUAL (la que está instalada/cacheada localmente)
             versionActual = await obtenerVersionActual();
             
             currentVersionEl.textContent = versionActual || 'Desconocida';
             availableVersionEl.textContent = versionDisponible || 'Desconocida';
 
-            // Forzar verificación de update del SW
             if (swRegistration && swRegistration.active) {
                 try {
                     await swRegistration.update();
-                } catch (e) {
-                    console.log('Info: no se pudo forzar update:', e.message);
-                }
+                } catch (e) {}
             }
 
             await new Promise(resolve => setTimeout(resolve, 1200));
 
             const hayNuevaVersionSW = await verificarNuevaVersionSW();
 
-            // Limpiar prefijo 'v' para comparar
             const vActual = (versionActual || '').replace(/^v/, '').trim();
             const vDisponible = (versionDisponible || '').replace(/^v/, '').trim();
 
-            // Es "nueva versión" si:
-            // - Hay un SW esperando, O
-            // - La versión del servidor es DIFERENTE a la local
             const hayNuevaVersion = hayNuevaVersionSW || 
                                     (vDisponible !== vActual && 
                                      vDisponible !== '' && 
@@ -1148,15 +1405,9 @@
             }
         }
 
-        // ============================================
-        // VERIFICAR SI HAY NUEVA VERSIÓN DE SW ESPERANDO
-        // ============================================
         async function verificarNuevaVersionSW() {
             if (!swRegistration) return false;
-            
-            if (swRegistration.waiting) {
-                return true;
-            }
+            if (swRegistration.waiting) return true;
             
             if (swRegistration.installing) {
                 return new Promise((resolve) => {
@@ -1174,20 +1425,13 @@
                     }, 3000);
                 });
             }
-            
             return false;
         }
 
-        // ============================================
-        // CERRAR MODAL
-        // ============================================
         function cerrarModalActualizacion() {
             document.getElementById('update-modal').classList.remove('active');
         }
 
-        // ============================================
-        // FORZAR ACTUALIZACIÓN (con unregister + register)
-        // ============================================
         async function forzarActualizacion() {
             const btnConfirm = document.getElementById('btn-confirm-update');
             const statusEl = document.getElementById('update-status');
@@ -1197,51 +1441,37 @@
             statusEl.textContent = 'Limpiando caché y descargando nueva versión...';
 
             try {
-                // 1. Limpiar todas las cachés
                 if ('caches' in window) {
                     const cacheNames = await caches.keys();
-                    await Promise.all(
-                        cacheNames.map(cacheName => {
-                            console.log('Eliminando caché:', cacheName);
-                            return caches.delete(cacheName);
-                        })
-                    );
+                    await Promise.all(cacheNames.map(cacheName => caches.delete(cacheName)));
                     statusEl.textContent = 'Caché limpiada. Aplicando actualización...';
                 }
 
-                // 2. Si hay SW esperando, activarlo
                 if (swRegistration && swRegistration.waiting) {
                     try {
                         swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
                         statusEl.textContent = 'Service Worker actualizado. Recargando...';
                         await new Promise(resolve => setTimeout(resolve, 1000));
-                    } catch (e) {
-                        console.log('Error al activar SW en espera:', e);
-                    }
+                    } catch (e) {}
                 }
 
-                // 3. Desregistrar TODOS los Service Workers (solución agresiva)
                 if ('serviceWorker' in navigator) {
                     statusEl.textContent = 'Reinstalando Service Worker...';
                     const registrations = await navigator.serviceWorker.getRegistrations();
                     for (let reg of registrations) {
                         await reg.unregister();
-                        console.log('SW desregistrado:', reg.scope);
                     }
                     await new Promise(resolve => setTimeout(resolve, 500));
                 }
 
-                // 4. Recargar forzando bypass total del caché
                 statusEl.textContent = 'Recargando aplicación...';
                 await new Promise(resolve => setTimeout(resolve, 500));
                 
-                // Truco: agregar un parámetro a la URL para forzar recarga limpia
                 const url = new URL(window.location.href);
                 url.searchParams.set('_t', Date.now());
                 window.location.replace(url.toString());
 
             } catch (error) {
-                console.error('Error durante la actualización:', error);
                 statusEl.textContent = 'Recargando aplicación...';
                 setTimeout(() => {
                     window.location.reload();
@@ -1284,7 +1514,7 @@
             installButton.style.display = 'block';
             installButton.addEventListener('click', () => {
                 deferredPrompt.prompt();
-                deferredPrompt.userChoice.then((choiceResult) => {
+                deferredPrompt.userChoice.then(() => {
                     deferredPrompt = null;
                     installButton.style.display = 'none';
                 });
@@ -1292,17 +1522,14 @@
         });
 
         // ============================================
-        // NOTIFICACIONES (solo se activan si SCRIPT_URL tiene valor)
+        // NOTIFICACIONES
         // ============================================
         const NOTIFICACIONES_VISTAS_KEY = `notificacionesVistas_${window.location.pathname}`;
         let notificacionesCache = null;
         let ultimaActualizacion = null;
 
         async function obtenerNotificaciones() {
-            // ✅ Si las notificaciones están desactivadas, no hacer nada
-            if (!NOTIFICACIONES_ACTIVAS) {
-                return [];
-            }
+            if (!NOTIFICACIONES_ACTIVAS) return [];
 
             const ahora = Date.now();
             if (notificacionesCache && ultimaActualizacion && (ahora - ultimaActualizacion < 30000)) {
@@ -1311,27 +1538,14 @@
 
             try {
                 const response = await fetch(SCRIPT_URL);
-                
-                // Verificar que la respuesta sea OK
-                if (!response.ok) {
-                    console.warn('Notificaciones: respuesta no OK', response.status);
-                    return [];
-                }
-                
-                // Verificar que el content-type sea JSON
+                if (!response.ok) return [];
                 const contentType = response.headers.get('content-type') || '';
-                if (!contentType.includes('application/json')) {
-                    console.warn('Notificaciones: respuesta no es JSON (desactivadas silenciosamente)');
-                    return [];
-                }
-                
+                if (!contentType.includes('application/json')) return [];
                 const notificaciones = await response.json();
                 notificacionesCache = notificaciones;
                 ultimaActualizacion = ahora;
                 return notificaciones;
             } catch (error) {
-                // Silencioso: no llenar la consola de errores
-                console.warn('Notificaciones no disponibles (silencioso):', error.message);
                 return [];
             }
         }
@@ -1362,7 +1576,6 @@
             const notificationList = document.getElementById("notification-list");
             notificationList.innerHTML = "";
 
-            const notificacionesVistas = JSON.parse(localStorage.getItem(NOTIFICACIONES_VISTAS_KEY)) || [];
             const badge = document.getElementById("notification-badge");
             badge.style.display = "none";
 
@@ -1374,23 +1587,12 @@
             } else {
                 notificaciones.forEach((notificacion) => {
                     const [fecha, hora, mensaje] = notificacion;
-                    const notifNormalizada = JSON.stringify({
-                        fecha: fecha?.trim(),
-                        hora: hora?.trim(),
-                        mensaje: mensaje?.trim()
-                    });
-                    const esVista = notificacionesVistas.includes(notifNormalizada);
-
                     if (fecha && hora && mensaje) {
                         const horaFormateada = formatearHora(hora);
                         const mensajeFormateado = mensaje.replace(/\n/g, "<br>");
-
                         const li = document.createElement("li");
                         li.className = "notification-item";
-                        li.innerHTML = `
-                            <strong>${fecha} ${horaFormateada}</strong>
-                            <p>${mensajeFormateado}</p>
-                        `;
+                        li.innerHTML = `<strong>${fecha} ${horaFormateada}</strong><p>${mensajeFormateado}</p>`;
                         notificationList.appendChild(li);
                     }
                 });
@@ -1413,22 +1615,19 @@
             if (!NOTIFICACIONES_ACTIVAS) return;
             notificacionesCache = null;
             ultimaActualizacion = null;
-            const notificaciones = await obtenerNotificaciones();
+            await obtenerNotificaciones();
             verificarNotificaciones();
             mostrarNotificaciones();
         }
 
         function cerrarNotificaciones() {
-            const modal = document.getElementById("notification-modal");
-            modal.classList.remove('active');
+            document.getElementById("notification-modal").classList.remove('active');
         }
 
         async function verificarNotificaciones() {
             if (!NOTIFICACIONES_ACTIVAS) return;
-            
             const notificaciones = await obtenerNotificaciones();
             const notificacionesVistas = JSON.parse(localStorage.getItem(NOTIFICACIONES_VISTAS_KEY)) || [];
-            
             let contadorNoVistas = 0;
 
             notificaciones.forEach(notificacion => {
@@ -1437,10 +1636,7 @@
                     hora: notificacion[1]?.trim(),
                     mensaje: notificacion[2]?.trim()
                 });
-
-                if (!notificacionesVistas.includes(notifNormalizada)) {
-                    contadorNoVistas++;
-                }
+                if (!notificacionesVistas.includes(notifNormalizada)) contadorNoVistas++;
             });
 
             const badge = document.getElementById("notification-badge");
@@ -1448,17 +1644,10 @@
             badge.style.display = contadorNoVistas > 0 ? "block" : "none";
         }
 
-        // ✅ Solo activar el sistema de notificaciones si está configurado
         if (NOTIFICACIONES_ACTIVAS) {
             setInterval(verificarNotificaciones, 10000);
             window.addEventListener("load", verificarNotificaciones);
         } else {
-            // Ocultar el ícono de campana si las notificaciones están desactivadas
-            document.addEventListener('DOMContentLoaded', () => {
-                const bell = document.getElementById('notification-icon');
-                if (bell) bell.style.display = 'none';
-            });
-            // Por si ya cargó el DOM
             const bell = document.getElementById('notification-icon');
             if (bell) bell.style.display = 'none';
         }
@@ -1468,122 +1657,26 @@
         });
 
         // ============================================
-        // CONTRASEÑA RRHH
-        // ============================================
-        function promptForRRHH() {
-            const sessionKey = 'passwordSessionTimestamp';
-            const sessionStart = localStorage.getItem(sessionKey);
-
-            if (sessionStart) {
-                const twentyFourHours = 24 * 60 * 60 * 1000;
-                const timeElapsed = new Date().getTime() - parseInt(sessionStart, 10);
-
-                if (timeElapsed < twentyFourHours) {
-                    window.location.href = 'Pag - RRHH.html';
-                    return;
-                }
-            }
-
-            Swal.fire({
-                title: 'Acceso Restringido',
-                html: 'Ingrese la contraseña para acceder al contenido bloqueado.',
-                input: 'password',
-                inputPlaceholder: 'Contraseña',
-                confirmButtonText: 'Ingresar',
-                showCancelButton: true,
-                cancelButtonText: 'Cancelar',
-                allowOutsideClick: false,
-                allowEscapeKey: false,
-                backdrop: `rgba(43, 62, 80, 0.8)`,
-                preConfirm: (password) => {
-                    if (password !== 'macdel1') {
-                        Swal.showValidationMessage('Contraseña incorrecta');
-                        return false;
-                    }
-                    return password;
-                }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    localStorage.setItem(sessionKey, new Date().getTime().toString());
-                    window.location.href = 'Pag - RRHH.html';
-                }
-            });
-        }
-
-        // ============================================
-        // CONTRASEÑA ACTUALIZACIÓN DE DATOS
-        // ============================================
-        function promptForActualizacion() {
-            const sessionKey = 'actualizacionDatosSessionTimestamp'; 
-            const sessionStart = localStorage.getItem(sessionKey);
-
-            if (sessionStart) {
-                const twentyFourHours = 24 * 60 * 60 * 1000;
-                const timeElapsed = new Date().getTime() - parseInt(sessionStart, 10);
-
-                if (timeElapsed < twentyFourHours) {
-                    window.location.href = 'Actualización de Datos.html';
-                    return;
-                }
-            }
-
-            Swal.fire({
-                title: 'Acceso Restringido',
-                html: 'Ingrese la contraseña para acceder al contenido bloqueado.',
-                input: 'password',
-                inputPlaceholder: 'Contraseña',
-                confirmButtonText: 'Ingresar',
-                showCancelButton: true,
-                cancelButtonText: 'Cancelar',
-                allowOutsideClick: false,
-                allowEscapeKey: false,
-                backdrop: `rgba(43, 62, 80, 0.8)`,
-                preConfirm: (password) => {
-                    if (password !== 'pisos123') {
-                        Swal.showValidationMessage('Contraseña incorrecta');
-                        return false;
-                    }
-                    return password;
-                }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    localStorage.setItem(sessionKey, new Date().getTime().toString());
-                    window.location.href = 'Actualización de Datos.html';
-                }
-            });
-        }
-
-        // ============================================
         // REGISTRO DEL SERVICE WORKER
         // ============================================
         if ('serviceWorker' in navigator) {
-            // Escuchar mensajes del SW
             navigator.serviceWorker.addEventListener('message', (event) => {
                 if (event.data && event.data.type === 'SW_ACTIVATED') {
-                    console.log('🎉 SW activado con versión:', event.data.version);
                     localStorage.setItem('pibrisa_version_actual', event.data.version);
                     versionActual = event.data.version;
                 }
                 if (event.data && event.data.type === 'NEW_VERSION_AVAILABLE') {
-                    console.log('Nueva versión disponible:', event.data.version);
                     nuevaVersionDisponible = true;
                     versionDisponible = event.data.version;
                     const updateBtn = document.getElementById('update-button');
-                    if (updateBtn) {
-                        updateBtn.classList.add('has-update');
-                    }
+                    if (updateBtn) updateBtn.classList.add('has-update');
                 }
             });
 
-            // Detectar cambio de controlador
             navigator.serviceWorker.addEventListener('controllerchange', async () => {
-                console.log('Nueva versión del Service Worker detectada.');
                 nuevaVersionDisponible = true;
                 const updateBtn = document.getElementById('update-button');
-                if (updateBtn) {
-                    updateBtn.classList.add('has-update');
-                }
-                
+                if (updateBtn) updateBtn.classList.add('has-update');
                 const nuevaV = await obtenerVersionActual();
                 localStorage.setItem('pibrisa_version_actual', nuevaV);
             });
@@ -1591,36 +1684,15 @@
             window.addEventListener('load', function() {
                 navigator.serviceWorker.register('sw-index.js')
                     .then(function(registration) {
-                        console.log('Service Worker Index registrado con éxito:', registration.scope);
                         swRegistration = registration;
+                        obtenerVersionActual().then(v => { versionActual = v; });
+                        registration.update().catch(() => {});
+                        setInterval(() => { registration.update().catch(() => {}); }, 60 * 60 * 1000);
 
-                        // Obtener versión inicial
-                        obtenerVersionActual().then(v => {
-                            versionActual = v;
-                            console.log('Versión actual:', versionActual);
-                        });
-
-                        // Verificar actualizaciones al cargar (silenciando errores)
-                        registration.update().catch(e => {
-                            // Silencioso: es normal que falle ocasionalmente
-                            console.log('ℹ️ Verificación de update (info):', e.message);
-                        });
-                        
-                        // Verificar cada hora
-                        setInterval(() => {
-                            registration.update().catch(e => {
-                                console.log('ℹ️ Verificación periódica (info):', e.message);
-                            });
-                        }, 60 * 60 * 1000);
-
-                        // Detectar nueva versión instalándose
                         registration.addEventListener('updatefound', () => {
-                            console.log('¡Nueva versión del Service Worker encontrada!');
                             const newWorker = registration.installing;
-                            
                             newWorker.addEventListener('statechange', () => {
                                 if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                    console.log('Nueva versión instalada y esperando activación');
                                     nuevaVersionDisponible = true;
                                     const updateBtn = document.getElementById('update-button');
                                     if (updateBtn) {
@@ -1630,20 +1702,14 @@
                                 }
                             });
                         });
-                        
-                    }, function(err) {
-                        console.log('Fallo al registrar Service Worker Index:', err);
-                    });
+                    }, function() {});
             });
             
-            // Verificar cuando la página recupera foco
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'visible') {
                     navigator.serviceWorker.ready.then(registration => {
                         swRegistration = registration;
-                        registration.update().catch(e => {
-                            console.log('ℹ️ Update al recuperar foco (info):', e.message);
-                        });
+                        registration.update().catch(() => {});
                     });
                 }
             });
@@ -1653,21 +1719,13 @@
         // CERRAR MODALES AL HACER CLIC FUERA
         // ============================================
         document.getElementById('update-modal').addEventListener('click', function(e) {
-            if (e.target === this) {
-                cerrarModalActualizacion();
-            }
+            if (e.target === this) cerrarModalActualizacion();
         });
-
         document.getElementById('notification-modal').addEventListener('click', function(e) {
-            if (e.target === this) {
-                cerrarNotificaciones();
-            }
+            if (e.target === this) cerrarNotificaciones();
         });
-
         document.getElementById('info-modal').addEventListener('click', function(e) {
-            if (e.target === this) {
-                cerrarInfo();
-            }
+            if (e.target === this) cerrarInfo();
         });
     </script>
 </body>

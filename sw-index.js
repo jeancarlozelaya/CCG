@@ -1,7 +1,7 @@
 // Archivo: sw-index.js
 
 // ⚠️ IMPORTANTE: Cambia esta versión CADA VEZ que hagas cambios
-const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.1'; 
+const CACHE_NAME_INDEX = 'pibrisa-index-v1.0.0'; 
 
 const APP_VERSION = CACHE_NAME_INDEX.replace('pibrisa-index-', '');
 
@@ -25,6 +25,8 @@ const urlsToCacheIndex = [
     './Revisión & Rutinas/Pag - Revisión & Rutinas.html',
     './Revisión & Rutinas/Revisión de Bitácoras.html',
     './Revisión & Rutinas/Rutinas de Limpieza.html',
+    './Revisión & Rutinas/Desglose de Rutinas.html',
+
 
     './Gestión de Equipos.html',
 

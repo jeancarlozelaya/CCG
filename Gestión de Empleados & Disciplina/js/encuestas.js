@@ -249,7 +249,7 @@
                                            style="padding-left: 35px; border-radius: 8px; border: 2px solid #e9ecef; font-size: 0.95rem;">
                                 </div>
                             </div>
-                            <span style="font-size: 0.85rem; color: #7f8c8d; white-space: nowrap;">
+                            <span class="enc-resp-count" style="font-size: 0.85rem; color: #7f8c8d; white-space: nowrap;">
                                 <i class="fas fa-user me-1"></i>${respuestas.length} respuestas
                             </span>
                         </div>
@@ -257,7 +257,7 @@
 
                 if (respuestas.length === 0) {
                     html += `
-                        <div style="background: #f8f9fa; border-radius: 8px; padding: 25px; text-align: center; color: #7f8c8d; font-size: 14px;">
+                        <div class="enc-empty-box" style="background: #f8f9fa; border-radius: 8px; padding: 25px; text-align: center; color: #7f8c8d; font-size: 14px;">
                             <i class="fas fa-inbox" style="font-size: 32px; display: block; margin-bottom: 10px; color: #bdc3c7;"></i>
                             ${mensajeVacio || 'No hay respuestas registradas'}
                         </div>`;
@@ -269,12 +269,12 @@
                             : `<div style="width: ${fotoSize}; height: ${fotoSize}; border-radius: 50%; background: #3498db; color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; flex-shrink: 0;">${r.nombre.charAt(0)}</div>`;
                         const bgColor = index % 2 === 0 ? '#f8f9fa' : 'white';
                         html += `
-                            <div class="respuesta-item-pestania" data-nombre="${r.nombre.toLowerCase()}"
+                            <div class="respuesta-item-pestania ${index % 2 === 0 ? 'enc-resp-even' : 'enc-resp-odd'}" data-nombre="${r.nombre.toLowerCase()}"
                                  style="display: flex; align-items: center; gap: 14px; padding: 12px 16px; margin-bottom: 4px; border-radius: 8px; background: ${bgColor}; border-left: 4px solid ${color}; text-align: left; transition: all 0.2s;">
                                 ${fotoHtml}
                                 <div style="flex: 1; min-width: 0; text-align: left;">
-                                    <strong style="font-size: 14px; display: block; text-align: left; color: #2c3e50;">${r.nombre}</strong>
-                                    <span style="font-size: 13px; color: #34495e; text-align: left; display: block; line-height: 1.5;">${r.respuesta}</span>
+                                    <strong class="enc-resp-nombre" style="font-size: 14px; display: block; text-align: left; color: #2c3e50;">${r.nombre}</strong>
+                                    <span class="enc-resp-texto" style="font-size: 13px; color: #34495e; text-align: left; display: block; line-height: 1.5;">${r.respuesta}</span>
                                 </div>
                             </div>`;
                     });
@@ -289,27 +289,27 @@
 
             let html = `
                 <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 0; max-height: 80vh; overflow-y: auto;">
-                    <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; background: white; z-index: 10; padding: 8px 0;">
+                    <div class="enc-sticky-bar" style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 12px; gap: 8px; flex-wrap: wrap; position: sticky; top: 0; background: white; z-index: 10; padding: 8px 0;">
                         <button class="btn btn-success" onclick="descargarHTMLResultados('${periodo}')" style="border-radius: 8px; padding: 8px 18px; font-weight: 600; font-size: 13px;">
                             <i class="fas fa-file-code me-2"></i>Descargar HTML
                         </button>
                     </div>
 
-                    <div id="${htmlId}" style="padding: 20px; background: white; border-radius: 12px;">
+                    <div id="${htmlId}" class="enc-doc-sheet" style="padding: 20px; background: white; border-radius: 12px;">
                         <div style="text-align: center; margin-bottom: 25px;">
-                            <h3 style="color: #2c3e50; margin: 0; font-size: 22px; font-weight: 700;">📊 Resultados de Encuesta de Clima Laboral</h3>
-                            <p style="color: #7f8c8d; margin: 8px 0 4px; font-size: 15px;">Periodo: <strong style="color: #2c3e50;">${periodo}</strong></p>
-                            <p style="color: #7f8c8d; margin: 0; font-size: 15px;">Total de encuestas: <strong style="color: #2c3e50;">${total}</strong></p>
+                            <h3 class="enc-doc-title" style="color: #2c3e50; margin: 0; font-size: 22px; font-weight: 700;">📊 Resultados de Encuesta de Clima Laboral</h3>
+                            <p class="enc-doc-meta" style="color: #7f8c8d; margin: 8px 0 4px; font-size: 15px;">Periodo: <strong style="color: #2c3e50;">${periodo}</strong></p>
+                            <p class="enc-doc-meta" style="color: #7f8c8d; margin: 0; font-size: 15px;">Total de encuestas: <strong style="color: #2c3e50;">${total}</strong></p>
                         </div>
 
                         <div style="margin-bottom: 25px; padding: 0 5px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
                                 <i class="fas fa-bell me-2 text-warning"></i>Alertas y Puntos de Atención
                             </h5>`;
 
             if (alertas.length === 0) {
                 html += `
-                    <div style="background: #d4edda; border-radius: 10px; padding: 18px 20px; border-left: 5px solid #2ecc71;">
+                    <div class="enc-alert-ok" style="background: #d4edda; border-radius: 10px; padding: 18px 20px; border-left: 5px solid #2ecc71;">
                         <p style="margin: 0; color: #155724; font-size: 15px; font-weight: 500;">
                             <i class="fas fa-check-circle me-2" style="color: #2ecc71;"></i>
                             ¡Buenas noticias! Todos los indicadores están en niveles aceptables (promedio ≥ 3).
@@ -319,7 +319,7 @@
                 const criticas = alertas.filter(r => r.promedio < 2);
                 if (criticas.length > 0) {
                     html += `
-                        <div style="background: #f8d7da; border-radius: 10px; padding: 18px 20px; margin-bottom: 12px; border-left: 5px solid #e74c3c; text-align: left;">
+                        <div class="enc-alert-crit" style="background: #f8d7da; border-radius: 10px; padding: 18px 20px; margin-bottom: 12px; border-left: 5px solid #e74c3c; text-align: left;">
                             <p style="margin: 0 0 8px 0; font-weight: 700; color: #721c24; font-size: 15px;"><i class="fas fa-exclamation-circle me-2"></i>ÁREAS CRÍTICAS (Promedio &lt; 2):</p>
                             <ul style="margin: 0; padding-left: 25px; color: #721c24; font-size: 14px;">
                                 ${criticas.map(r => `<li style="margin-bottom: 3px;"><strong>${r.label}</strong>: ${r.promedio.toFixed(2)}/5 (${r.porcentaje.toFixed(0)}%)</li>`).join('')}
@@ -329,7 +329,7 @@
                 const moderadas = alertas.filter(r => r.promedio >= 2 && r.promedio < 3);
                 if (moderadas.length > 0) {
                     html += `
-                        <div style="background: #fff3cd; border-radius: 10px; padding: 18px 20px; border-left: 5px solid #f39c12; text-align: left;">
+                        <div class="enc-alert-mod" style="background: #fff3cd; border-radius: 10px; padding: 18px 20px; border-left: 5px solid #f39c12; text-align: left;">
                             <p style="margin: 0 0 8px 0; font-weight: 700; color: #856404; font-size: 15px;"><i class="fas fa-exclamation-triangle me-2"></i>ÁREAS A MEJORAR (Promedio 2-2.99):</p>
                             <ul style="margin: 0; padding-left: 25px; color: #856404; font-size: 14px;">
                                 ${moderadas.map(r => `<li style="margin-bottom: 3px;"><strong>${r.label}</strong>: ${r.promedio.toFixed(2)}/5 (${r.porcentaje.toFixed(0)}%)</li>`).join('')}
@@ -340,11 +340,11 @@
 
             html += `</div>
                 <div style="margin-bottom: 25px; padding: 0 5px;">
-                    <h5 style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
+                    <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
                         <i class="fas fa-table me-2 text-primary"></i>Resultados por Ítem
                     </h5>
-                    <div style="width: 100%; overflow: auto; max-height: 400px; border: 1px solid #e9ecef; border-radius: 10px;">
-                        <table style="width: 100%; border-collapse: collapse; font-size: 13px; background: white; min-width: 600px;">
+                    <div class="enc-table-wrap" style="width: 100%; overflow: auto; max-height: 400px; border: 1px solid #e9ecef; border-radius: 10px;">
+                        <table class="enc-results-table" style="width: 100%; border-collapse: collapse; font-size: 13px; background: white; min-width: 600px;">
                             <thead style="position: sticky; top: 0; z-index: 5;">
                                 <tr style="background: #2c3e50; color: white;">
                                     <th style="padding: 10px 14px; text-align: left; border: 1px solid #34495e; font-weight: 700; font-size: 12px;">Ítem</th>
@@ -362,7 +362,7 @@
                 else if (r.promedio > 0 && r.promedio < 3) { estado = '🟡 Mejorar'; bgColor = '#fff3cd'; badgeColor = 'warning'; }
 
                 html += `
-                    <tr style="background: ${bgColor}; ${index % 2 === 0 && bgColor === 'white' ? 'background: #fafafa;' : ''}">
+                    <tr class="${r.promedio > 0 && r.promedio < 2 ? 'enc-row-crit' : (r.promedio > 0 && r.promedio < 3 ? 'enc-row-mod' : (index % 2 === 0 ? 'enc-row-even' : 'enc-row-odd'))}" style="background: ${bgColor}; ${index % 2 === 0 && bgColor === 'white' ? 'background: #fafafa;' : ''}">
                         <td style="padding: 8px 14px; border: 1px solid #ddd; text-align: left; font-size: 12px; font-weight: 500;">${r.label}</td>
                         <td style="padding: 8px 14px; border: 1px solid #ddd; text-align: center; font-size: 12px;"><span class="badge bg-secondary" style="font-size: 11px; padding: 3px 12px;">${r.count}/${r.totalEncuestas}</span></td>
                         <td style="padding: 8px 14px; border: 1px solid #ddd; text-align: center; font-weight: ${r.promedio > 0 && r.promedio < 3 ? '700' : 'normal'}; font-size: 13px;">${r.promedio > 0 ? r.promedio.toFixed(2) : 'N/A'}</td>
@@ -373,10 +373,10 @@
 
             html += `</tbody></table></div></div>
                 <div style="padding: 0 5px;">
-                    <h5 style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
+                    <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; border-bottom: 2px solid #e9ecef; padding-bottom: 10px; font-size: 16px; margin-bottom: 15px;">
                         <i class="fas fa-comment-dots me-2 text-primary"></i>Preguntas Abiertas
                     </h5>
-                    <ul class="nav nav-tabs" id="${tabId}" role="tablist" style="border-bottom: 2px solid #dee2e6; gap: 4px; flex-wrap: wrap;">
+                    <ul class="nav nav-tabs enc-open-tabs" id="${tabId}" role="tablist" style="border-bottom: 2px solid #dee2e6; gap: 4px; flex-wrap: wrap;">
                         <li class="nav-item" role="presentation">
                             <button class="nav-link active" id="tab-${tab1.tabPanelId}" data-bs-toggle="tab" data-bs-target="#${tab1.tabPanelId}" type="button" role="tab"
                                     style="border: none; border-radius: 8px 8px 0 0; padding: 10px 20px; font-weight: 600; font-size: 13px; color: #2c3e50; background: #e9ecef; transition: all 0.3s;">
@@ -399,11 +399,11 @@
                             </button>
                         </li>
                     </ul>
-                    <div class="tab-content" style="padding: 15px 5px 5px 5px; background: white; border-radius: 0 0 10px 10px;">
+                    <div class="tab-content enc-open-tab-content" style="padding: 15px 5px 5px 5px; background: white; border-radius: 0 0 10px 10px;">
                         ${tab1.html}${tab2.html}${tab3.html}
                     </div>
                 </div>
-                <div style="text-align: center; margin-top: 25px; padding-top: 15px; border-top: 2px solid #eee; font-size: 11px; color: #999;">
+                <div class="enc-doc-footer" style="text-align: center; margin-top: 25px; padding-top: 15px; border-top: 2px solid #eee; font-size: 11px; color: #999;">
                     Documento generado desde el Sistema de Gestión de Empleados - ${new Date().toLocaleDateString()}
                 </div>
             </div></div>`;
@@ -587,24 +587,24 @@
 
             function generarFilaEstrellas(label, valor) {
                 return `
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: #f8f9fa; border-radius: 6px; margin-bottom: 4px; page-break-inside: avoid;">
-                        <span style="font-size: 0.85rem; color: #2c3e50; flex: 1; text-align: left;">${label}</span>
+                    <div class="enc-star-row" style="display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: #f8f9fa; border-radius: 6px; margin-bottom: 4px; page-break-inside: avoid;">
+                        <span class="enc-star-label" style="font-size: 0.85rem; color: #2c3e50; flex: 1; text-align: left;">${label}</span>
                         <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
                             <span style="font-size: 1rem;">${getStars(valor)}</span>
-                            <span style="font-size: 0.7rem; color: #999; min-width: 30px; text-align: right;">${getStarsText(valor)}</span>
+                            <span class="enc-star-num" style="font-size: 0.7rem; color: #999; min-width: 30px; text-align: right;">${getStarsText(valor)}</span>
                         </div>
                     </div>`;
             }
 
             const html = `
                 <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 0; max-height: 70vh; overflow-y: auto;">
-                    <div style="display: flex; justify-content: flex-end; margin-bottom: 10px; gap: 8px; position: sticky; top: 0; background: white; z-index: 10; padding: 5px 0;">
+                    <div class="enc-sticky-bar" style="display: flex; justify-content: flex-end; margin-bottom: 10px; gap: 8px; position: sticky; top: 0; background: white; z-index: 10; padding: 5px 0;">
                         <button class="btn btn-success btn-sm" onclick="descargarHTMLEncuesta('${htmlId}', '${encuesta.nombre.replace(/'/g, "\\'")}', '${fechaStr.replace(/\//g, '-')}')" style="border-radius: 8px; padding: 6px 16px;">
                             <i class="fas fa-file-code me-1"></i>Descargar HTML
                         </button>
                     </div>
 
-                    <div id="${htmlId}" style="padding: 20px; background: white; border-radius: 12px; text-align: left;">
+                    <div id="${htmlId}" class="enc-doc-sheet" style="padding: 20px; background: white; border-radius: 12px; text-align: left;">
                         <div style="background: linear-gradient(135deg, #1a1a2e, #16213e, #0f3460); border-radius: 16px; padding: ${isMobile ? '15px' : '20px'}; margin-bottom: 20px; color: white;">
                             <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
                                 <div style="position: relative; flex-shrink: 0;">
@@ -629,18 +629,18 @@
                         </div>
 
                         <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 15px; margin-bottom: 20px;">
-                            <div style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
+                            <div class="enc-info-box" style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
                                 <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-clock me-2 text-primary"></i>Tiempo en la organización</h6>
                                 <p style="margin: 0; font-size: 0.95rem;">${encuesta.tiempo || 'No especificado'}</p>
                             </div>
-                            <div style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
+                            <div class="enc-info-box" style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
                                 <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-building me-2 text-primary"></i>Área de trabajo</h6>
                                 <p style="margin: 0; font-size: 0.95rem;">${encuesta.area || 'No especificada'}</p>
                             </div>
                         </div>
 
                         <div style="margin-bottom: 20px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-handshake me-2 text-primary"></i>Clima Laboral</h5>
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-handshake me-2 text-primary"></i>Clima Laboral</h5>
                             <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 6px;">
                                 ${generarFilaEstrellas('Me siento a gusto trabajando', encuesta.clima_1)}
                                 ${generarFilaEstrellas('Existe respeto entre compañeros', encuesta.clima_2)}
@@ -652,7 +652,7 @@
                         </div>
 
                         <div style="margin-bottom: 20px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-user-tie me-2 text-primary"></i>Trato de Encargados y Supervisores</h5>
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-user-tie me-2 text-primary"></i>Trato de Encargados y Supervisores</h5>
                             <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 6px;">
                                 ${generarFilaEstrellas('Me trata con respeto', encuesta.super_1)}
                                 ${generarFilaEstrellas('Escucha mis opiniones', encuesta.super_2)}
@@ -666,7 +666,7 @@
                         </div>
 
                         <div style="margin-bottom: 20px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-users-cog me-2 text-primary"></i>Trato de Coordinación</h5>
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-users-cog me-2 text-primary"></i>Trato de Coordinación</h5>
                             <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 6px;">
                                 ${generarFilaEstrellas('Comunicación adecuada', encuesta.coord_1)}
                                 ${generarFilaEstrellas('Escucha necesidades', encuesta.coord_2)}
@@ -676,7 +676,7 @@
                         </div>
 
                         <div style="margin-bottom: 20px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-handshake me-2 text-primary"></i>Respeto y Dignidad Laboral</h5>
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-handshake me-2 text-primary"></i>Respeto y Dignidad Laboral</h5>
                             <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 6px;">
                                 ${generarFilaEstrellas('Respetado por compañeros', encuesta.respeto_1)}
                                 ${generarFilaEstrellas('Respetado por supervisores', encuesta.respeto_2)}
@@ -686,29 +686,29 @@
                         </div>
 
                         <div style="margin-bottom: 20px;">
-                            <h5 style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-comment-dots me-2 text-primary"></i>Preguntas Abiertas</h5>
-                            <div style="background: #fff9e6; border-radius: 8px; padding: 12px 15px; margin-bottom: 8px; border-left: 4px solid #f39c12;">
-                                <div style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-lightbulb me-1" style="color: #f39c12;"></i>1. ¿Qué mejorarías en la empresa?</div>
-                                <div style="font-size: 0.9rem; margin-top: 3px;">${encuesta.mejorar || 'No especificado'}</div>
+                            <h5 class="enc-sec-title" style="font-weight: 700; color: #2c3e50; margin-bottom: 12px; border-bottom: 2px solid #e9ecef; padding-bottom: 8px; font-size: 1rem;"><i class="fas fa-comment-dots me-2 text-primary"></i>Preguntas Abiertas</h5>
+                            <div class="enc-open-q enc-open-q-warn" style="background: #fff9e6; border-radius: 8px; padding: 12px 15px; margin-bottom: 8px; border-left: 4px solid #f39c12;">
+                                <div class="enc-open-q-label" style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-lightbulb me-1" style="color: #f39c12;"></i>1. ¿Qué mejorarías en la empresa?</div>
+                                <div class="enc-open-q-answer" style="font-size: 0.9rem; margin-top: 3px; color: #2c3e50;">${encuesta.mejorar || 'No especificado'}</div>
                             </div>
-                            <div style="background: #f8d7da; border-radius: 8px; padding: 12px 15px; margin-bottom: 8px; border-left: 4px solid #e74c3c;">
-                                <div style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-exclamation-triangle me-1" style="color: #e74c3c;"></i>2. ¿Has sido víctima de maltrato, gritos o humillaciones?</div>
-                                <div style="font-size: 0.9rem; margin-top: 3px;">${encuesta.maltrato || 'No especificado'}</div>
+                            <div class="enc-open-q enc-open-q-danger" style="background: #f8d7da; border-radius: 8px; padding: 12px 15px; margin-bottom: 8px; border-left: 4px solid #e74c3c;">
+                                <div class="enc-open-q-label" style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-exclamation-triangle me-1" style="color: #e74c3c;"></i>2. ¿Has sido víctima de maltrato, gritos o humillaciones?</div>
+                                <div class="enc-open-q-answer" style="font-size: 0.9rem; margin-top: 3px; color: #2c3e50;">${encuesta.maltrato || 'No especificado'}</div>
                             </div>
-                            <div style="background: #d4edda; border-radius: 8px; padding: 12px 15px; border-left: 4px solid #2ecc71;">
-                                <div style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-heart me-1" style="color: #2ecc71;"></i>3. ¿Qué te gusta de tu trabajo y qué cambiarías?</div>
-                                <div style="font-size: 0.9rem; margin-top: 3px;">${encuesta.gusta_cambiar || 'No especificado'}</div>
+                            <div class="enc-open-q enc-open-q-success" style="background: #d4edda; border-radius: 8px; padding: 12px 15px; border-left: 4px solid #2ecc71;">
+                                <div class="enc-open-q-label" style="font-size: 0.8rem; color: #7f8c8d; font-weight: 600;"><i class="fas fa-heart me-1" style="color: #2ecc71;"></i>3. ¿Qué te gusta de tu trabajo y qué cambiarías?</div>
+                                <div class="enc-open-q-answer" style="font-size: 0.9rem; margin-top: 3px; color: #2c3e50;">${encuesta.gusta_cambiar || 'No especificado'}</div>
                             </div>
                         </div>
 
                         ${encuesta.firma ? `
-                            <div class="firma-container" style="background: #f0f8ff; border-radius: 10px; padding: 12px; border: 1px solid #d4edda; text-align: center; margin-top: 10px;">
+                            <div class="firma-container enc-firma-box" style="background: #f0f8ff; border-radius: 10px; padding: 12px; border: 1px solid #d4edda; text-align: center; margin-top: 10px;">
                                 <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-signature me-2 text-success"></i>Firma del Responsable</h6>
                                 <img src="${encuesta.firma}" style="max-width: 180px; max-height: 70px; border: 1px solid #ccc; border-radius: 8px; padding: 5px; background: white; display: block; margin: 0 auto;"
                                      onerror="this.style.display='none'; this.parentElement.innerHTML += '<p style=\\'color: #999; font-size: 0.85rem;\\'>No se pudo cargar la firma</p>'">
                             </div>` : ''}
 
-                        <div style="text-align: center; margin-top: 20px; padding-top: 10px; border-top: 1px solid #eee; font-size: 0.65rem; color: #999;">
+                        <div class="enc-doc-footer" style="text-align: center; margin-top: 20px; padding-top: 10px; border-top: 1px solid #eee; font-size: 0.65rem; color: #999;">
                             Documento generado desde el Sistema de Gestión de Empleados - ${new Date().toLocaleDateString()}
                         </div>
                     </div>

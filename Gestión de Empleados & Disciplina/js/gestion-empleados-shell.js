@@ -806,6 +806,45 @@
             actualizarBadgeCarnets();
             actualizarBadgePermisos();
             actualizarEstadoConexion();
+            actualizarIndicadorCumpleTab();
+        }
+
+        function actualizarIndicadorCumpleTab() {
+            const giftEl = document.getElementById('cumple-tab-gift');
+            const tabEl = document.getElementById('cumpleaneros-tab');
+            if (!giftEl || !tabEl) return;
+
+            const activos = Array.isArray(datosLocales && datosLocales.activos) ? datosLocales.activos : [];
+            const hoy = (window.PibrisaDate && typeof window.PibrisaDate.now === 'function')
+                ? window.PibrisaDate.now()
+                : null;
+            const diaHoy = hoy ? hoy.date() : new Date().getDate();
+            const mesHoy = hoy ? hoy.month() : new Date().getMonth();
+
+            const cumplesHoy = activos.filter(col => {
+                if (!col || !col.fechaNacimiento) return false;
+                if (window.PibrisaDate && typeof window.PibrisaDate.parseFechaNacimiento === 'function') {
+                    const fn = window.PibrisaDate.parseFechaNacimiento(col.fechaNacimiento);
+                    return fn && fn.date() === diaHoy && fn.month() === mesHoy;
+                }
+                const d = new Date(col.fechaNacimiento + 'T00:00:00');
+                return !isNaN(d.getTime()) && d.getDate() === diaHoy && d.getMonth() === mesHoy;
+            });
+
+            if (cumplesHoy.length > 0) {
+                const nombres = cumplesHoy.map(c => c.nombre).filter(Boolean).join(', ');
+                const textoTitle = cumplesHoy.length === 1
+                    ? `¡Hoy cumple años ${nombres}!`
+                    : `¡Hoy cumplen años: ${nombres}!`;
+                giftEl.style.display = 'inline-flex';
+                giftEl.title = textoTitle;
+                tabEl.classList.add('tiene-cumple-hoy');
+                tabEl.title = textoTitle;
+            } else {
+                giftEl.style.display = 'none';
+                tabEl.classList.remove('tiene-cumple-hoy');
+                tabEl.removeAttribute('title');
+            }
         }
 
         // ==================== CONEXIÓN Y BADGES EN ENCABEZADO ====================

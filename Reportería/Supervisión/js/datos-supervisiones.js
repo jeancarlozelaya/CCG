@@ -455,6 +455,13 @@
                 }
             });
 
+            const esOscuroChart = document.documentElement.classList.contains('modo-oscuro');
+            Chart.defaults.color = esOscuroChart ? '#cbd5e1' : '#666666';
+            Chart.defaults.borderColor = esOscuroChart ? 'rgba(148, 163, 184, 0.18)' : 'rgba(0, 0, 0, 0.1)';
+            if (Chart.defaults.plugins && Chart.defaults.plugins.title) {
+                Chart.defaults.plugins.title.color = esOscuroChart ? '#f1f5f9' : '#2c3e50';
+            }
+
             const ctxMensual = document.getElementById('chartMensual');
             if (chartMensual) chartMensual.destroy();
             chartMensual = new Chart(ctxMensual, {

@@ -254,13 +254,45 @@
             (n) => `🎂 ¡Muchas felicidades! 🥳 Que este día sea el comienzo de un año lleno de oportunidades, crecimiento y éxito. ¡Disfruta tu día y sigue brillando! 🌟🎊`,
             (n) => `🎈 ¡Feliz cumpleaños! 🎉 Que la felicidad, la salud y el amor te acompañen siempre. Nunca dejes de soñar en grande y luchar por lo que quieres. 🚀🥂`,
             (n) => `🎁 ¡Felicidades! 🎂 Hoy celebramos tu vida y todo lo increíble que eres. Que sigas conquistando metas y viviendo momentos inolvidables. 🎊🥳`,
-            (n) => `🎊 ¡Que viva el cumpleañero! 🥳 Que este año traiga nuevas aventuras, aprendizajes y muchas victorias. Confía en ti mismo y sigue adelante. 🎂🔥`
+            (n) => `🎊 ¡Que viva el cumpleañero! 🥳 Que este año traiga nuevas aventuras, aprendizajes y muchas victorias. Confía en ti mismo y sigue adelante. 🎂🔥`,
+            (n) => `🌟 ¡Feliz vuelta al sol! 🎂 Que cada mañana de este nuevo año te regale motivos para sonreír, energía para avanzar y bendiciones sin medida. 🎈✨`,
+            (n) => `🥳 ¡Hoy es tu gran día! 🎉 Gracias por aportar tu esfuerzo, tu alegría y tu talento cada día. ¡Que celebres rodeado de quienes más quieres! 🎂💛`,
+            (n) => `🎂 ¡Muchísimas felicidades! 🎁 Que este nuevo capítulo venga cargado de paz, prosperidad y metas cumplidas. ¡Disfruta cada instante al máximo! 🌟🥂`,
+            (n) => `🎉 ¡A celebrar en grande! 🥳 Te deseamos un cumpleaños inolvidable, lleno de abrazos sinceros, risas contagiosas y sueños hechos realidad. 🎈🎂`,
+            (n) => `✨ ¡Feliz cumpleaños! 🎊 Que la vida te premie con salud abundante, proyectos exitosos y momentos que llenen tu corazón de alegría. 🎁🌟`,
+            (n) => `🎈 ¡Hoy brindamos por ti! 🥂 Que nunca te falten motivos para agradecer, fuerzas para superar retos y sueños nuevos por conquistar. ¡Felicidades! 🎂🚀`,
+            (n) => `🎁 ¡Un año más de luz y logros! 🌟 Que este día especial esté lleno de sorpresas bonitas, cariño genuino y mucha felicidad. ¡Feliz cumpleaños! 🥳🎉`,
+            (n) => `🎂 ¡Que tengas un día espectacular! 🎊 Te deseamos un año lleno de puertas abiertas, nuevas alegrías y éxitos bien merecidos. ¡Sigue brillando! ✨🔥`,
+            (n) => `🥳 ¡Feliz cumpleaños! 🎈 Que cada paso que des en este nuevo año te acerque más a tus anhelos y te llene de orgullo y satisfacción. 🎂💫`,
+            (n) => `🌟 ¡Celebramos tu vida hoy! 🎉 Que el entusiasmo, la buena salud y las grandes bendiciones te acompañen en cada día de esta nueva etapa. 🎁🥂`,
+            (n) => `🎊 ¡Muchas bendiciones en tu cumpleaños! 🎂 Que nunca falten la alegría en tu hogar, el éxito en tus proyectos y la paz en tu corazón. 🎈✨`,
+            (n) => `🚀 ¡Feliz cumpleaños! 🥳 Eres una persona valiosa y hoy te deseamos un año extraordinario lleno de aprendizajes, triunfos y felicidad. 🎂🌟`,
+            (n) => `🎈 ¡Que sea un cumpleaños mágico! 🎁 Disfruta tu día con alegría, celebra todo lo que has logrado y prepárate para lo mejor que está por venir. 🎉✨`,
+            (n) => `🎂 ¡Felicidades en tu día! 🌟 Que este nuevo año te sorprenda con buenas noticias, momentos memorables y razones de sobra para sonreír. 🥳🥂`,
+            (n) => `🎉 ¡Feliz cumpleaños y mil éxitos más! 🎊 Que cada deseo que pidas al soplar las velas se convierta en una hermosa realidad. ¡A disfrutar! 🎂🔥`
         ];
 
         const MENSAJES_CUMPLE_PLURAL = [
             (nombres) => `🎉 ¡Hoy celebramos a nuestros cumpleañeros! 🎂 Que este nuevo año de vida les acerque a cumplir todos sus sueños y metas. ¡El futuro es suyo! 🚀✨`,
             (nombres) => `🥳 ¡Muchas felicidades! 🎂 Que este día sea el comienzo de un año lleno de oportunidades, crecimiento, salud y éxito. ¡Sigan brillando! 🌟🎊`,
-            (nombres) => `🎈 ¡Feliz cumpleaños! 🎉 Que la alegría y las bendiciones les acompañen siempre en cada paso y logro. ¡A celebrar en grande! 🚀🥂`
+            (nombres) => `🎈 ¡Feliz cumpleaños! 🎉 Que la alegría y las bendiciones les acompañen siempre en cada paso y logro. ¡A celebrar en grande! 🚀🥂`,
+            (nombres) => `🎁 ¡Doble alegría hoy en nuestro equipo! 🎂 Les deseamos un año maravilloso repleto de salud, unión, risas y grandes victorias. 🥳✨`,
+            (nombres) => `🌟 ¡Feliz vuelta al sol a nuestros cumpleañeros! 🎉 Que cada día de este nuevo año les regale motivos para sonreír y crecer sin límites. 🎈🎂`,
+            (nombres) => `🎊 ¡Hoy la fiesta es por ustedes! 🥳 Gracias por su dedicación y buena energía. ¡Que disfruten un día inolvidable rodeados de cariño! 🎂💛`,
+            (nombres) => `🎂 ¡Muchísimas felicidades a todos los cumpleañeros de hoy! 🎁 Que este nuevo capítulo les traiga paz, prosperidad y metas cumplidas. 🌟🥂`,
+            (nombres) => `🎉 ¡A celebrar juntos en grande! 🥳 Les deseamos un cumpleaños espectacular, lleno de abrazos sinceros y sueños hechos realidad. 🎈✨`,
+            (nombres) => `✨ ¡Feliz cumpleaños! 🎊 Que la vida les premie con salud abundante, proyectos exitosos y momentos que llenen sus corazones de alegría. 🎁🌟`,
+            (nombres) => `🎈 ¡Hoy brindamos por nuestros cumpleañeros! 🥂 Que nunca les falten motivos para agradecer, fuerzas para avanzar y metas por conquistar. 🎂🚀`,
+            (nombres) => `🎁 ¡Un año más de luz y logros para celebrar! 🌟 Que este día especial esté lleno de sorpresas bonitas, cariño genuino y mucha felicidad. 🥳🎉`,
+            (nombres) => `🎂 ¡Que tengan un día verdaderamente espectacular! 🎊 Les deseamos un año de puertas abiertas, nuevas alegrías y éxitos bien merecidos. ✨🔥`,
+            (nombres) => `🥳 ¡Feliz cumpleaños a quienes hoy celebran la vida! 🎈 Que cada paso en este nuevo año les acerque a sus mayores anhelos. 🎂💫`,
+            (nombres) => `🌟 ¡Hoy celebramos con mucha alegría! 🎉 Que el entusiasmo, la buena salud y las bendiciones les acompañen en cada día de esta nueva etapa. 🎁🥂`,
+            (nombres) => `🎊 ¡Muchas bendiciones en su cumpleaños! 🎂 Que nunca falten la alegría en sus hogares, el éxito en sus proyectos y la paz en sus corazones. 🎈✨`,
+            (nombres) => `🚀 ¡Feliz cumpleaños, equipo! 🥳 Su esfuerzo y entusiasmo hacen la diferencia cada día. ¡Les deseamos un año extraordinario lleno de triunfos! 🎂🌟`,
+            (nombres) => `🎈 ¡Que sea un cumpleaños inolvidable para cada uno! 🎁 Disfruten su día con alegría y prepárense para las cosas buenas que vienen en camino. 🎉✨`,
+            (nombres) => `🎂 ¡Felicidades en su gran día! 🌟 Que este nuevo año les sorprenda con excelentes noticias, momentos memorables y sonrisas infinitas. 🥳🥂`,
+            (nombres) => `🎉 ¡Que viva la alegría de cumplir un año más! 🎊 Que cada deseo que pidan hoy se transforme en logros, salud y felicidad compartida. 🎂🔥`,
+            (nombres) => `🥳 ¡Celebración especial hoy! 🎁 Les enviamos un enorme abrazo y los mejores deseos para que este nuevo año sea el mejor de todos. 🌟🎈`
         ];
 
         let cumpleañerosHoyLista = [];

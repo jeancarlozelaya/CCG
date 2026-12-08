@@ -461,3 +461,20 @@ function calcularFechaVencimientoContrato(fechaInicioStr, duracion) {
     fechaVencimiento.setDate(fechaVencimiento.getDate() - 1);
     return fechaVencimiento;
 }
+
+
+// ==================== TEMA OSCURO PARA CHART.JS EN SUBPÁGINAS ====================
+(function aplicarTemaChartsGestion() {
+    function syncChartTheme() {
+        if (typeof Chart === 'undefined' || !Chart.defaults) return;
+        const oscuro = document.documentElement.classList.contains('modo-oscuro');
+        Chart.defaults.color = oscuro ? '#cbd5e1' : '#666666';
+        Chart.defaults.borderColor = oscuro ? 'rgba(148, 163, 184, 0.18)' : 'rgba(0, 0, 0, 0.1)';
+        if (Chart.defaults.plugins && Chart.defaults.plugins.title) {
+            Chart.defaults.plugins.title.color = oscuro ? '#f1f5f9' : '#2c3e50';
+        }
+    }
+    syncChartTheme();
+    document.addEventListener('DOMContentLoaded', syncChartTheme);
+    window.addEventListener('pibrisa:theme-change', syncChartTheme);
+})();

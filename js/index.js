@@ -233,21 +233,24 @@
 
                 const activos = Array.isArray(data.activos) ? data.activos : [];
 
-                localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
-                    fecha: getCurrentDateInHonduras().format('YYYY-MM-DD'),
-                    timestamp: Date.now(),
-                    activos: activos,
-                    disciplina: Array.isArray(data.disciplina) ? data.disciplina : []
-                }));
-
-                try {
-                    const keysToClear = [];
-                    for (let i = 0; i < localStorage.length; i++) {
-                        const k = localStorage.key(i);
-                        if (k && k.startsWith('pibrisa_mi_perfil_')) keysToClear.push(k);
-                    }
-                    keysToClear.forEach((k) => localStorage.removeItem(k));
-                } catch (e) {}
+                if (window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
+                    window.PibrisaEmployees.saveLocalActivos(activos, data.disciplina, { raw: data });
+                } else {
+                    localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify({
+                        fecha: getCurrentDateInHonduras().format('YYYY-MM-DD'),
+                        timestamp: Date.now(),
+                        activos: activos,
+                        disciplina: Array.isArray(data.disciplina) ? data.disciplina : []
+                    }));
+                    try {
+                        const keysToClear = [];
+                        for (let i = 0; i < localStorage.length; i++) {
+                            const k = localStorage.key(i);
+                            if (k && k.startsWith('pibrisa_mi_perfil_')) keysToClear.push(k);
+                        }
+                        keysToClear.forEach((k) => localStorage.removeItem(k));
+                    } catch (e) {}
+                }
 
                 mostrarIconoRegaloSiHayCumple(activos);
                 actualizarMetaCacheColaboradores();

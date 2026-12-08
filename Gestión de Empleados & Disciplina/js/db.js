@@ -58,7 +58,7 @@ const PB_DB = {
         if (clave === 'principal' && datos && Array.isArray(datos.activos)) {
             try {
                 if (window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
-                    window.PibrisaEmployees.saveLocalActivos(datos.activos, datos.disciplina);
+                    window.PibrisaEmployees.saveLocalActivos(datos.activos, datos.disciplina, { skipIDB: true });
                 } else {
                     const hoy = (window.PibrisaDate && typeof window.PibrisaDate.now === 'function')
                         ? window.PibrisaDate.now().format('YYYY-MM-DD')

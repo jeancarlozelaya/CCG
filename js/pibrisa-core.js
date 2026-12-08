@@ -1122,6 +1122,8 @@
             overflow: hidden;
             display: flex;
             flex-direction: column;
+            padding-bottom: env(safe-area-inset-bottom, 0px);
+            box-sizing: border-box;
             color: white;
             user-select: none;
             -webkit-user-select: none;
@@ -1305,7 +1307,7 @@
             align-items: center;
             justify-content: center;
             gap: 8px;
-            padding: 10px 16px;
+            padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
             background: rgba(20, 24, 34, 0.92);
             border-top: 1px solid rgba(255, 255, 255, 0.12);
             overflow-x: auto;
@@ -3817,9 +3819,21 @@
         }
     }
 
+    const GLOBAL_VIEWPORT_SAFE_AREA_CSS = `
+        html {
+            scroll-padding-bottom: env(safe-area-inset-bottom, 0px);
+        }
+        @supports (height: 100dvh) {
+            .modal-fullscreen {
+                height: 100dvh;
+            }
+        }
+    `;
+
     function applyThemeToDocument(targetDoc, mode) {
         if (!targetDoc) return;
         const esOscuro = resolveThemeIsDark(mode);
+        ensureStyleInDoc(targetDoc, 'pb-global-viewport-style', GLOBAL_VIEWPORT_SAFE_AREA_CSS);
         ensureStyleInDoc(targetDoc, 'pb-global-dark-theme-style', GLOBAL_DARK_THEME_CSS);
         if (targetDoc.documentElement) {
             targetDoc.documentElement.classList.toggle('modo-oscuro', esOscuro);
@@ -3997,19 +4011,220 @@
         return null;
     }
 
-    function saveEmpleadosCache(activos, disciplina) {
+    function normalizeEmpId(val) {
+        return String(val || '').replace(/\D/g, '');
+    }
+
+    function broadcastEmpCacheUpdate() {
+        try {
+            if (typeof BroadcastChannel !== 'undefined') {
+                const ch = new BroadcastChannel('pb_sync_channel');
+                ch.postMessage({
+                    tipo: 'PB_DB_EVENT',
+                    evento: 'cache_actualizado',
+                    detalle: {},
+                    origen: (typeof location !== 'undefined' && location.pathname) ? location.pathname : ''
+                });
+                ch.close();
+            }
+        } catch {}
+    }
+
+    function clearPerfilCaches() {
+        try {
+            const keysToClear = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('pibrisa_mi_perfil_')) keysToClear.push(k);
+            }
+            keysToClear.forEach((k) => localStorage.removeItem(k));
+        } catch {}
+    }
+
+    function syncEmpleadosToIDB(activos, disciplina, rawData) {
+        return new Promise((resolve) => {
+            try {
+                if (typeof indexedDB === 'undefined' || !Array.isArray(activos) || activos.length === 0) {
+                    return resolve(false);
+                }
+                const req = indexedDB.open(EMP_IDB_NAME, 1);
+                req.onupgradeneeded = (ev) => {
+                    const db = ev.target.result;
+                    if (!db.objectStoreNames.contains(EMP_IDB_STORE)) {
+                        db.createObjectStore(EMP_IDB_STORE, { keyPath: 'clave' });
+                    }
+                    if (!db.objectStoreNames.contains('cola_pendientes')) {
+                        const st = db.createObjectStore('cola_pendientes', { keyPath: 'id', autoIncrement: true });
+                        st.createIndex('timestamp', 'timestamp', { unique: false });
+                    }
+                };
+                req.onsuccess = (ev) => {
+                    const db = ev.target.result;
+                    try {
+                        if (!db.objectStoreNames.contains(EMP_IDB_STORE)) {
+                            db.close();
+                            return resolve(false);
+                        }
+                        const tx = db.transaction([EMP_IDB_STORE], 'readwrite');
+                        const store = tx.objectStore(EMP_IDB_STORE);
+                        const getReq = store.get('principal');
+                        getReq.onsuccess = () => {
+                            const existing = (getReq.result && getReq.result.datos) ? getReq.result.datos : {};
+                            const raw = (rawData && typeof rawData === 'object') ? rawData : {};
+                            const merged = {
+                                ...existing,
+                                activos: activos,
+                                ingresos: Array.isArray(raw.ingresos) ? raw.ingresos : (Array.isArray(existing.ingresos) ? existing.ingresos : []),
+                                egresos: Array.isArray(raw.egresos) ? raw.egresos : (Array.isArray(existing.egresos) ? existing.egresos : []),
+                                ausencias: Array.isArray(raw.ausencias) ? raw.ausencias : (Array.isArray(existing.ausencias) ? existing.ausencias : []),
+                                disciplina: Array.isArray(disciplina)
+                                    ? disciplina
+                                    : (Array.isArray(raw.disciplina) ? raw.disciplina : (Array.isArray(existing.disciplina) ? existing.disciplina : [])),
+                                evaluaciones: Array.isArray(raw.evaluaciones) ? raw.evaluaciones : (Array.isArray(existing.evaluaciones) ? existing.evaluaciones : []),
+                                incidentes: Array.isArray(raw.incidentes) ? raw.incidentes : (Array.isArray(existing.incidentes) ? existing.incidentes : []),
+                                horasExtras: Array.isArray(raw.horasExtras) ? raw.horasExtras : (Array.isArray(existing.horasExtras) ? existing.horasExtras : []),
+                                asistencia: Array.isArray(raw.asistencia) ? raw.asistencia : (Array.isArray(existing.asistencia) ? existing.asistencia : [])
+                            };
+                            const putReq = store.put({
+                                clave: 'principal',
+                                datos: merged,
+                                updatedAt: new Date().toISOString()
+                            });
+                            putReq.onsuccess = () => {
+                                broadcastEmpCacheUpdate();
+                                resolve(true);
+                            };
+                            putReq.onerror = () => resolve(false);
+                        };
+                        getReq.onerror = () => resolve(false);
+                        tx.oncomplete = () => { try { db.close(); } catch {} };
+                        tx.onerror = () => { try { db.close(); } catch {} };
+                    } catch {
+                        try { db.close(); } catch {}
+                        resolve(false);
+                    }
+                };
+                req.onerror = () => resolve(false);
+            } catch {
+                resolve(false);
+            }
+        });
+    }
+
+    function saveEmpleadosCache(activos, disciplina, opts) {
+        const options = opts || {};
         try {
             if (!Array.isArray(activos) || activos.length === 0) return;
             const today = getCurrentDateInHonduras().format('YYYY-MM-DD');
             const prev = readEmpleadosFromLS();
+            const discFinal = Array.isArray(disciplina)
+                ? disciplina
+                : (options.raw && Array.isArray(options.raw.disciplina)
+                    ? options.raw.disciplina
+                    : ((prev && prev.disciplina) || []));
             const payload = {
                 fecha: today,
                 timestamp: Date.now(),
                 activos,
-                disciplina: Array.isArray(disciplina) ? disciplina : ((prev && prev.disciplina) || [])
+                disciplina: discFinal
             };
             localStorage.setItem(EMP_LS_KEY, JSON.stringify(payload));
+            if (!options.keepPerfilCache) {
+                clearPerfilCaches();
+            }
+            if (!options.skipIDB) {
+                syncEmpleadosToIDB(activos, discFinal, options.raw);
+            }
         } catch {}
+    }
+
+    function updateSingleColaborador(perfilActualizado) {
+        if (!perfilActualizado || typeof perfilActualizado !== 'object') return Promise.resolve(false);
+        const idObj = normalizeEmpId(perfilActualizado.identidad);
+        const nombreObj = String(perfilActualizado.nombre || '').trim().toLowerCase();
+        if (!idObj && !nombreObj) return Promise.resolve(false);
+
+        const matchFn = (c) => {
+            if (!c) return false;
+            if (idObj && normalizeEmpId(c.identidad) === idObj) return true;
+            if (!idObj && nombreObj && String(c.nombre || '').trim().toLowerCase() === nombreObj) return true;
+            return false;
+        };
+
+        // 1. Actualizar localStorage (Index y formularios)
+        try {
+            const raw = localStorage.getItem(EMP_LS_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.activos)) {
+                    const idx = parsed.activos.findIndex(matchFn);
+                    if (idx >= 0) {
+                        parsed.activos[idx] = { ...parsed.activos[idx], ...perfilActualizado };
+                        parsed.timestamp = Date.now();
+                        parsed.fecha = getCurrentDateInHonduras().format('YYYY-MM-DD');
+                        localStorage.setItem(EMP_LS_KEY, JSON.stringify(parsed));
+                    }
+                }
+            }
+        } catch {}
+
+        // 2. Actualizar IndexedDB (Gestión de Empleados)
+        return new Promise((resolve) => {
+            try {
+                if (typeof indexedDB === 'undefined') return resolve(false);
+                const req = indexedDB.open(EMP_IDB_NAME, 1);
+                req.onupgradeneeded = (ev) => {
+                    const db = ev.target.result;
+                    if (!db.objectStoreNames.contains(EMP_IDB_STORE)) {
+                        db.createObjectStore(EMP_IDB_STORE, { keyPath: 'clave' });
+                    }
+                    if (!db.objectStoreNames.contains('cola_pendientes')) {
+                        const st = db.createObjectStore('cola_pendientes', { keyPath: 'id', autoIncrement: true });
+                        st.createIndex('timestamp', 'timestamp', { unique: false });
+                    }
+                };
+                req.onsuccess = (ev) => {
+                    const db = ev.target.result;
+                    try {
+                        if (!db.objectStoreNames.contains(EMP_IDB_STORE)) {
+                            db.close();
+                            return resolve(false);
+                        }
+                        const tx = db.transaction([EMP_IDB_STORE], 'readwrite');
+                        const store = tx.objectStore(EMP_IDB_STORE);
+                        const getReq = store.get('principal');
+                        getReq.onsuccess = () => {
+                            const reg = getReq.result;
+                            if (!reg || !reg.datos || !Array.isArray(reg.datos.activos)) {
+                                return resolve(false);
+                            }
+                            const idx = reg.datos.activos.findIndex(matchFn);
+                            if (idx >= 0) {
+                                reg.datos.activos[idx] = { ...reg.datos.activos[idx], ...perfilActualizado };
+                                reg.updatedAt = new Date().toISOString();
+                                const putReq = store.put(reg);
+                                putReq.onsuccess = () => {
+                                    broadcastEmpCacheUpdate();
+                                    resolve(true);
+                                };
+                                putReq.onerror = () => resolve(false);
+                            } else {
+                                resolve(false);
+                            }
+                        };
+                        getReq.onerror = () => resolve(false);
+                        tx.oncomplete = () => { try { db.close(); } catch {} };
+                        tx.onerror = () => { try { db.close(); } catch {} };
+                    } catch {
+                        try { db.close(); } catch {}
+                        resolve(false);
+                    }
+                };
+                req.onerror = () => resolve(false);
+            } catch {
+                resolve(false);
+            }
+        });
     }
 
     async function getLocalActivos() {
@@ -4053,7 +4268,7 @@
             if (data && Array.isArray(data.activos)) {
                 const activos = data.activos;
                 const disciplina = Array.isArray(data.disciplina) ? data.disciplina : [];
-                saveEmpleadosCache(activos, disciplina);
+                saveEmpleadosCache(activos, disciplina, { raw: data });
                 return { activos, disciplina, timestamp: Date.now(), source: 'remote', raw: data };
             }
             return null;
@@ -4171,7 +4386,8 @@
         LS_KEY: EMP_LS_KEY,
         getLocalActivos,
         loadActivos,
-        saveLocalActivos: saveEmpleadosCache
+        saveLocalActivos: saveEmpleadosCache,
+        updateSingleColaborador
     };
 })(window);
 

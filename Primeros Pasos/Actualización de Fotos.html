@@ -544,24 +544,32 @@
         /**
          * Carga la lista de colaboradores activos
          */
-        function cargarColaboradoresActivos() {
-            $('#overlay').css('display', 'flex');
-            $('#loadingMessage p').text('Cargando lista de colaboradores...');
+        function cargarColaboradoresActivos(silencioso = false) {
+            if (!silencioso) {
+                $('#overlay').css('display', 'flex');
+                $('#loadingMessage p').text('Cargando lista de colaboradores...');
+            }
 
-            $.get(SCRIPT_URL_OBTENER)
+            $.get(SCRIPT_URL_OBTENER + '?t=' + Date.now())
                 .done(function(data) {
-                    $('#overlay').hide();
+                    if (!silencioso) $('#overlay').hide();
                     
                     if (data.error) {
-                        Swal.fire({
-                            title: 'Error',
-                            text: 'No se pudo cargar la lista de colaboradores: ' + (data.mensaje || 'Error desconocido'),
-                            icon: 'error',
-                            confirmButtonText: 'Reintentar'
-                        }).then(() => {
-                            cargarColaboradoresActivos();
-                        });
+                        if (!silencioso) {
+                            Swal.fire({
+                                title: 'Error',
+                                text: 'No se pudo cargar la lista de colaboradores: ' + (data.mensaje || 'Error desconocido'),
+                                icon: 'error',
+                                confirmButtonText: 'Reintentar'
+                            }).then(() => {
+                                cargarColaboradoresActivos();
+                            });
+                        }
                         return;
+                    }
+
+                    if (Array.isArray(data.activos) && window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
+                        window.PibrisaEmployees.saveLocalActivos(data.activos, data.disciplina, { raw: data });
                     }
 
                     colaboradoresActivos = (data.activos || []).map(col => ({
@@ -571,15 +579,17 @@
 
                 })
                 .fail(function() {
-                    $('#overlay').hide();
-                    Swal.fire({
-                        title: 'Error de Conexión',
-                        text: 'No se pudo conectar al servidor. Verifique su conexión a internet.',
-                        icon: 'error',
-                        confirmButtonText: 'Reintentar'
-                    }).then(() => {
-                        cargarColaboradoresActivos();
-                    });
+                    if (!silencioso) {
+                        $('#overlay').hide();
+                        Swal.fire({
+                            title: 'Error de Conexión',
+                            text: 'No se pudo conectar al servidor. Verifique su conexión a internet.',
+                            icon: 'error',
+                            confirmButtonText: 'Reintentar'
+                        }).then(() => {
+                            cargarColaboradoresActivos();
+                        });
+                    }
                 });
         }
 
@@ -1010,8 +1020,11 @@
 
             function enviarSiguiente() {
                 if (index >= pendientesArray.length) {
-                    // Terminó
+                    // Terminó: sincronizar de inmediato en segundo plano para Index y Gestión de Empleados
                     $('#overlay').hide();
+                    if (exitosas > 0) {
+                        cargarColaboradoresActivos(true);
+                    }
                     
                     if (fallidas === 0) {
                         Swal.fire({
@@ -1031,7 +1044,7 @@
                             $('#area-nueva-foto').hide();
                             actualizarListaPendientes();
                             
-                            // Recargar datos
+                            // Recargar datos y sincronizar caché compartida
                             cargarColaboradoresActivos();
                         });
                     } else {

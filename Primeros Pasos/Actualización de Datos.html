@@ -525,6 +525,10 @@
 
         function actualizarColaboradorEnCacheGeneral(perfilActualizado) {
             try {
+                if (window.PibrisaEmployees && typeof window.PibrisaEmployees.updateSingleColaborador === 'function') {
+                    window.PibrisaEmployees.updateSingleColaborador(perfilActualizado);
+                    return;
+                }
                 const raw = localStorage.getItem(ACTIVOS_CACHE_KEY);
                 if (!raw) return;
                 const parsed = JSON.parse(raw);
@@ -533,6 +537,7 @@
                 const idx = parsed.activos.findIndex(c => normalizarId(c.identidad) === idObj);
                 if (idx >= 0) {
                     parsed.activos[idx] = { ...parsed.activos[idx], ...perfilActualizado };
+                    parsed.timestamp = Date.now();
                     localStorage.setItem(ACTIVOS_CACHE_KEY, JSON.stringify(parsed));
                 }
             } catch (e) {}
@@ -548,7 +553,7 @@
                 contactoEmergencia: norm.contactoEmergencia || '',
                 movilEmergencia: norm.movilEmergencia || ''
             };
-            mostrarFoto(norm.fotoUrl, norm.nombre);
+            mostrarFoto(norm);
             mostrarDatosEnFormulario(norm);
             $('#foto-container').show();
             $('#formulario-datos').show();
@@ -584,6 +589,9 @@
                 .done(function(data) {
                     $('#overlay').hide();
                     if (data && !data.error && Array.isArray(data.activos)) {
+                        if (window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
+                            window.PibrisaEmployees.saveLocalActivos(data.activos, data.disciplina, { raw: data, keepPerfilCache: true });
+                        }
                         const activosNorm = data.activos.map(normalizarColaborador);
                         const propio = activosNorm.find(c => normalizarId(c.identidad) === idObj);
                         if (propio) {
@@ -663,7 +671,7 @@
             $('#overlay').css('display', 'flex');
             $('#loadingMessage p').text('Cargando lista de colaboradores...');
 
-            $.get(SCRIPT_URL_OBTENER)
+            $.get(SCRIPT_URL_OBTENER + '?t=' + Date.now())
                 .done(function(data) {
                     $('#overlay').hide();
                     
@@ -677,6 +685,10 @@
                             cargarColaboradoresActivos();
                         });
                         return;
+                    }
+
+                    if (Array.isArray(data.activos) && window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
+                        window.PibrisaEmployees.saveLocalActivos(data.activos, data.disciplina, { raw: data });
                     }
 
                     colaboradoresActivos = (data.activos || []).map(col => ({
@@ -1074,20 +1086,20 @@
                     $('#overlay').hide();
                     
                     if (response === 'Éxito') {
+                        datosOriginales = { ...datosActualizados };
+                        colaboradorSeleccionado = { ...colaboradorActualizado };
+                        usuarioEditando = false;
+                        actualizarColaboradorEnCacheGeneral(colaboradorActualizado);
+                        if (modoSoloPropio && sesionColaborador) {
+                            guardarMiPerfilCache(sesionColaborador.identidad, colaboradorActualizado);
+                        }
                         Swal.fire({
                             title: '¡Éxito!',
                             text: 'Tus datos han sido actualizados correctamente.',
                             icon: 'success',
                             confirmButtonText: 'Excelente'
                         }).then(() => {
-                            datosOriginales = { ...datosActualizados };
-                            colaboradorSeleccionado = { ...colaboradorActualizado };
-                            usuarioEditando = false;
-                            if (modoSoloPropio && sesionColaborador) {
-                                guardarMiPerfilCache(sesionColaborador.identidad, colaboradorActualizado);
-                                actualizarColaboradorEnCacheGeneral(colaboradorActualizado);
-                            } else {
-                                actualizarColaboradorEnCacheGeneral(colaboradorActualizado);
+                            if (!modoSoloPropio) {
                                 cargarColaboradoresActivos();
                             }
                         });

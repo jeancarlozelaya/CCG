@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+  <title>Control de PEPS de Insumos</title>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<link rel="stylesheet" href="css/control-peps-insumos.css">
+  <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+  <div class="header">Pisos Brillantes</div>
+
+  <div class="form-container">
+    <h1>Control de PEPS de Insumos</h1>
+
+    <div id="initialFieldsGroup">
+        <div class="form-group">
+            <label for="fecha">Fecha:</label>
+            <input type="date" id="fecha">
+        </div>
+
+        <div class="form-group">
+            <label for="turno">Turno:</label>
+            <select id="turno">
+                <option value="">Seleccione</option>
+                <option value="A">A</option>
+                <option value="B">B</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="personaEncargada">Persona Encargada:</label>
+            <div class="autocomplete-container">
+                <input type="text" id="personaEncargada" placeholder="Escriba para buscar el nombre del encargado..." autocomplete="off">
+                <div class="autocomplete-list" id="personaEncargadaList"></div>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="edificio">Edificio:</label>
+            <select id="edificio">
+                <option value="">Seleccione</option>
+                <option value="Cuerpos Bajos">Cuerpos Bajos</option>
+                <option value="Sótano">Sótano</option>
+                <option value="Torre #1">Torre #1</option>
+                <option value="Torre #2">Torre #2</option>
+            </select>
+        </div>
+
+        <button type="button" id="advanceBtn" class="advance-button-style" disabled>Avanzar</button>
+    </div>
+
+    <div id="fixedQuantitiesSection" style="display: none;">
+
+<!-- Producto Sobrante del Turno Anterior -->
+<div class="form-group">
+    <label>Producto Sobrante (Turno Anterior):</label>
+    <div class="sobrante-container">
+        <div class="sobrante-item">
+            <label for="papelHigienicoRestante">Papel Higiénico:</label>
+            <input type="number" id="papelHigienicoRestante" min="0" value="0"
+                   oninput="saveRestanteQuantity('papelHigienicoRestante')"
+                   onfocus="clearZero(this)" onblur="restoreZero(this)" class="sobrante-input">
+        </div>
+        <div class="sobrante-item">
+            <label for="papelToallaRestante">Papel Toalla:</label>
+            <input type="number" id="papelToallaRestante" min="0" value="0"
+                   oninput="saveRestanteQuantity('papelToallaRestante')"
+                   onfocus="clearZero(this)" onblur="restoreZero(this)" class="sobrante-input">
+        </div>
+    </div>
+</div>
+
+
+
+<div class="form-group">
+    <label>Productos Requisados:</label>
+    
+    <div class="product-quantity-wrapper">
+<div class="product-header">
+    <h4>Papel Higiénico</h4>
+    <button type="button" class="add-quantity-btn" onclick="addQuantityField('papelHigienico')">
+        <i class="fas fa-plus"></i> <span class="btn-text">Agregar</span>
+    </button>
+</div>
+        <div class="product-quantities-container" id="papelHigienicoQuantitiesContainer">
+            <!-- Los campos se agregarán dinámicamente aquí -->
+        </div>
+    </div>
+    
+    <div class="product-quantity-wrapper" style="margin-top: 15px;">
+        <div class="product-header">
+            <h4>Papel Toalla</h4>
+            <button type="button" class="add-quantity-btn" onclick="addQuantityField('papelToalla')">
+                <i class="fas fa-plus"></i> Agregar
+            </button>
+        </div>
+        <div class="product-quantities-container" id="papelToallaQuantitiesContainer">
+            <!-- Los campos se agregarán dinámicamente aquí -->
+        </div>
+    </div>
+</div>
+
+
+
+    <div id="dynamicLevelSectionsContainer">
+    </div>
+
+
+
+<!-- Producto Sobrante Combinado (Sistema + Final) -->
+<div class="form-group" id="sobranteSection" style="display: none;">
+    <label>Producto Sobrante Final: 
+        <span class="calculation-explanation">(Sistema vs. Realidad)</span>
+    </label>
+    
+    <!-- Para Papel Higiénico -->
+    <div class="sobrante-combined-container">
+        <div class="sobrante-combined-item">
+            <label for="papelHigienicoSistema">Papel Higiénico:</label>
+            <div class="combined-input-wrapper always-row">
+                <input type="number" id="papelHigienicoSistema" value="0" readonly class="sobrante-sistema-input">
+                <span class="input-separator">→</span>
+                <div class="sobrante-final-with-validation">
+                    <input type="number" id="papelHigienicoSobrante" min="0" value="0"
+                           oninput="actualizarValidacionSobrante()"
+                           onfocus="clearZero(this)" onblur="restoreZero(this)" class="sobrante-final-input">
+                    <span class="validation-icon" id="validacionHigienico"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Para Papel Toalla -->
+    <div class="sobrante-combined-container">
+        <div class="sobrante-combined-item">
+            <label for="papelToallaSistema">Papel Toalla:</label>
+            <div class="combined-input-wrapper always-row">
+                <input type="number" id="papelToallaSistema" value="0" readonly class="sobrante-sistema-input">
+                <span class="input-separator">→</span>
+                <div class="sobrante-final-with-validation">
+                    <input type="number" id="papelToallaSobrante" min="0" value="0"
+                           oninput="actualizarValidacionSobrante()"
+                           onfocus="clearZero(this)" onblur="restoreZero(this)" class="sobrante-final-input">
+                    <span class="validation-icon" id="validacionToalla"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+
+    <div class="button-group">
+        <button type="button" class="button-clear" id="clearBtn" onclick="clearAllData()" disabled>Reiniciar Datos</button>
+        <button type="button" class="button-generate" id="generateBtn" onclick="generarReporte()" disabled>Generar Reporte</button>
+    </div>
+  </div>
+
+
+
+
+
+
+
+<button class="scroll-button" id="scroll-top-button" onclick="scrollToTop()" title="Ir al inicio">&#9650;</button>
+<button class="scroll-button" id="scroll-bottom-button" onclick="scrollToBottom()" title="Ir al final">&#9660;</button>
+
+
+<script src="js/control-peps-insumos.js"></script>
+</body>
+</html>
+
+

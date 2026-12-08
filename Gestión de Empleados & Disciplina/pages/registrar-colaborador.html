@@ -2,13 +2,22 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#1e293b';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <title>Registrar Colaborador</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="../css/styles.css">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
@@ -44,6 +53,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../../js/endpoints.js"></script>
     <script src="../js/config.js"></script>
     <script src="../js/db.js"></script>
     <script>
@@ -169,15 +179,26 @@
                             </select>
                         </div>
                         <div class="col-md-6 mb-3">
-                            <div class="row align-items-center">
-                                <div class="col-md-7">
-                                    <label class="form-label">Foto (opcional)</label>
-                                    <input type="file" class="form-control foto-colaborador" accept="image/*" onchange="mostrarVistaPrevia(this)" capture="environment">
-                                    <div class="form-text">JPG, PNG. Máx 5MB</div>
+                            <div class="pb-evidencia-bloque pb-evidencia-compact" data-single="true" data-label-add="Adjuntar" data-label-change="Cambiar">
+                                <div class="pb-evidencia-header">
+                                    <div class="pb-evidencia-header-info">
+                                        <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Foto (opcional)</span>
+                                        <span class="pb-evidencia-contador">0</span>
+                                    </div>
+                                    <div class="pb-evidencia-header-actions">
+                                        <button type="button" class="pb-evidencia-btn-add">
+                                            <i class="fas fa-plus"></i>
+                                            <span>Adjuntar</span>
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="col-md-5">
-                                    <div class="vista-previa-container mt-2 mt-md-0 text-center"></div>
+                                <div class="pb-evidencia-dropzone">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    <div class="pb-dz-titulo">Arrastra la foto o haz clic</div>
+                                    <div class="pb-dz-subtitulo">JPG, PNG · Máx 5MB</div>
                                 </div>
+                                <input type="file" class="foto-colaborador" accept="image/*" onchange="mostrarVistaPrevia(this)" capture="environment" style="display: none;">
+                                <div class="vista-previa-container pb-evidencia-grid"></div>
                             </div>
                         </div>
                     </div>
@@ -201,31 +222,62 @@
                 </div>`;
             const $nuevo = $(html);
             $('#contenedor-formularios-colaborador').append($nuevo);
+            const bloqueFoto = $nuevo.find('.pb-evidencia-bloque')[0];
+            const inputFoto = $nuevo.find('.foto-colaborador')[0];
+            if (bloqueFoto && inputFoto && window.PibrisaUI && typeof window.PibrisaUI.bindEvidenceDropzone === 'function') {
+                window.PibrisaUI.bindEvidenceDropzone(
+                    bloqueFoto,
+                    (files) => {
+                        const file = Array.from(files).find(f => f.type && f.type.startsWith('image/'));
+                        if (!file) return;
+                        try {
+                            const dt = new DataTransfer();
+                            dt.items.add(file);
+                            inputFoto.files = dt.files;
+                        } catch (_) {}
+                        mostrarVistaPrevia(inputFoto);
+                    },
+                    () => inputFoto.click()
+                );
+            }
             actualizarVistaPreviaVencimiento($nuevo);
         }
 
         function mostrarVistaPrevia(input) {
-            const container = $(input).closest('.row').find('.vista-previa-container').empty();
+            const bloque = $(input).closest('.pb-evidencia-bloque')[0];
+            const container = $(bloque || $(input).closest('.row')).find('.vista-previa-container').empty();
             if (input.files && input.files[0]) {
                 const reader = new FileReader();
                 reader.onload = e => {
-                    container.html(`
-                        <div style="position: relative; display: inline-block;">
-                            <img src="${e.target.result}" style="max-width: 90px; max-height: 90px; border-radius: 6px;">
-                            <button type="button" class="btn btn-danger btn-sm" onclick="quitarVistaPrevia(this)"
-                                style="position: absolute; top: -5px; right: -5px; width: 22px; height: 22px; border-radius: 50%; padding: 0;">
-                                <i class="fas fa-times" style="font-size:10px;"></i>
-                            </button>
-                        </div>`);
+                    const src = e.target.result;
+                    const $thumb = $('<div class="pb-evidencia-thumb"></div>');
+                    const $img = $('<img loading="lazy" decoding="async" alt="Foto del colaborador">').attr('src', src);
+                    $img.on('click', () => {
+                        if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+                            window.PibrisaUI.openPhotoViewer([src], 0, 'Foto del Colaborador', { icon: 'fas fa-user', normalize: false });
+                        }
+                    });
+                    const $btn = $('<button type="button" class="pb-thumb-remove" title="Quitar foto"><i class="fas fa-times"></i></button>');
+                    $btn.on('click', (ev) => {
+                        ev.stopPropagation();
+                        quitarVistaPrevia($btn[0]);
+                    });
+                    $thumb.append($img, $btn);
+                    container.append($thumb);
+                    if (bloque && window.PibrisaUI) window.PibrisaUI.syncEvidenceBlock(bloque, 1);
                 };
                 reader.readAsDataURL(input.files[0]);
+            } else if (bloque && window.PibrisaUI) {
+                window.PibrisaUI.syncEvidenceBlock(bloque, 0);
             }
         }
 
         function quitarVistaPrevia(btn) {
-            const container = $(btn).closest('.vista-previa-container');
-            container.empty();
-            container.closest('.row').find('.foto-colaborador').val('');
+            const bloque = $(btn).closest('.pb-evidencia-bloque')[0];
+            const $scope = $(bloque || $(btn).closest('.row'));
+            $scope.find('.vista-previa-container').empty();
+            $scope.find('.foto-colaborador').val('');
+            if (bloque && window.PibrisaUI) window.PibrisaUI.syncEvidenceBlock(bloque, 0);
         }
 
         async function registrarColaboradorOffline() {

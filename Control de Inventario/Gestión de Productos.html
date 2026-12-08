@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes - Gestión de Productos</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+
+    <link rel="stylesheet" href="css/gestion-productos.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+<body>
+
+<div id="overlay">
+    <div class="spinner"></div>
+    <div id="loadingMessage" class="text-center">
+        <h4>Por favor espera un momento...</h4>
+    </div>
+</div>
+
+<!-- ENCABEZADO -->
+<div class="header">
+    <div class="header-spacer"></div>
+    <div class="header-title">Pisos Brillantes</div>
+    <div class="header-actions">
+        <div class="conexion-indicator online" id="conexion-indicator">
+            <i class="fas fa-wifi" id="conexion-icon"></i>
+            <div class="conexion-tooltip" id="conexion-tooltip">Conectado a internet</div>
+        </div>
+        <button id="btn-sync" class="header-btn" title="Revisar y sincronizar pendientes">
+            <i class="fas fa-cloud-upload-alt"></i>
+            <span id="badge-pendientes" class="badge-pendientes" style="display:none;">0</span>
+        </button>
+    </div>
+</div>
+
+<div class="offline-banner" id="offline-banner">
+    <i class="fas fa-wifi-slash me-2"></i> Modo offline: puedes seguir registrando recepciones. Se sincronizarán cuando vuelva la conexión.
+</div>
+
+<div class="container-custom">
+
+    <div class="main-tabs">
+        <button class="main-tab active" onclick="cambiarSeccion('productos')" id="tab-productos">
+            <i class="fas fa-boxes"></i> Productos
+        </button>
+        <button class="main-tab" onclick="cambiarSeccion('recepciones')" id="tab-recepciones">
+            <i class="fas fa-truck-loading"></i> Recepciones
+        </button>
+        <button class="main-tab" onclick="cambiarSeccion('historial')" id="tab-historial">
+            <i class="fas fa-history"></i> Historial Requisiciones
+        </button>
+    </div>
+
+    <!-- ==================== SECCIÓN 1: PRODUCTOS ==================== -->
+    <div id="seccion-productos">
+        <div class="card-custom">
+            <div class="sub-tabs">
+                <button class="sub-tab active" id="subtab-prod-general" onclick="cambiarSubTabProductos('general')">
+                    <i class="fas fa-boxes"></i> General
+                </button>
+                <button class="sub-tab epp-tab" id="subtab-prod-epp" onclick="cambiarSubTabProductos('epp')">
+                    <i class="fas fa-first-aid"></i> EPP + Botiquín
+                </button>
+            </div>
+
+            <div class="card-header-custom">
+                <h5 id="titulo-seccion-productos"><i class="fas fa-tags me-2"></i> Categorías y Productos</h5>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-outline-secondary btn-sm" onclick="toggleTodasCategorias(false)">
+                        <i class="fas fa-compress-alt"></i> Colapsar
+                    </button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="toggleTodasCategorias(true)">
+                        <i class="fas fa-expand-alt"></i> Expandir
+                    </button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="recargarCatalogo()" title="Recargar desde servidor">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
+                    <button class="btn btn-success btn-sm" onclick="abrirModalCategoria()">
+                        <i class="fas fa-plus"></i> Nueva Categoría
+                    </button>
+                </div>
+            </div>
+
+            <div class="stats-bar" id="stats-productos"></div>
+
+            <div class="search-container">
+                <input type="text" id="buscadorProductos" placeholder="Buscar por producto o categoría...">
+                <button class="btn-clear-search" id="btnClearProdSearch" onclick="limpiarBusquedaProductos()" title="Limpiar búsqueda">
+                    <i class="fas fa-times-circle"></i>
+                </button>
+            </div>
+
+            <div class="filter-chips" id="filtros-productos">
+                <button class="filter-chip active" data-filter="todos" onclick="aplicarFiltroProductos('todos')">Todos</button>
+                <button class="filter-chip" data-filter="agotado" onclick="aplicarFiltroProductos('agotado')">Agotados (0)</button>
+                <button class="filter-chip" data-filter="bajo" onclick="aplicarFiltroProductos('bajo')">Stock Bajo (&le; 5)</button>
+                <button class="filter-chip" data-filter="no_medible" onclick="aplicarFiltroProductos('no_medible')">No medible</button>
+                <button class="filter-chip" data-filter="retornable" onclick="aplicarFiltroProductos('retornable')">Retornables</button>
+            </div>
+
+            <div id="categorias-container" class="categorias-container"></div>
+
+            <div class="text-center mt-4">
+                <button class="btn-guardar" id="btnGuardarProductos" onclick="guardarCambios()">
+                    <i class="fas fa-save me-2"></i> Guardar Cambios
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== SECCIÓN 2: RECEPCIONES ==================== -->
+    <div id="seccion-recepciones" style="display: none;">
+        <div class="card-custom">
+            <div class="sub-tabs">
+                <button class="sub-tab active" id="subtab-rec-registrar" onclick="cambiarSubTabRecepciones('registrar')">
+                    <i class="fas fa-plus-circle"></i> Registrar
+                </button>
+                <button class="sub-tab" id="subtab-rec-historial" onclick="cambiarSubTabRecepciones('historial')">
+                    <i class="fas fa-history"></i> Historial
+                </button>
+            </div>
+
+            <!-- SUB-PESTAÑA: REGISTRAR -->
+            <div id="subseccion-rec-registrar">
+                <div class="card-header-custom">
+                    <h5><i class="fas fa-plus-circle me-2"></i> Registrar Recepción de Productos</h5>
+                </div>
+
+                <div class="form-recepcion">
+                    <div class="form-row-recepcion">
+                        <div class="form-group-recepcion" style="max-width: 180px;">
+                            <label class="form-label fw-bold mb-1">Fecha *</label>
+                            <input type="date" id="recepcionFecha" class="form-control-custom">
+                        </div>
+                        <div class="form-group-recepcion" style="flex: 2;">
+                            <label class="form-label fw-bold mb-1">Producto *</label>
+                            <div class="autocomplete-wrapper">
+                                <input type="text" id="recepcionProducto" class="form-control-custom" placeholder="Escribe para buscar producto..." autocomplete="off">
+                                <div class="autocomplete-list" id="autocompleteRecepcion"></div>
+                            </div>
+                        </div>
+                        <div class="form-group-recepcion" style="max-width: 140px;">
+                            <label class="form-label fw-bold mb-1">Cantidad *</label>
+                            <input type="number" id="recepcionCantidad" class="form-control-custom" placeholder="Cant." min="1">
+                        </div>
+                        <div>
+                            <button class="btn btn-success fw-bold px-4" style="height: 43px;" onclick="agregarRecepcionPendiente()">
+                                <i class="fas fa-plus me-1"></i> Agregar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="recepcionesPendientesContainer" style="display: none;">
+                    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                        <h6 class="fw-bold mb-0"><i class="fas fa-list me-2 text-primary"></i> Productos por registrar:</h6>
+                        <button class="btn btn-outline-danger btn-sm" onclick="limpiarLoteRecepcion()">
+                            <i class="fas fa-trash"></i> Vaciar Lista
+                        </button>
+                    </div>
+                    <div class="table-responsive" style="max-height: 340px;">
+                        <table class="recepciones-table" id="tabla-recepciones-pendientes">
+                            <thead>
+                                <tr>
+                                    <th>Producto</th>
+                                    <th class="text-center">Stock Actual</th>
+                                    <th class="text-center">Cantidad</th>
+                                    <th class="text-center">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-center mt-3">
+                        <button class="btn-guardar" onclick="guardarRecepcionEnPendientes()">
+                            <i class="fas fa-cloud-upload-alt me-2"></i> Enviar a Pendientes
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SUB-PESTAÑA: HISTORIAL -->
+            <div id="subseccion-rec-historial" style="display: none;">
+                <div class="card-header-custom">
+                    <h5><i class="fas fa-history me-2"></i> Historial de Recepciones</h5>
+                </div>
+
+                <div class="filter-chips" id="filtros-rec-origen">
+                    <button class="filter-chip active" data-origen="todos" onclick="aplicarFiltroOrigenRec('todos')">Todos</button>
+                    <button class="filter-chip" data-origen="general" onclick="aplicarFiltroOrigenRec('general')">General</button>
+                    <button class="filter-chip" data-origen="epp" onclick="aplicarFiltroOrigenRec('epp')">EPP + Botiquín</button>
+                </div>
+
+                <div class="search-container mt-0">
+                    <input type="text" id="buscarRecepcion" placeholder="Buscar por fecha o producto..." oninput="filtrarHistorialRecepciones()">
+                </div>
+
+                <div class="table-responsive" style="max-height: 460px;">
+                    <table class="recepciones-table" id="tabla-recepciones-historial">
+                        <thead>
+                            <tr>
+                                <th style="width: 130px;">Fecha</th>
+                                <th>Producto</th>
+                                <th class="text-center" style="width: 110px;">Cantidad</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== SECCIÓN 3: HISTORIAL REQUISICIONES ==================== -->
+    <div id="seccion-historial" style="display: none;">
+        <div class="card-custom">
+            <div class="card-header-custom">
+                <h5><i class="fas fa-clipboard-list me-2"></i> Historial de Requisiciones</h5>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-outline-secondary btn-sm" onclick="toggleTodosGruposReq(false)">
+                        <i class="fas fa-compress-alt"></i> Colapsar
+                    </button>
+                    <button class="btn btn-outline-secondary btn-sm" onclick="toggleTodosGruposReq(true)">
+                        <i class="fas fa-expand-alt"></i> Expandir
+                    </button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="cargarHistorialRequisiciones()">
+                        <i class="fas fa-sync"></i> Recargar
+                    </button>
+                </div>
+            </div>
+
+            <div class="stats-bar" id="stats-requisiciones"></div>
+
+            <div class="filter-chips" id="filtros-req-origen">
+                <button class="filter-chip active" data-origen="todos" onclick="aplicarFiltroOrigenReq('todos')">Todos</button>
+                <button class="filter-chip" data-origen="general" onclick="aplicarFiltroOrigenReq('general')">General</button>
+                <button class="filter-chip" data-origen="epp" onclick="aplicarFiltroOrigenReq('epp')">EPP + Botiquín</button>
+            </div>
+
+            <div class="search-container mt-0">
+                <input type="text" id="buscarRequisicion" placeholder="Buscar por fecha, nombre, destino o producto..." oninput="filtrarHistorialRequisiciones()">
+            </div>
+
+            <div class="req-toolbar">
+                <div class="d-flex align-items-center gap-2">
+                    <input type="checkbox" id="seleccionarTodosReq" style="width:18px; height:18px; cursor:pointer;" onchange="toggleSeleccionarTodosReq()">
+                    <label for="seleccionarTodosReq" class="fw-bold mb-0" style="cursor:pointer;">Seleccionar Todos</label>
+                    <span class="badge bg-secondary ms-1" id="badgeSeleccionadosReq">0 sel.</span>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-success btn-sm fw-bold" id="btnRestaurarSeleccionadas" onclick="retornarSeleccionadas()" disabled>
+                        <i class="fas fa-undo me-1"></i> Retornar
+                    </button>
+                </div>
+            </div>
+
+            <div id="req-groups-container" class="req-groups-container">
+                <div class="text-center text-muted py-4">Cargando historial...</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL PRODUCTO -->
+<div class="modal fade" id="modalProducto" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content" style="border-radius: 16px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, var(--primary-color), var(--dark-color)); color: white; border-radius: 16px 16px 0 0;">
+                <h5 class="modal-title" id="modalProductoTitulo">Agregar Producto</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <input type="hidden" id="productoEditandoCategoriaId" value="">
+                <input type="hidden" id="productoNombreOriginal" value="">
+                <input type="hidden" id="productoCantidadOriginal" value="0">
+
+                <div class="row g-3 mb-3">
+                    <div class="col-md-5">
+                        <label class="form-label fw-bold">Nombre del Producto <span class="text-danger">*</span></label>
+                        <input type="text" id="productoNombre" class="form-control" placeholder="Ej: Detergente Multiusos">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Categoría</label>
+                        <select id="productoCategoriaSelect" class="form-select"></select>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Cantidad</label>
+                        <input type="text" id="productoCantidad" class="form-control" placeholder="Número o '-'">
+                        <small class="text-muted" style="font-size: 0.72rem;">Usa "-" si es no medible</small>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="form-check form-switch">
+                        <input type="checkbox" id="productoRetornable" class="form-check-input">
+                        <label class="form-check-label fw-bold" for="productoRetornable">
+                            <i class="fas fa-undo-alt me-1 text-success"></i> ¿Es retornable?
+                        </label>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="pb-evidencia-bloque" id="bloqueImagenProducto" data-single="true" data-label-add="Adjuntar" data-label-change="Cambiar">
+                        <div class="pb-evidencia-header">
+                            <div class="pb-evidencia-header-info">
+                                <span class="pb-evidencia-titulo"><i class="fas fa-file-image"></i> Imagen del Producto</span>
+                                <span class="pb-evidencia-contador">0</span>
+                            </div>
+                            <div class="pb-evidencia-header-actions">
+                                <button type="button" class="pb-evidencia-btn-add" onclick="document.getElementById('productoImagenFile').click()">
+                                    <i class="fas fa-plus"></i>
+                                    <span>Adjuntar</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="pb-evidencia-dropzone" id="dropzone">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <div class="pb-dz-titulo">Arrastra la imagen o haz clic</div>
+                            <div class="pb-dz-subtitulo">Solo una imagen (JPG, PNG, WEBP, GIF | Máx 5MB)</div>
+                        </div>
+                        <input type="file" id="productoImagenFile" style="display: none;" accept="image/*" onchange="handleFileSelect(this.files)">
+                        <div id="imagePreviewContainer" class="pb-evidencia-grid" style="display: none;">
+                            <div class="pb-evidencia-thumb">
+                                <img alt="Vista previa de imagen" id="imagePreview" onclick="if(this.src && window.PibrisaUI) window.PibrisaUI.openPhotoViewer([this.src], 0, 'Imagen del Producto', { icon: 'fas fa-image', useNativeOverlay: true });" loading="lazy" decoding="async">
+                                <button type="button" class="pb-thumb-remove" onclick="event.stopPropagation(); limpiarImagenSeleccionada();" title="Quitar imagen">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label fw-bold">O URL de imagen</label>
+                    <input type="text" id="productoImagenUrl" class="form-control" placeholder="https://..." oninput="onUrlImagenInput()">
+                </div>
+            </div>
+            <div class="modal-footer justify-content-center gap-3">
+                <button type="button" class="btn-cancelar" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn-guardar" onclick="guardarProducto()">Guardar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL CATEGORÍA -->
+<div class="modal fade" id="modalCategoria" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content" style="border-radius: 16px;">
+            <div class="modal-header" style="background: linear-gradient(135deg, var(--primary-color), var(--dark-color)); color: white; border-radius: 16px 16px 0 0;">
+                <h5 class="modal-title" id="modalCategoriaTitulo">Nueva Categoría</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <label class="form-label fw-bold">Nombre de la Categoría *</label>
+                <input type="text" id="categoriaNombre" class="form-control" placeholder="Ej: Limpiadores, Desinfectantes...">
+            </div>
+            <div class="modal-footer justify-content-center gap-3">
+                <button type="button" class="btn-cancelar" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn-guardar" onclick="guardarCategoria()">Guardar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL SYNC -->
+<div class="modal-sync" id="modal-sync">
+    <div class="modal-sync-content">
+        <div class="modal-sync-header">
+            <h4><i class="fas fa-sync-alt"></i> Recepciones Pendientes</h4>
+            <button class="close-modal-sync" id="close-modal-sync" onclick="cerrarModalSync()">&times;</button>
+        </div>
+        <div class="modal-sync-body">
+            <div class="d-flex justify-content-between align-items-center bg-light p-2 px-3 rounded border mb-3 flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <input type="checkbox" id="check-all-pendientes" style="width:18px; height:18px; cursor:pointer;">
+                    <label for="check-all-pendientes" class="fw-bold mb-0" style="font-size:0.9rem; cursor:pointer;">Seleccionar Todos</label>
+                </div>
+                <button class="btn-delete-sel" id="btn-delete-sel" onclick="eliminarPendientesSeleccionados()" disabled>
+                    <i class="fas fa-trash-alt"></i> Eliminar Selección
+                </button>
+            </div>
+            <div class="lista-scrollable" id="lista-pendientes"></div>
+        </div>
+        <div class="modal-sync-footer">
+            <span id="contador-pendientes" class="fw-bold text-dark">0 pendientes</span>
+            <button class="btn-sincronizar" id="btn-sincronizar-seleccionados" onclick="sincronizarSeleccionados()" disabled>
+                <i class="fas fa-cloud-upload-alt"></i> Sincronizar
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- INDICADOR FLOTANTE DE CAMBIOS SIN GUARDAR EN PRODUCTOS -->
+<div id="pendingChangesIndicator" class="pending-changes-indicator" onclick="guardarCambios()">
+    <i class="fas fa-exclamation-triangle"></i>
+    <span>Cambios sin guardar</span>
+    <i class="fas fa-save"></i>
+</div>
+
+<script src="js/gestion-productos.js"></script>
+</body>
+</html>

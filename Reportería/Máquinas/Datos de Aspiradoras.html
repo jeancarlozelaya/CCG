@@ -1,0 +1,1329 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Dashboard - Gestión de Aspiradoras</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+
+    <style>
+        /* ESTILOS BASE - MISMOS COLORES QUE EL ORIGINAL DE ASPIRADORAS */
+        :root {
+            --primary-color: #2c3e50;
+            --secondary-color: #3498db;
+            --accent-color: #e74c3c;
+            --warning-color: #f39c12;
+            --success-color: #2ecc71;
+            --dark-color: #34495e;
+            --text-color: #333;
+            --border-color: #ddd;
+            --shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            --transition: all 0.3s ease;
+            --light-bg: #f5f7fa;
+        }
+
+        html, body {
+            touch-action: manipulation;
+            overflow-x: hidden;
+            width: 100%;
+            height: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--light-bg);
+            color: var(--dark-color);
+        }
+
+        .header {
+            background: linear-gradient(135deg, var(--primary-color), var(--dark-color));
+            color: white;
+            text-align: center;
+            padding: 18px 0;
+            font-size: 1.5rem;
+            font-weight: bold;
+            box-shadow: var(--shadow);
+            margin-bottom: 25px;
+        }
+
+        .container-custom {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 0 15px 50px 15px;
+        }
+
+        .card-custom {
+            background-color: #fff;
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+            border: none;
+            margin-bottom: 25px;
+            border-top: 5px solid var(--secondary-color);
+            padding: 20px;
+            height: 100%;
+        }
+
+        .btn-custom {
+            border: none;
+            font-weight: 600;
+            padding: 10px 25px;
+            font-size: 0.95rem;
+            border-radius: 50px;
+            transition: var(--transition);
+            color: white !important;
+            background: linear-gradient(45deg, var(--secondary-color), #5dade2);
+            width: 100%;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        }
+        .btn-custom:hover { transform: translateY(-3px); box-shadow: 0 6px 20px rgba(0,0,0,0.2); }
+
+        .form-control, .form-select {
+            border-radius: 8px; padding: 10px 15px; border: 1px solid var(--border-color);
+        }
+        .form-control:focus, .form-select:focus {
+            border-color: var(--secondary-color); box-shadow: 0 0 0 0.25rem rgba(52, 152, 219, 0.25);
+        }
+
+        .kpi-value { font-size: 2.5rem; font-weight: 800; color: var(--primary-color); }
+        .kpi-label { font-size: 0.85rem; color: #7f8c8d; text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+        .kpi-icon { font-size: 2rem; color: var(--secondary-color); margin-bottom: 15px; opacity: 0.8; }
+
+        .chart-box { position: relative; height: 300px; width: 100%; }
+
+        .table-responsive { border-radius: 8px; overflow: hidden; }
+        .table thead { background-color: var(--primary-color); color: white; }
+        
+        /* BOTONES DE ACCIÓN */
+        .btn-action {
+            border: none; border-radius: 50px;
+            width: 35px; height: 35px;
+            font-size: 0.85rem; margin: 0 2px;
+            transition: var(--transition);
+            display: inline-flex; justify-content: center; align-items: center;
+            color: white;
+        }
+        .btn-action:hover { transform: translateY(-2px); color: white; }
+
+        .btn-pdf { background: linear-gradient(45deg, var(--accent-color), #e74c3c); }
+        .btn-download { background: linear-gradient(45deg, #27ae60, #2ecc71); }
+        .btn-delete { background: #7f8c8d; }
+        .btn-delete:hover { background: #c0392b; }
+        
+        /* BOTÓN PARA ELIMINAR DUPLICADOS */
+        .btn-danger-custom {
+            background: linear-gradient(45deg, var(--accent-color), #c0392b);
+            color: white;
+            border: none;
+            padding: 8px 20px;
+            border-radius: 50px;
+            font-weight: 600;
+            transition: var(--transition);
+        }
+        .btn-danger-custom:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(231, 76, 60, 0.3);
+        }
+
+        .badge-duplicate {
+            background-color: var(--warning-color);
+            color: white;
+            font-size: 0.75rem;
+            padding: 3px 8px;
+            border-radius: 50px;
+            margin-left: 8px;
+        }
+
+        .estado-completo {
+            background-color: #d4edda;
+            color: #155724;
+            font-weight: bold;
+            padding: 4px 10px;
+            border-radius: 20px;
+            display: inline-block;
+        }
+        
+        .estado-pendiente {
+            background-color: #fff3cd;
+            color: #856404;
+            font-weight: bold;
+            padding: 4px 10px;
+            border-radius: 20px;
+            display: inline-block;
+        }
+        
+        .estado-huerfano {
+            background-color: #f8d7da;
+            color: #721c24;
+            font-weight: bold;
+            padding: 4px 10px;
+            border-radius: 20px;
+            display: inline-block;
+        }
+
+        /* OVERLAY CARGA */
+        #overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(255, 255, 255, 0.95);
+            display: none;
+            justify-content: center;
+            align-items: center;
+            z-index: 9999;
+            flex-direction: column;
+        }
+        
+        .spinner {
+            width: 60px;
+            height: 60px;
+            border: 5px solid rgba(52, 152, 219, 0.2);
+            border-radius: 50%;
+            border-top-color: var(--secondary-color);
+            animation: spin 1s ease-in-out infinite;
+            margin-bottom: 20px;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        #loadingMessage {
+            text-align: center;
+            color: var(--dark-color);
+        }
+        
+        #loadingMessage h4 {
+            margin: 0;
+            font-size: 1.3rem;
+            font-weight: bold;
+        }
+        
+        #loadingMessage p {
+            display: none;
+        }
+        
+        /* MODAL PDF */
+        .modal-pdf-body {
+            height: calc(100vh - 56px);
+            padding: 0;
+            overflow: hidden;
+            background-color: #525659;
+        }
+        .modal-pdf-iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+            display: block;
+        }
+        
+        /* RESPONSIVE */
+        @media (max-width: 768px) {
+            .kpi-value { font-size: 2rem; }
+            .kpi-icon { font-size: 1.5rem; }
+            .chart-box { height: 250px; }
+            .btn-custom { padding: 8px 15px; font-size: 0.9rem; }
+        }
+        
+        @media (max-width: 480px) {
+            .header { font-size: 1.2rem; padding: 15px 0; }
+            .kpi-value { font-size: 1.8rem; }
+            .chart-box { height: 200px; }
+        }
+    </style>
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor espera un momento...</h4>
+            <p></p>
+        </div>
+    </div>
+
+    <!-- MODAL PDF -->
+    <div class="modal fade" id="modalPDF" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-fullscreen">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title text-secondary">
+                        <i class="fas fa-file-pdf me-2"></i>Vista Previa del Acta
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body modal-pdf-body">
+                    <iframe id="iframePDF" class="modal-pdf-iframe" src=""></iframe>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- CABECERA -->
+    <div class="header">
+        Pisos Brillantes
+    </div>
+
+    <div class="container-custom">
+        
+        <!-- PANEL DE CONTROL - SIN TIPO DE MOVIMIENTO -->
+        <div class="card-custom">
+            <h5 class="mb-3 text-secondary border-bottom pb-2">
+                <i class="fas fa-filter me-2"></i>Panel de Control
+            </h5>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-5">
+                    <label class="form-label fw-bold">Mes</label>
+                    <select id="filtroMes" class="form-select"></select>
+                </div>
+                <div class="col-md-5">
+                    <label class="form-label fw-bold">Año</label>
+                    <select id="filtroAnio" class="form-select"></select>
+                </div>
+                <div class="col-md-2">
+                    <button class="btn-custom" onclick="consultarDatos()" style="max-width: 100%;">
+                        <i class="fas fa-chart-bar me-1"></i> Generar
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- CONTENIDO DEL DASHBOARD -->
+        <div id="dashboardContent" style="display: none;">
+            
+            <!-- KPI's -->
+            <div class="row g-4 mb-4">
+                <div class="col-md-3">
+                    <div class="card-custom text-center">
+                        <div class="kpi-icon"><i class="fas fa-exchange-alt"></i></div>
+                        <div class="kpi-value" id="kpiTotal">0</div>
+                        <div class="kpi-label">Total Registros</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card-custom text-center">
+                        <div class="kpi-icon"><i class="fas fa-check-circle text-success"></i></div>
+                        <div class="kpi-value" id="kpiCompletos">0</div>
+                        <div class="kpi-label">Completos</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card-custom text-center">
+                        <div class="kpi-icon"><i class="fas fa-clock text-warning"></i></div>
+                        <div class="kpi-value" id="kpiPendientes">0</div>
+                        <div class="kpi-label">Pendientes</div>
+                    </div>
+                </div>
+                <div class="col-md-3">
+                    <div class="card-custom text-center">
+                        <div class="kpi-icon"><i class="fas fa-exclamation-triangle text-danger"></i></div>
+                        <div class="kpi-value" id="kpiHuerfanos">0</div>
+                        <div class="kpi-label">Huérfanos</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- GRÁFICOS -->
+            <div class="row g-4 mb-4">
+                <div class="col-md-6">
+                    <div class="card-custom">
+                        <div class="chart-box">
+                            <canvas id="chartMovimientos"></canvas>
+                        </div>
+                        <div class="text-center mt-2">
+                            <small class="text-muted">
+                                <i class="fas fa-info-circle me-1"></i>
+                                Movimientos por día (Salidas + Entradas)
+                            </small>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card-custom">
+                        <div class="chart-box">
+                            <canvas id="chartAspiradoras"></canvas>
+                        </div>
+                        <div class="text-center mt-2">
+                            <small class="text-muted">
+                                <i class="fas fa-info-circle me-1"></i>
+                                Aspiradoras más usadas (Top 10)
+                            </small>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECCIÓN DUPLICADOS -->
+            <div class="row" id="seccionDuplicados" style="display: none;">
+                <div class="col-12">
+                    <div class="card-custom border-warning" style="border-top-color: var(--warning-color);">
+                        <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-3 border-bottom pb-2">
+                            <h5 class="text-warning mb-2 mb-md-0">
+                                <i class="fas fa-exclamation-triangle me-2"></i>Registros Duplicados Detectados
+                                <span class="badge bg-warning text-dark ms-2" id="contadorDuplicados">0</span>
+                            </h5>
+                            <button class="btn btn-danger-custom" onclick="confirmarEliminarDuplicados()">
+                                <i class="fas fa-trash-alt me-1"></i> Eliminar Todos los Duplicados
+                            </button>
+                        </div>
+
+                        <div class="table-responsive" style="max-height: 400px; overflow-y: auto;">
+                            <table class="table table-hover align-middle">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 50px;">#</th>
+                                        <th style="width: 120px;">Fecha</th>
+                                        <th>Aspiradora</th>
+                                        <th>Colaborador</th>
+                                        <th>Área</th>
+                                        <th class="text-center" style="width: 100px;">Repeticiones</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tablaDuplicadosCuerpo"></tbody>
+                            </table>
+                            <div id="sinDuplicados" class="text-center p-4 text-muted" style="display:none;">
+                                No se encontraron registros duplicados.
+                            </div>
+                        </div>
+                        
+                        <div class="mt-3 text-muted small">
+                            <i class="fas fa-info-circle me-1"></i>
+                            Se consideran duplicados aquellos registros con misma fecha, aspiradora, colaborador y área.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TABLA DETALLADA - NUEVA ESTRUCTURA -->
+            <div class="row">
+                <div class="col-12">
+                    <div class="card-custom">
+                        <div class="d-flex flex-column flex-md-row justify-content-between align-items-center mb-3 border-bottom pb-2">
+                            <h5 class="text-secondary mb-2 mb-md-0">
+                                <i class="fas fa-history me-2"></i>Historial de Movimientos
+                            </h5>
+                            <div class="input-group" style="max-width: 400px; width: 100%;">
+                                <span class="input-group-text bg-light border-end-0">
+                                    <i class="fas fa-search text-muted"></i>
+                                </span>
+                                <input type="text" id="filtroTabla" class="form-control border-start-0" placeholder="Buscar por aspiradora, colaborador o área...">
+                            </div>
+                        </div>
+
+                        <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+                            <table class="table table-hover align-middle">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 100px;">Fecha</th>
+                                        <th>Aspiradora</th>
+                                        <th>Colaborador</th>
+                                        <th>Área</th>
+                                        <th class="text-center">Acta Salida</th>
+                                        <th class="text-center">Acta Entrada</th>
+                                        <th>Estado</th>
+                                        <th class="text-center">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tablaCuerpo"></tbody>
+                            </table>
+                            <div id="sinResultadosFiltro" class="text-center p-4 text-muted" style="display:none;">
+                                No se encontraron movimientos con ese filtro.
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div> <!-- FIN DASHBOARD CONTENT -->
+        
+        <!-- MENSAJE SIN DATOS -->
+        <div id="alertNoData" class="alert alert-info text-center mt-4 shadow-sm" style="display:none;">
+            <i class="fas fa-database me-2"></i> No existen registros para el mes seleccionado.
+        </div>
+
+    </div>
+
+    <script>
+        // =========================================================================
+        // CONFIGURACIÓN Y VARIABLES GLOBALES
+        // =========================================================================
+        const URL_SCRIPT_GOOGLE = window.PIBRISA_ENDPOINTS.ASPIRADORAS_DATOS;
+        const CONTRASENA_ELIMINAR = "pisos2026";
+        
+        let chartMovimientos = null;
+        let chartAspiradoras = null;
+        let datosTablaGlobal = [];
+        let datosFiltrados = [];
+        let duplicadosDetectados = [];
+        let mesActual = '';
+        let anioActual = '';
+        let modalPDF = null;
+        
+        const mesesNombres = [
+            "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+            "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
+        ];
+        
+        // =========================================================================
+        // FUNCIONES DE INICIALIZACIÓN
+        // =========================================================================
+        
+        function focusPDF() {
+            const iframe = document.getElementById('iframePDF');
+            if (iframe) {
+                iframe.focus();
+                try {
+                    iframe.contentWindow.focus();
+                } catch(e) {
+                    // Si falla por política de seguridad
+                }
+            }
+        }
+        
+        window.onload = function() {
+            // Inicializar modal PDF
+            const modalEl = document.getElementById('modalPDF');
+            modalPDF = new bootstrap.Modal(modalEl);
+            
+            modalEl.addEventListener('shown.bs.modal', function() {
+                setTimeout(focusPDF, 100);
+            });
+            
+            // Llenar select de mes
+            const selectMes = document.getElementById('filtroMes');
+            const mesActualNumero = (new Date().getMonth() + 1).toString().padStart(2, '0');
+            
+            mesesNombres.forEach((m, i) => {
+                let opt = document.createElement('option');
+                opt.value = (i + 1).toString().padStart(2, '0');
+                opt.text = m;
+                selectMes.appendChild(opt);
+                
+                if (opt.value === mesActualNumero) {
+                    opt.selected = true;
+                }
+            });
+            
+            // Llenar select de año
+            const selectAnio = document.getElementById('filtroAnio');
+            const currentYear = new Date().getFullYear();
+            
+            let optCurr = document.createElement('option');
+            optCurr.value = currentYear;
+            optCurr.text = currentYear;
+            optCurr.selected = true;
+            selectAnio.appendChild(optCurr);
+            
+            // Evento para filtro de tabla
+            document.getElementById('filtroTabla').addEventListener('keyup', function() {
+                filtrarTabla();
+            });
+        };
+        
+        // =========================================================================
+        // FUNCIONES DE INTERFAZ
+        // =========================================================================
+        
+        function showLoading() {
+            const overlay = document.getElementById('overlay');
+            overlay.style.display = 'flex';
+        }
+        
+        function hideLoading() {
+            const overlay = document.getElementById('overlay');
+            overlay.style.display = 'none';
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA DETECTAR DUPLICADOS
+        // =========================================================================
+        
+        function detectarDuplicados(listaMovimientos) {
+            const mapaDuplicados = new Map();
+            
+            // Crear clave única con fecha + aspiradora + colaborador + área
+            listaMovimientos.forEach((item, index) => {
+                const clave = `${item.fecha}|${item.aspiradora}|${item.colaborador}|${item.area}`;
+                
+                if (!mapaDuplicados.has(clave)) {
+                    mapaDuplicados.set(clave, {
+                        clave: clave,
+                        items: [item],
+                        indices: [index]
+                    });
+                } else {
+                    const grupo = mapaDuplicados.get(clave);
+                    grupo.items.push(item);
+                    grupo.indices.push(index);
+                }
+            });
+            
+            // Filtrar solo los que tienen más de un elemento
+            const duplicados = [];
+            for (const [clave, grupo] of mapaDuplicados.entries()) {
+                if (grupo.items.length > 1) {
+                    const partes = clave.split('|');
+                    duplicados.push({
+                        fecha: partes[0],
+                        aspiradora: partes[1],
+                        colaborador: partes[2],
+                        area: partes[3],
+                        items: grupo.items,
+                        indices: grupo.indices,
+                        count: grupo.items.length
+                    });
+                }
+            }
+            
+            return duplicados;
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA MOSTRAR TABLA DE DUPLICADOS
+        // =========================================================================
+        
+        function mostrarTablaDuplicados(duplicados) {
+            const seccionDuplicados = document.getElementById('seccionDuplicados');
+            const tablaCuerpo = document.getElementById('tablaDuplicadosCuerpo');
+            const sinDuplicados = document.getElementById('sinDuplicados');
+            const contador = document.getElementById('contadorDuplicados');
+            
+            if (duplicados.length === 0) {
+                seccionDuplicados.style.display = 'none';
+                return;
+            }
+            
+            seccionDuplicados.style.display = 'block';
+            contador.textContent = duplicados.length;
+            tablaCuerpo.innerHTML = '';
+            sinDuplicados.style.display = 'none';
+            
+            duplicados.forEach((dup, index) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="fw-bold">${index + 1}</td>
+                    <td class="fw-bold">${dup.fecha}</td>
+                    <td>${dup.aspiradora}</td>
+                    <td>${dup.colaborador}</td>
+                    <td>${dup.area}</td>
+                    <td class="text-center">
+                        <span class="badge bg-danger">${dup.count} registros</span>
+                    </td>
+                `;
+                tablaCuerpo.appendChild(tr);
+            });
+            
+            duplicadosDetectados = duplicados;
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PRINCIPAL PARA CONSULTAR DATOS
+        // =========================================================================
+        
+        function consultarDatos() {
+            const mesVal = document.getElementById('filtroMes').value;
+            const anio = document.getElementById('filtroAnio').value;
+            
+            if (!mesVal || !anio) {
+                Swal.fire("Datos Incompletos", "Por favor selecciona mes y año.", "warning");
+                return;
+            }
+            
+            showLoading();
+            
+            document.getElementById('dashboardContent').style.display = 'none';
+            document.getElementById('seccionDuplicados').style.display = 'none';
+            document.getElementById('alertNoData').style.display = 'none';
+            
+            mesActual = mesVal;
+            anioActual = anio;
+            
+            fetch(URL_SCRIPT_GOOGLE, {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: "obtenerDatosCombinados",
+                    mes: mesVal,
+                    anio: anio
+                })
+            })
+            .then(function(res) {
+                return res.json();
+            })
+            .then(function(data) {
+                hideLoading();
+                if (data.status === "error") {
+                    Swal.fire("Error", data.message, "error");
+                    return;
+                }
+                
+                renderizarDashboard(data.data, mesVal, anio);
+                
+                if (data.data.totalMovimientos === 0) {
+                    document.getElementById('alertNoData').style.display = 'block';
+                }
+            })
+            .catch(function(err) {
+                hideLoading();
+                Swal.fire("Error", "Problema de conexión con el servidor.", "error");
+                console.error("Error:", err);
+            });
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA RENDERIZAR EL DASHBOARD
+        // =========================================================================
+        
+        function renderizarDashboard(data, mesVal, anio) {
+            document.getElementById('dashboardContent').style.display = 'block';
+            datosTablaGlobal = data.listaMovimientos || [];
+            
+            // Procesar datos para asegurar orden
+            if (datosTablaGlobal) {
+                datosTablaGlobal.forEach(function(mov) {
+                    if (mov.fechaOriginal) {
+                        mov.fechaOrden = mov.fechaOriginal;
+                        mov.fechaOrdenHora = mov.fechaOriginal;
+                    }
+                });
+            }
+            
+            // Detectar duplicados
+            const duplicados = detectarDuplicados(datosTablaGlobal);
+            mostrarTablaDuplicados(duplicados);
+            
+            // Actualizar KPI's
+            document.getElementById('kpiTotal').textContent = data.totalMovimientos || 0;
+            document.getElementById('kpiCompletos').textContent = data.totalCompletos || 0;
+            document.getElementById('kpiPendientes').textContent = data.totalPendientes || 0;
+            document.getElementById('kpiHuerfanos').textContent = data.totalHuerfanos || 0;
+            
+            const nombreMes = mesesNombres[parseInt(mesVal) - 1];
+            
+            // Gráfico de movimientos por día (apilado)
+            const ctxMovimientos = document.getElementById('chartMovimientos');
+            if (chartMovimientos) {
+                chartMovimientos.destroy();
+            }
+            
+            chartMovimientos = new Chart(ctxMovimientos, {
+                type: 'bar',
+                data: {
+                    labels: data.datosGraficoDia?.labels || [],
+                    datasets: [
+                        {
+                            label: 'Salidas',
+                            data: data.datosGraficoDia?.salidas || [],
+                            backgroundColor: 'rgba(231, 76, 60, 0.8)',
+                            borderRadius: 4,
+                            borderWidth: 1,
+                            borderColor: '#c0392b'
+                        },
+                        {
+                            label: 'Entradas',
+                            data: data.datosGraficoDia?.entradas || [],
+                            backgroundColor: 'rgba(46, 204, 113, 0.8)',
+                            borderRadius: 4,
+                            borderWidth: 1,
+                            borderColor: '#27ae60'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: 'Movimientos por Día - ' + nombreMes + ' ' + anio,
+                            font: {size: 14, weight: 'bold'},
+                            color: '#2c3e50',
+                            padding: {top: 10, bottom: 20}
+                        },
+                        tooltip: {
+                            mode: 'index',
+                            intersect: false,
+                            backgroundColor: 'rgba(44, 62, 80, 0.9)',
+                            titleColor: '#ecf0f1',
+                            bodyColor: '#ecf0f1',
+                            padding: 10,
+                            cornerRadius: 6
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            title: {
+                                display: true,
+                                text: 'Día del mes',
+                                font: { weight: 'bold' }
+                            }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: { stepSize: 1 },
+                            title: {
+                                display: true,
+                                text: 'Cantidad de Movimientos',
+                                font: { weight: 'bold' }
+                            },
+                            grid: { color: 'rgba(0,0,0,0.05)' }
+                        }
+                    }
+                }
+            });
+            
+            // Gráfico de aspiradoras más usadas
+            const ctxAspiradoras = document.getElementById('chartAspiradoras');
+            if (chartAspiradoras) {
+                chartAspiradoras.destroy();
+            }
+            
+            if (data.rankingAspiradoras && data.rankingAspiradoras.length > 0) {
+                const rankingTop10 = data.rankingAspiradoras.slice(0, 10);
+                
+                chartAspiradoras = new Chart(ctxAspiradoras, {
+                    type: 'bar',
+                    data: {
+                        labels: rankingTop10.map(function(item) { return item.nombre; }),
+                        datasets: [{
+                            label: 'Usos',
+                            data: rankingTop10.map(function(item) { return item.movimientos; }),
+                            backgroundColor: 'rgba(52, 152, 219, 0.8)',
+                            borderRadius: 4,
+                            borderWidth: 1,
+                            borderColor: '#2980b9'
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        indexAxis: 'y',
+                        plugins: {
+                            title: {
+                                display: true,
+                                text: 'Aspiradoras Más Usadas - ' + nombreMes + ' ' + anio,
+                                font: {size: 14, weight: 'bold'},
+                                color: '#2c3e50',
+                                padding: {top: 10, bottom: 20}
+                            },
+                            tooltip: {
+                                backgroundColor: 'rgba(44, 62, 80, 0.9)',
+                                titleColor: '#ecf0f1',
+                                bodyColor: '#ecf0f1',
+                                padding: 10,
+                                cornerRadius: 6
+                            }
+                        },
+                        scales: {
+                            x: {
+                                beginAtZero: true,
+                                ticks: { stepSize: 1 },
+                                title: {
+                                    display: true,
+                                    text: 'Cantidad de Usos',
+                                    font: { weight: 'bold' }
+                                },
+                                grid: { color: 'rgba(0,0,0,0.05)' }
+                            },
+                            y: {
+                                ticks: {
+                                    autoSkip: false,
+                                    maxRotation: 0
+                                },
+                                grid: { display: false }
+                            }
+                        }
+                    }
+                });
+            } else {
+                mostrarGraficoVacio(ctxAspiradoras, 'Aspiradoras Más Usadas - ' + nombreMes + ' ' + anio);
+            }
+            
+            // Renderizar tabla
+            datosFiltrados = [...datosTablaGlobal];
+            filtrarTabla();
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA MOSTRAR GRÁFICO VACÍO
+        // =========================================================================
+        
+        function mostrarGraficoVacio(ctx, titulo) {
+            chartAspiradoras = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['Sin datos'],
+                    datasets: [{
+                        label: 'Sin datos',
+                        data: [0],
+                        backgroundColor: 'rgba(149, 165, 166, 0.3)',
+                        borderRadius: 4,
+                        borderWidth: 1,
+                        borderColor: '#7f8c8d'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: titulo,
+                            font: { size: 14, weight: 'bold' },
+                            color: '#2c3e50',
+                            padding: { top: 10, bottom: 20 }
+                        },
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            enabled: false
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: { display: false }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            max: 1,
+                            grid: { color: 'rgba(0,0,0,0.05)' }
+                        }
+                    }
+                }
+            });
+        }
+        
+        // =========================================================================
+        // FUNCIONES PARA FILTRAR TABLA
+        // =========================================================================
+        
+        function filtrarTabla() {
+            const textoBusqueda = document.getElementById('filtroTabla').value.toLowerCase();
+            
+            datosFiltrados = datosTablaGlobal.filter(function(item) {
+                if (textoBusqueda) {
+                    const match = 
+                        (item.aspiradora && item.aspiradora.toLowerCase().includes(textoBusqueda)) ||
+                        (item.colaborador && item.colaborador.toLowerCase().includes(textoBusqueda)) ||
+                        (item.area && item.area.toLowerCase().includes(textoBusqueda)) ||
+                        (item.fecha && item.fecha.includes(textoBusqueda));
+                    
+                    if (!match) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+            
+            renderizarTabla(datosFiltrados);
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA OBTENER BADGE DE ESTADO
+        // =========================================================================
+        
+        function getEstadoBadge(estado) {
+            if (estado === 'Completo') {
+                return '<span class="estado-completo"><i class="fas fa-check-circle me-1"></i>Completo</span>';
+            } else if (estado === 'Pendiente') {
+                return '<span class="estado-pendiente"><i class="fas fa-clock me-1"></i>Pendiente</span>';
+            } else if (estado === 'Huérfano') {
+                return '<span class="estado-huerfano"><i class="fas fa-exclamation-triangle me-1"></i>Huérfano</span>';
+            }
+            return '<span class="badge bg-secondary">Desconocido</span>';
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA RENDERIZAR TABLA
+        // =========================================================================
+        
+        function renderizarTabla(lista) {
+            const tbody = document.getElementById('tablaCuerpo');
+            const aviso = document.getElementById('sinResultadosFiltro');
+            tbody.innerHTML = '';
+            
+            if (lista.length === 0) {
+                aviso.style.display = 'block';
+                return;
+            }
+            aviso.style.display = 'none';
+            
+            // Ordenar por fecha (más reciente primero)
+            lista.sort(function(a, b) {
+                if (a.fechaOrdenHora && b.fechaOrdenHora) {
+                    return new Date(b.fechaOrdenHora) - new Date(a.fechaOrdenHora);
+                }
+                if (a.fechaOrden && b.fechaOrden) {
+                    return new Date(b.fechaOrden) - new Date(a.fechaOrden);
+                }
+                return 0;
+            });
+            
+            lista.forEach(function(item) {
+                // Botón acta salida (solo icono, sin texto)
+                let btnSalida = '';
+                if (item.salida && item.salida.url) {
+                    btnSalida = '<button class="btn btn-action btn-pdf" onclick="verPDF(\'' + item.salida.url + '\')" title="Ver Acta Salida">' +
+                                    '<i class="fas fa-eye"></i>' +
+                                '</button>';
+                } else {
+                    btnSalida = '<span class="text-muted"><i class="fas fa-times-circle"></i></span>';
+                }
+                
+                // Botón acta entrada (solo icono, sin texto)
+                let btnEntrada = '';
+                if (item.entrada && item.entrada.url) {
+                    btnEntrada = '<button class="btn btn-action btn-pdf" onclick="verPDF(\'' + item.entrada.url + '\')" title="Ver Acta Entrada">' +
+                                    '<i class="fas fa-eye"></i>' +
+                                '</button>';
+                } else {
+                    btnEntrada = '<span class="text-muted"><i class="fas fa-times-circle"></i></span>';
+                }
+                
+                // Verificar si tiene salida y entrada para las opciones de eliminación
+                const tieneSalida = item.salida ? 'true' : 'false';
+                const tieneEntrada = item.entrada ? 'true' : 'false';
+                const filaSalida = item.salida ? item.salida.fila : '';
+                const filaEntrada = item.entrada ? item.entrada.fila : '';
+                const urlSalida = item.salida ? item.salida.url : '';
+                const urlEntrada = item.entrada ? item.entrada.url : '';
+                
+                // Botón eliminar
+                const btnDelete = '<button class="btn btn-action btn-delete" onclick="confirmarEliminar(\'' + item.clave + '\', \'' + tieneSalida + '\', \'' + tieneEntrada + '\', \'' + filaSalida + '\', \'' + filaEntrada + '\', \'' + urlSalida + '\', \'' + urlEntrada + '\')" title="Eliminar">' +
+                                    '<i class="fas fa-trash-alt"></i>' +
+                                '</button>';
+                
+                // Badge duplicado si aplica
+                const badgeDuplicado = item.esDuplicado ? '<span class="badge-duplicate"><i class="fas fa-copy me-1"></i>Duplicado</span>' : '';
+                
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td class="fw-bold">${item.fecha}</td>
+                    <td class="fw-bold">${item.aspiradora} ${badgeDuplicado}</td>
+                    <td>${item.colaborador}</td>
+                    <td>${item.area}</td>
+                    <td class="text-center">${btnSalida}</td>
+                    <td class="text-center">${btnEntrada}</td>
+                    <td>${getEstadoBadge(item.estado)}</td>
+                    <td class="text-center">${btnDelete}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+        
+        // =========================================================================
+        // FUNCIONES PARA MANEJO DE PDF
+        // =========================================================================
+        
+        function verPDF(url) {
+            if (!url) return;
+            
+            let previewUrl = url;
+            if (url.includes('/view')) {
+                previewUrl = url.replace(/\/view.*/, '/preview');
+            }
+            
+            document.getElementById('iframePDF').src = previewUrl;
+            modalPDF.show();
+        }
+        
+        function getDriveId(url) {
+            if (!url) return null;
+            let match = url.match(/\/d\/([a-zA-Z0-9-_]+)/);
+            if (match) return match[1];
+            match = url.match(/id=([a-zA-Z0-9-_]+)/);
+            return match ? match[1] : null;
+        }
+        
+        function descargarPDF(url) {
+            const id = getDriveId(url);
+            if (id) {
+                const downloadLink = 'https://drive.google.com/uc?export=download&id=' + id;
+                window.open(downloadLink, '_blank');
+            } else {
+                Swal.fire('Error', 'No se pudo obtener el ID del archivo', 'error');
+            }
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA ELIMINAR REGISTRO (CON OPCIÓN DE ELEGIR)
+        // =========================================================================
+        
+        function confirmarEliminar(clave, tieneSalidaStr, tieneEntradaStr, filaSalida, filaEntrada, urlSalida, urlEntrada) {
+            const tieneSalida = (tieneSalidaStr === 'true');
+            const tieneEntrada = (tieneEntradaStr === 'true');
+            
+            let radioHtml = '<div style="text-align: left; margin-bottom: 15px;">' +
+                                '<p><strong>Clave:</strong> ' + clave + '</p>' +
+                                '<p><strong>¿Qué deseas eliminar?</strong></p>' +
+                            '</div>';
+            
+            if (tieneSalida && tieneEntrada) {
+                radioHtml += '<div style="margin-bottom: 10px;">' +
+                                '<label style="cursor: pointer;">' +
+                                    '<input type="radio" name="opcionEliminar" value="salida" style="margin-right: 10px;">' +
+                                    '<i class="fas fa-sign-out-alt me-2"></i>Solo Salida (Préstamo)' +
+                                '</label>' +
+                             '</div>';
+                radioHtml += '<div style="margin-bottom: 10px;">' +
+                                '<label style="cursor: pointer;">' +
+                                    '<input type="radio" name="opcionEliminar" value="entrada" style="margin-right: 10px;">' +
+                                    '<i class="fas fa-sign-in-alt me-2"></i>Solo Entrada (Devolución)' +
+                                '</label>' +
+                             '</div>';
+                radioHtml += '<div style="margin-bottom: 10px;">' +
+                                '<label style="cursor: pointer;">' +
+                                    '<input type="radio" name="opcionEliminar" value="ambos" style="margin-right: 10px;">' +
+                                    '<i class="fas fa-trash-alt me-2"></i>Ambos registros (Salida y Entrada)' +
+                                '</label>' +
+                             '</div>';
+            } else if (tieneSalida && !tieneEntrada) {
+                radioHtml += '<div style="margin-bottom: 10px;">' +
+                                '<label style="cursor: pointer;">' +
+                                    '<input type="radio" name="opcionEliminar" value="salida" style="margin-right: 10px;" checked>' +
+                                    '<i class="fas fa-sign-out-alt me-2"></i>Eliminar Salida (Préstamo)' +
+                                '</label>' +
+                             '</div>';
+            } else if (!tieneSalida && tieneEntrada) {
+                radioHtml += '<div style="margin-bottom: 10px;">' +
+                                '<label style="cursor: pointer;">' +
+                                    '<input type="radio" name="opcionEliminar" value="entrada" style="margin-right: 10px;" checked>' +
+                                    '<i class="fas fa-sign-in-alt me-2"></i>Eliminar Entrada (Devolución)' +
+                                '</label>' +
+                             '</div>';
+            }
+            
+            Swal.fire({
+                title: 'Eliminar Registro',
+                html: radioHtml,
+                input: 'password',
+                inputPlaceholder: 'Contraseña',
+                inputAttributes: {
+                    autocapitalize: 'off'
+                },
+                showCancelButton: true,
+                confirmButtonText: 'Eliminar',
+                confirmButtonColor: '#e74c3c',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false,
+                backdrop: 'rgba(43, 62, 80, 0.8)',
+                preConfirm: function(password) {
+                    if (password !== CONTRASENA_ELIMINAR) {
+                        Swal.showValidationMessage('Contraseña incorrecta');
+                        return false;
+                    }
+                    
+                    const selectedOption = document.querySelector('input[name="opcionEliminar"]:checked');
+                    if (!selectedOption) {
+                        Swal.showValidationMessage('Debes seleccionar qué eliminar');
+                        return false;
+                    }
+                    
+                    return { password: password, opcion: selectedOption.value };
+                }
+            }).then(function(result) {
+                if (result.isConfirmed) {
+                    const opcion = result.value.opcion;
+                    ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada);
+                }
+            });
+        }
+        
+        function ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada) {
+            showLoading();
+            
+            const promesas = [];
+            
+            if (opcion === 'salida' || opcion === 'ambos') {
+                if (filaSalida) {
+                    promesas.push(
+                        fetch(URL_SCRIPT_GOOGLE, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                action: "eliminarReporte",
+                                tipo: "salida",
+                                mes: mesActual,
+                                anio: anioActual,
+                                fila: parseInt(filaSalida),
+                                url: urlSalida,
+                                contrasena: CONTRASENA_ELIMINAR
+                            })
+                        })
+                    );
+                }
+            }
+            
+            if (opcion === 'entrada' || opcion === 'ambos') {
+                if (filaEntrada) {
+                    promesas.push(
+                        fetch(URL_SCRIPT_GOOGLE, {
+                            method: 'POST',
+                            body: JSON.stringify({
+                                action: "eliminarReporte",
+                                tipo: "entrada",
+                                mes: mesActual,
+                                anio: anioActual,
+                                fila: parseInt(filaEntrada),
+                                url: urlEntrada,
+                                contrasena: CONTRASENA_ELIMINAR
+                            })
+                        })
+                    );
+                }
+            }
+            
+            Promise.all(promesas)
+                .then(function(responses) {
+                    return Promise.all(responses.map(function(r) { return r.json(); }));
+                })
+                .then(function(results) {
+                    hideLoading();
+                    let exitosos = results.filter(function(r) { return r.status === "success"; }).length;
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Eliminación completada',
+                        text: 'Se eliminaron ' + exitosos + ' de ' + promesas.length + ' registros.',
+                        timer: 2000,
+                        showConfirmButton: false
+                    }).then(function() {
+                        consultarDatos();
+                    });
+                })
+                .catch(function(err) {
+                    hideLoading();
+                    Swal.fire("Error", "Problema al eliminar los registros.", "error");
+                    console.error(err);
+                });
+        }
+        
+        // =========================================================================
+        // FUNCIÓN PARA ELIMINAR TODOS LOS DUPLICADOS
+        // =========================================================================
+        
+        function confirmarEliminarDuplicados() {
+            if (duplicadosDetectados.length === 0) {
+                Swal.fire("Sin duplicados", "No hay registros duplicados para eliminar.", "info");
+                return;
+            }
+            
+            let totalAEliminar = 0;
+            duplicadosDetectados.forEach(function(dup) {
+                totalAEliminar += (dup.items.length - 1);
+            });
+            
+            Swal.fire({
+                title: 'Eliminar Todos los Duplicados',
+                html: 'Se eliminarán <strong>' + totalAEliminar + '</strong> registros duplicados.<br><br>' +
+                      '<small class="text-muted">Se dejará solo un registro por cada grupo de duplicados.</small><br><br>' +
+                      'Ingresa la contraseña para confirmar:',
+                input: 'password',
+                inputAttributes: {
+                    autocapitalize: 'off',
+                    placeholder: 'Contraseña'
+                },
+                showCancelButton: true,
+                confirmButtonText: 'Eliminar Duplicados',
+                confirmButtonColor: '#e74c3c',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false,
+                backdrop: 'rgba(43, 62, 80, 0.8)',
+                preConfirm: function(password) {
+                    if (password !== CONTRASENA_ELIMINAR) {
+                        Swal.showValidationMessage('Contraseña incorrecta');
+                        return false;
+                    }
+                    return password;
+                }
+            }).then(function(result) {
+                if (result.isConfirmed) {
+                    ejecutarEliminacionDuplicados();
+                }
+            });
+        }
+        
+        function ejecutarEliminacionDuplicados() {
+            showLoading();
+            
+            const registrosAEliminar = [];
+            
+            duplicadosDetectados.forEach(function(grupo) {
+                const ordenados = [...grupo.items].sort(function(a, b) {
+                    const fechaA = a.fechaOrdenHora ? new Date(a.fechaOrdenHora) : new Date(0);
+                    const fechaB = b.fechaOrdenHora ? new Date(b.fechaOrdenHora) : new Date(0);
+                    return fechaB - fechaA;
+                });
+                
+                for (let i = 1; i < ordenados.length; i++) {
+                    const item = ordenados[i];
+                    registrosAEliminar.push({
+                        fila: item.salida?.fila || item.entrada?.fila,
+                        url: item.salida?.url || item.entrada?.url,
+                        tipo: item.salida ? 'salida' : 'entrada'
+                    });
+                }
+            });
+            
+            if (registrosAEliminar.length === 0) {
+                hideLoading();
+                Swal.fire("Operación completada", "No había duplicados para eliminar.", "success");
+                return;
+            }
+            
+            const promesas = registrosAEliminar.map(function(reg) {
+                return fetch(URL_SCRIPT_GOOGLE, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: "eliminarReporte",
+                        tipo: reg.tipo,
+                        mes: mesActual,
+                        anio: anioActual,
+                        fila: reg.fila,
+                        url: reg.url,
+                        contrasena: CONTRASENA_ELIMINAR
+                    })
+                });
+            });
+            
+            Promise.all(promesas)
+                .then(function(responses) {
+                    return Promise.all(responses.map(function(r) { return r.json(); }));
+                })
+                .then(function(results) {
+                    hideLoading();
+                    let exitosos = results.filter(function(r) { return r.status === "success"; }).length;
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Duplicados Eliminados',
+                        html: 'Se eliminaron <strong>' + exitosos + '</strong> de ' + registrosAEliminar.length + ' registros duplicados.',
+                        timer: 3000,
+                        showConfirmButton: false
+                    }).then(function() {
+                        consultarDatos();
+                    });
+                })
+                .catch(function(err) {
+                    hideLoading();
+                    Swal.fire("Error", "Problema al eliminar los duplicados.", "error");
+                    console.error(err);
+                });
+        }
+    </script>
+</body>
+</html>

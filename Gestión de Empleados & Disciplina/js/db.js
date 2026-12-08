@@ -41,18 +41,45 @@ const PB_DB = {
 
     async guardarCache(clave, datos) {
         const db = await this.abrirDB();
-        return new Promise((resolve, reject) => {
+        const registro = await new Promise((resolve, reject) => {
             const tx = db.transaction([STORE_CACHE], 'readwrite');
             const store = tx.objectStore(STORE_CACHE);
-            const registro = {
+            const item = {
                 clave: clave,
                 datos: datos,
                 updatedAt: new Date().toISOString()
             };
-            const req = store.put(registro);
-            req.onsuccess = () => resolve(registro);
+            const req = store.put(item);
+            req.onsuccess = () => resolve(item);
             req.onerror = () => reject(req.error);
         });
+
+        // Mantener sincronizada automáticamente la caché compartida de colaboradores (index.html y formularios)
+        if (clave === 'principal' && datos && Array.isArray(datos.activos)) {
+            try {
+                if (window.PibrisaEmployees && typeof window.PibrisaEmployees.saveLocalActivos === 'function') {
+                    window.PibrisaEmployees.saveLocalActivos(datos.activos, datos.disciplina);
+                } else {
+                    const hoy = (window.PibrisaDate && typeof window.PibrisaDate.now === 'function')
+                        ? window.PibrisaDate.now().format('YYYY-MM-DD')
+                        : new Date().toISOString().slice(0, 10);
+                    localStorage.setItem('pibrisa_activos_cache', JSON.stringify({
+                        fecha: hoy,
+                        timestamp: Date.now(),
+                        activos: datos.activos,
+                        disciplina: Array.isArray(datos.disciplina) ? datos.disciplina : []
+                    }));
+                }
+                const keysToClear = [];
+                for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith('pibrisa_mi_perfil_')) keysToClear.push(k);
+                }
+                keysToClear.forEach((k) => localStorage.removeItem(k));
+            } catch (e) {}
+        }
+
+        return registro;
     },
 
     async obtenerCache(clave) {
@@ -311,6 +338,23 @@ const PB_DB = {
             } catch (e) {}
         }
 
+        function enviarParcheAtributo(targetEl) {
+            if (!reqActivoId || !shadowEl || !targetEl || targetEl === shadowEl) return;
+            const path = obtenerRutaIndice(targetEl);
+            if (!path && !targetEl.id) return;
+            try {
+                window.parent.postMessage({
+                    tipo: 'PB_SWAL_PATCH_ATTR',
+                    reqId: reqActivoId,
+                    targetId: targetEl.id || '',
+                    path,
+                    className: targetEl.className || '',
+                    src: targetEl.tagName === 'IMG' ? (targetEl.getAttribute('src') || targetEl.src || '') : undefined,
+                    previewSrc: targetEl.hasAttribute('data-preview-src') ? (targetEl.getAttribute('data-preview-src') || '') : undefined
+                }, '*');
+            } catch (e) {}
+        }
+
         function obtenerOCrearShadow(htmlStr) {
             limpiarShadow();
             shadowEl = document.createElement('div');
@@ -321,9 +365,16 @@ const PB_DB = {
 
             if (typeof MutationObserver !== 'undefined') {
                 const pendientesMut = new Set();
+                const pendientesAttr = new Set();
                 let programado = false;
                 shadowObserver = new MutationObserver((mutations) => {
                     for (const m of mutations) {
+                        if (m.type === 'attributes') {
+                            if (m.target && m.target !== shadowEl) {
+                                pendientesAttr.add(m.target);
+                            }
+                            continue;
+                        }
                         if (m.type !== 'childList') continue;
                         let node = m.target;
                         while (node && node !== shadowEl && !node.id) {
@@ -331,17 +382,25 @@ const PB_DB = {
                         }
                         if (node) pendientesMut.add(node);
                     }
-                    if (!programado && pendientesMut.size > 0) {
+                    if (!programado && (pendientesMut.size > 0 || pendientesAttr.size > 0)) {
                         programado = true;
                         setTimeout(() => {
                             programado = false;
                             const lista = Array.from(pendientesMut);
+                            const listaAttr = Array.from(pendientesAttr);
                             pendientesMut.clear();
+                            pendientesAttr.clear();
                             lista.forEach(el => enviarParcheContenedor(el));
+                            listaAttr.forEach(el => enviarParcheAtributo(el));
                         }, 16);
                     }
                 });
-                shadowObserver.observe(shadowEl, { childList: true, subtree: true });
+                shadowObserver.observe(shadowEl, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class', 'src', 'data-preview-src']
+                });
             }
 
             return shadowEl;
@@ -378,10 +437,16 @@ const PB_DB = {
                     try {
                         const dt = new DataTransfer();
                         if (val && val.__pbFile && val.base64) {
-                            dt.items.add(base64AFile(val));
+                            const f = base64AFile(val);
+                            dt.items.add(f);
+                            el.__pbRemoteFile = f;
+                        } else {
+                            el.__pbRemoteFile = null;
                         }
                         el.files = dt.files;
-                    } catch (e) {}
+                    } catch (e) {
+                        el.__pbRemoteFile = (val && val.__pbFile && val.base64) ? base64AFile(val) : null;
+                    }
                 } else if (el.type === 'checkbox' || el.type === 'radio') {
                     el.checked = Boolean(val);
                 } else {
@@ -466,6 +531,30 @@ const PB_DB = {
                     target.dispatchEvent(new Event(event.data.eventType || 'input', { bubbles: true }));
                     if (window.jQuery) {
                         try { window.jQuery(target).trigger(event.data.eventType || 'input'); } catch (e) {}
+                    }
+                }
+                return;
+            }
+
+            if (tipo === 'PB_SWAL_FILE_CHANGE' && shadowEl && reqId === reqActivoId) {
+                const target = event.data.targetId
+                    ? shadowEl.querySelector('#' + CSS.escape(event.data.targetId))
+                    : resolverRutaIndice(event.data.path);
+                if (target && target.type === 'file') {
+                    const fData = event.data.file;
+                    let fileObj = null;
+                    if (fData && fData.__pbFile && fData.base64) {
+                        try { fileObj = base64AFile(fData); } catch (e) {}
+                    }
+                    target.__pbRemoteFile = fileObj;
+                    try {
+                        const dt = new DataTransfer();
+                        if (fileObj) dt.items.add(fileObj);
+                        target.files = dt.files;
+                    } catch (e) {}
+                    target.dispatchEvent(new Event('change', { bubbles: true }));
+                    if (window.jQuery) {
+                        try { window.jQuery(target).trigger('change'); } catch (e) {}
                     }
                 }
                 return;
@@ -617,16 +706,28 @@ const PB_DB = {
         }
         reportarAltura(true);
 
-        if (typeof ResizeObserver !== 'undefined' && document.body) {
-            const ro = new ResizeObserver(() => reportarAltura(false));
+        let rafId = null;
+        const programarReporteAltura = () => {
+            if (rafId !== null) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = null;
+                reportarAltura(false);
+            });
+        };
+
+        const tieneResizeObserver = typeof ResizeObserver !== 'undefined';
+        if (tieneResizeObserver && document.body) {
+            const ro = new ResizeObserver(programarReporteAltura);
             ro.observe(document.body);
         }
         if (typeof MutationObserver !== 'undefined' && document.body) {
-            const mo = new MutationObserver(() => reportarAltura(false));
+            const mo = new MutationObserver(programarReporteAltura);
             mo.observe(document.body, { childList: true, subtree: true, attributes: true });
         }
         window.addEventListener('resize', () => reportarAltura(true));
-        setInterval(() => reportarAltura(false), 300);
+        if (!tieneResizeObserver) {
+            setInterval(() => reportarAltura(false), 1000);
+        }
     }
 
     inyectarEstilosSubpagina();

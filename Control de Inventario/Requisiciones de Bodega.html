@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/requisiciones-bodega.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+<body>
+
+<div class="header">
+    <div style="width:42px;"></div>
+    <div class="header-title">Pisos Brillantes</div>
+    <div class="header-actions">
+        <div class="conexion-indicator online" id="conexion-indicator">
+            <i class="fas fa-wifi" id="conexion-icon"></i>
+            <div class="conexion-tooltip" id="conexion-tooltip">Conectado</div>
+        </div>
+        <button id="btn-sync" class="header-btn" title="Revisar y sincronizar pendientes">
+            <i class="fas fa-cloud-upload-alt"></i>
+            <span id="badge-pendientes" class="badge-pendientes" style="display:none;">0</span>
+        </button>
+    </div>
+</div>
+
+<div class="offline-banner" id="offline-banner">
+    <i class="fas fa-wifi-slash"></i> Modo offline: puedes seguir registrando requisiciones. Se sincronizarán cuando vuelva la conexión.
+</div>
+
+<div class="tabs-container">
+    <div class="tabs-header">
+        <button class="tab-button active" id="tab-general" onclick="cambiarTab('general')">
+            <i class="fas fa-boxes"></i>
+            <span>Requisiciones General</span>
+        </button>
+        <button class="tab-button" id="tab-epp" onclick="cambiarTab('epp')">
+            <i class="fas fa-first-aid"></i>
+            <span>EPP + Botiquín</span>
+        </button>
+    </div>
+
+    <!-- =================== TAB GENERAL =================== -->
+    <div class="tab-content active" id="tab-content-general">
+        <h1>Requisición de Productos</h1>
+
+        <div class="question-container">
+            <div>
+                <label for="fecha"><strong>Fecha:</strong></label>
+                <input type="date" id="fecha" name="fecha">
+            </div>
+
+            <label for="colaborador"><strong>Colaborador:</strong></label>
+            <select id="colaborador" name="colaborador">
+                <option value="">Seleccionar colaborador</option>
+            </select>
+
+            <label for="area"><strong>Destino:</strong></label>
+            <select id="area" name="area">
+                <option value="">Seleccionar área</option>
+            </select>
+        </div>
+
+        <label><strong>Seleccione los productos a requisar:</strong></label>
+
+        <div class="search-container">
+            <input type="text" id="buscador" placeholder="Buscar productos...">
+        </div>
+
+        <div class="productos-container" id="productos"></div>
+        <br>
+
+        <div class="button-container">
+            <button type="button" id="seguir" class="btn-enviar" disabled onclick="enviardatosGeneral()">Enviar</button>
+        </div>
+    </div>
+
+    <!-- =================== TAB EPP =================== -->
+    <div class="tab-content" id="tab-content-epp">
+        <h1>Requisición EPP + Botiquín</h1>
+
+        <div class="question-container">
+            <div>
+                <label for="fechaEPP"><strong>Fecha:</strong></label>
+                <input type="date" id="fechaEPP" name="fechaEPP">
+            </div>
+
+            <label for="colaboradorEPP"><strong>Colaborador:</strong></label>
+            <div class="autocomplete-wrapper">
+                <input type="text" id="colaboradorEPP" name="colaboradorEPP"
+                       placeholder="Escribe el nombre del colaborador..."
+                       autocomplete="off">
+                <div class="autocomplete-list" id="autocompleteListEPP"></div>
+            </div>
+        </div>
+
+        <label><strong>Seleccione los productos a requisar:</strong></label>
+
+        <div class="search-container">
+            <input type="text" id="buscadorEPP" placeholder="Buscar productos...">
+        </div>
+
+        <div class="productos-container" id="productosEPP"></div>
+        <br>
+
+        <div class="button-container">
+            <button type="button" id="seguirEPP" class="btn-enviar" disabled onclick="enviardatosEPP()">Enviar</button>
+        </div>
+    </div>
+</div>
+
+<div id="overlay">
+    <div class="spinner"></div>
+    <div id="loadingMessage">
+        <h4>Por favor espera un momento...</h4>
+        <p></p>
+    </div>
+</div>
+
+<button class="scroll-button" id="scroll-top-button" onclick="scrollToTop()" title="Ir al inicio">&#9650;</button>
+<button class="scroll-button" id="scroll-bottom-button" onclick="scrollToBottom()" title="Ir al final">&#9660;</button>
+
+<!-- MODAL SYNC -->
+<div class="modal" id="modal-sync">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2><i class="fas fa-sync-alt"></i> Gestor de Envíos Pendientes</h2>
+            <button class="close-modal" id="close-modal-sync" onclick="cerrarModalSync()">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="toolbar-lista">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="check-all-pendientes" style="width:18px; height:18px; cursor:pointer;">
+                    <label for="check-all-pendientes" style="font-weight:600; font-size:0.9rem; cursor:pointer; margin:0;">Seleccionar Todos</label>
+                </div>
+                <button class="btn-delete-sel" id="btn-delete-sel" onclick="eliminarSeleccionados()" disabled>
+                    <i class="fas fa-trash-alt"></i> Eliminar Selección
+                </button>
+            </div>
+            <div class="lista-scrollable" id="lista-pendientes"></div>
+        </div>
+        <div class="modal-footer">
+            <span id="contador-pendientes" style="font-weight:600; color: var(--dark-color);">0 pendientes</span>
+            <div>
+                <button class="btn-sincronizar" id="btn-sincronizar-seleccionados" onclick="sincronizarSeleccionados()" disabled>
+                    <i class="fas fa-cloud-upload-alt"></i> Sincronizar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="js/requisiciones-bodega.js"></script>
+</body>
+</html>

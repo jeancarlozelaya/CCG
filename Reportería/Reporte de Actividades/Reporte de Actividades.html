@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Reporte de Actividades</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+
+<link rel="stylesheet" href="css/reporte-actividades.css">
+
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+
+    <div class="header">
+        <div class="header-left"></div>
+        <div class="header-title">Pisos Brillantes</div>
+        <div class="header-actions">
+            <button id="btn-sync-manager" class="header-btn" title="Sincronizar">
+                <i class="fas fa-cloud-upload-alt"></i>
+                <span id="badge-pendientes" class="badge rounded-pill bg-danger badge-pendientes-header" style="display: none;">0</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="modal fade" id="modalSync" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content border-0 shadow-lg">
+                <div class="modal-header bg-dark text-white">
+                    <h5 class="modal-title"><i class="fas fa-sync me-2"></i>Gestor de Envíos</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body bg-light p-0">
+                    <ul class="nav nav-tabs nav-justified" id="syncTabs" role="tablist" style="background: #fff; border-bottom: 1px solid #dee2e6;">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active fw-bold py-3" id="tab-pendientes" data-bs-toggle="tab" data-bs-target="#content-pendientes" type="button" role="tab">
+                                <i class="fas fa-hourglass-half me-2 text-warning"></i>Pendientes
+                                <span class="badge bg-danger ms-1" id="badge-tab-pendientes" style="display:none">0</span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link fw-bold py-3 text-secondary" id="tab-sincronizados" data-bs-toggle="tab" data-bs-target="#content-sincronizados" type="button" role="tab">
+                                <i class="fas fa-check-circle me-2 text-success"></i>Sincronizados
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content p-3" id="syncTabsContent">
+
+                        <div class="tab-pane fade show active" id="content-pendientes" role="tabpanel">
+                            <div class="alert alert-info border-0 shadow-sm py-2 mb-2">
+                                <small><i class="fas fa-info-circle me-1"></i> Selecciona los registros para subir o eliminar.</small>
+                            </div>
+
+                            <div class="toolbar-lista">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" id="check-all-pendientes">
+                                    <label class="form-check-label small fw-bold" for="check-all-pendientes">Seleccionar Todos</label>
+                                </div>
+                                <button class="btn btn-outline-danger btn-sm" id="btn-delete-pendientes-sel" disabled>
+                                    <i class="fas fa-trash-alt me-1"></i> Eliminar Selección
+                                </button>
+                            </div>
+
+                            <div class="list-group list-group-flush lista-scrollable mb-2" id="lista-pendientes"></div>
+
+                            <div class="d-grid gap-2 mt-3">
+                                <button type="button" class="btn btn-primary rounded-pill" id="btn-sincronizar-seleccionados" disabled>
+                                    <i class="fas fa-cloud-upload-alt me-2"></i>Sincronizar Seleccionados
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="tab-pane fade" id="content-sincronizados" role="tabpanel">
+                            <div class="alert alert-light border shadow-sm text-muted py-2 mb-2">
+                                <small><i class="fas fa-check-double me-1"></i> Historial de envíos exitosos.</small>
+                            </div>
+
+                            <div class="toolbar-lista">
+                                <div class="form-check mb-0">
+                                    <input class="form-check-input" type="checkbox" id="check-all-sincronizados">
+                                    <label class="form-check-label small fw-bold" for="check-all-sincronizados">Seleccionar Todos</label>
+                                </div>
+                                <button class="btn btn-outline-danger btn-sm" id="btn-delete-sincronizados-sel" disabled>
+                                    <i class="fas fa-trash-alt me-1"></i> Eliminar Selección
+                                </button>
+                            </div>
+
+                            <div class="list-group list-group-flush lista-scrollable mb-2" id="lista-sincronizados"></div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+    <img id="logo-loader" src="../../Imágenes/Icono.png" style="display: none;" alt="Logo">
+
+
+
+    <div class="container">
+        <h1>Reporte de Actividades</h1>
+
+        <div class="card">
+            <div class="card-body p-4 p-md-5">
+                <form id="form-actividades">
+                    <div class="tab-title">
+                        <h2>Datos de la Actividad</h2>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label for="fecha-actividad" class="form-label">Fecha</label>
+                            <input type="date" class="form-control auto-save" id="fecha-actividad" required>
+                        </div>
+
+                        <div class="col-md-6 mb-3">
+                            <label for="select-tipo-actividad" class="form-label">Tipo de Actividad</label>
+                            	<select class="form-select auto-save" id="select-tipo-actividad" required>
+                            		<option value="">Seleccionar...</option>
+                            		<option value="Capacitaciones">Capacitaciones</option>
+                            		<option value="Cierre de Tickets">Cierre de Tickets</option>
+                            		<option value="Limpiezas Profundas">Limpiezas Profundas</option>
+                            		<option value="Recolección de RPBI">Recolección de RPBI</option>
+                            		<option value="Revisión de Personal">Revisión de Personal</option>
+                            		<option value="Shampuseado de Alfombras">Shampuseado de Alfombras</option>
+                            	</select>
+                        </div>
+                    </div>
+
+                    <div id="seccion-capacitaciones" class="seccion-dinamica" style="display: none;">
+                        <div class="row">
+                            <div class="col-md-8 mb-3">
+                                <label for="capacitacion-nombre" class="form-label">Nombre de la Capacitación</label>
+                                <input type="text" class="form-control auto-save" id="capacitacion-nombre" placeholder="Nombre de la capacitación">
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label for="capacitacion-participantes" class="form-label">Número de Participantes</label>
+                                <input type="number" class="form-control auto-save" id="capacitacion-participantes" min="1" placeholder="Ej: 15">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="capacitacion-objetivo" class="form-label">Objetivo de la Capacitación</label>
+                            <textarea class="form-control auto-save" id="capacitacion-objetivo" rows="3" placeholder="Objetivo de la capacitación..."></textarea>
+                        </div>
+                    </div>
+
+                    <div id="seccion-shampuseado" class="seccion-dinamica" style="display: none;">
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="shampu-edificio" class="form-label">Edificio</label>
+                                <select class="form-select auto-save" id="shampu-edificio">
+                                    <option value="">Seleccionar Edificio...</option>
+                                    <option value="CBA">CBA</option>
+                                    <option value="CBB">CBB</option>
+                                    <option value="CBC">CBC</option>
+                                    <option value="Torre #1">Torre #1</option>
+                                    <option value="Torre #2">Torre #2</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="shampu-nivel" class="form-label">Nivel</label>
+                                <select class="form-select auto-save" id="shampu-nivel" disabled>
+                                    <option value="">Seleccione un edificio primero...</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== SECCIÓN CIERRE DE TICKETS ===== -->
+                    <div id="seccion-tickets" class="seccion-dinamica" style="display: none;">
+                        <div class="mb-3">
+                            <label for="ticket-detalle" class="form-label">Detalle de Solicitud</label>
+                            <div class="evidencia-bloque" data-preview="preview-ticket-detalle" data-input="input-ticket-detalle" data-single="true">
+                                <div class="evidencia-header">
+                                    <div class="evidencia-header-info">
+                                        <span class="evidencia-titulo"><i class="fas fa-file-image"></i> Foto de la Solicitud</span>
+                                        <span class="evidencia-contador" data-count-for="preview-ticket-detalle">0</span>
+                                    </div>
+                                    <div class="evidencia-header-actions">
+                                        <button type="button" class="evidencia-btn-add">
+                                            <i class="fas fa-plus"></i>
+                                            <span>Adjuntar</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="evidencia-dropzone">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    <div class="dz-titulo">Arrastra la imagen o haz clic</div>
+                                    <div class="dz-subtitulo">Solo una imagen (JPG, PNG, WEBP)</div>
+                                </div>
+                                <input type="file" id="input-ticket-detalle" accept="image/*" style="display: none;">
+                                <div id="preview-ticket-detalle" class="evidencia-grid"></div>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="ticket-edificio" class="form-label">Edificio</label>
+                                <select class="form-select auto-save" id="ticket-edificio">
+                                    <option value="">Seleccionar Edificio...</option>
+                                    <option value="CBA">CBA</option>
+                                    <option value="CBB">CBB</option>
+                                    <option value="CBC">CBC</option>
+                                    <option value="Torre #1">Torre #1</option>
+                                    <option value="Torre #2">Torre #2</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="ticket-nivel" class="form-label">Nivel</label>
+                                <select class="form-select auto-save" id="ticket-nivel" disabled>
+                                    <option value="">Seleccione un edificio primero...</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="ticket-hora-inicio" class="form-label">Hora de Inicio</label>
+                                <input type="time" class="form-control auto-save" id="ticket-hora-inicio">
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="ticket-hora-final" class="form-label">Hora de Final</label>
+                                <input type="time" class="form-control auto-save" id="ticket-hora-final">
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="ticket-tipo" class="form-label">Tipo de Tickets</label>
+                            <select class="form-select auto-save" id="ticket-tipo">
+                                <option value="">Seleccionar...</option>
+                                <option value="Solicitud Adicional">Solicitud Adicional</option>
+                                <option value="Falla en el Servicio">Falla en el Servicio</option>
+                            </select>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="ticket-diagnostico" class="form-label">Diagnóstico</label>
+                            <textarea class="form-control auto-save" id="ticket-diagnostico" rows="3" placeholder="Describa el diagnóstico..."></textarea>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="ticket-actividad" class="form-label">Actividad</label>
+                            <textarea class="form-control auto-save" id="ticket-actividad" rows="3" placeholder="Describa la actividad realizada..."></textarea>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="ticket-observaciones" class="form-label">Observaciones <span class="text-muted fw-normal" style="font-size: 0.8rem;">(opcional)</span></label>
+                            <textarea class="form-control auto-save" id="ticket-observaciones" rows="3" placeholder="Observaciones adicionales..."></textarea>
+                        </div>
+                    </div>
+
+                    <div class="mb-3" id="seccion-descripcion">
+                        <label for="descripcion-actividad" class="form-label">Descripción de Actividad</label>
+                        <textarea class="form-control auto-save" id="descripcion-actividad" rows="6" placeholder="Describa la actividad realizada..."></textarea>
+                    </div>
+
+                    <div class="mb-3 seccion-dinamica" id="seccion-conclusiones" style="display: none;">
+                        <label for="capacitacion-conclusiones" class="form-label">Conclusiones</label>
+                        <textarea class="form-control auto-save" id="capacitacion-conclusiones" rows="4" placeholder="Conclusiones de la capacitación..."></textarea>
+                    </div>
+
+                    <div class="seccion-fotos mb-4" id="seccion-evidencia-simple">
+                        <label class="form-label mb-2">Evidencia</label>
+
+                        <div class="evidencia-bloque" data-preview="preview-actividad" data-input="input-galeria-actividad">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-images"></i> Imágenes</span>
+                                    <span class="evidencia-contador" data-count-for="preview-actividad">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-actividad" title="Detectar imágenes repetidas">
+                                        <i class="fas fa-copy"></i>
+                                    </button>
+                                    <button type="button" class="evidencia-btn-add">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra tus imágenes o haz clic para seleccionarlas</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <input type="file" id="input-galeria-actividad" accept="image/*" multiple style="display: none;">
+                            <div id="preview-actividad" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="seccion-fotos mb-4 seccion-dinamica" id="seccion-evidencia-dual" style="display: none;">
+                        <label class="form-label mb-2">Evidencia</label>
+
+                        <div class="evidencia-dual">
+                            <div class="evidencia-bloque" data-preview="preview-antes" data-input="input-galeria-antes">
+                                <div class="evidencia-header">
+                                    <div class="evidencia-header-info">
+                                        <span class="evidencia-titulo"><i class="fas fa-clock text-warning"></i> Antes</span>
+                                        <span class="evidencia-contador" data-count-for="preview-antes">0</span>
+                                    </div>
+                                    <div class="evidencia-header-actions">
+                                        <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-antes" title="Detectar duplicados">
+                                            <i class="fas fa-copy"></i>
+                                        </button>
+                                        <button type="button" class="evidencia-btn-add">
+                                            <i class="fas fa-plus"></i>
+                                            <span>Agregar</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="evidencia-dropzone">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    <div class="dz-titulo">Arrastra o haz clic</div>
+                                    <div class="dz-subtitulo">Antes del shampuseado</div>
+                                </div>
+                                <input type="file" id="input-galeria-antes" accept="image/*" multiple style="display: none;">
+                                <div id="preview-antes" class="evidencia-grid"></div>
+                            </div>
+
+                            <div class="evidencia-bloque" data-preview="preview-despues" data-input="input-galeria-despues">
+                                <div class="evidencia-header">
+                                    <div class="evidencia-header-info">
+                                        <span class="evidencia-titulo"><i class="fas fa-check-circle text-success"></i> Después</span>
+                                        <span class="evidencia-contador" data-count-for="preview-despues">0</span>
+                                    </div>
+                                    <div class="evidencia-header-actions">
+                                        <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-despues" title="Detectar duplicados">
+                                            <i class="fas fa-copy"></i>
+                                        </button>
+                                        <button type="button" class="evidencia-btn-add">
+                                            <i class="fas fa-plus"></i>
+                                            <span>Agregar</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="evidencia-dropzone">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    <div class="dz-titulo">Arrastra o haz clic</div>
+                                    <div class="dz-subtitulo">Después del shampuseado</div>
+                                </div>
+                                <input type="file" id="input-galeria-despues" accept="image/*" multiple style="display: none;">
+                                <div id="preview-despues" class="evidencia-grid"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== BITÁCORAS (solo Cierre de Tickets) ===== -->
+                    <div class="seccion-fotos mb-4 seccion-dinamica" id="seccion-bitacoras" style="display: none;">
+                        <label class="form-label mb-2">Bitácoras <span class="text-muted fw-normal" style="font-size: 0.8rem;">(opcional)</span></label>
+
+                        <div class="evidencia-bloque" data-preview="preview-bitacoras" data-input="input-galeria-bitacoras">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-book"></i> Bitácoras</span>
+                                    <span class="evidencia-contador" data-count-for="preview-bitacoras">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-bitacoras" title="Detectar duplicados">
+                                        <i class="fas fa-copy"></i>
+                                    </button>
+                                    <button type="button" class="evidencia-btn-add">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra tus imágenes o haz clic para seleccionarlas</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <input type="file" id="input-galeria-bitacoras" accept="image/*" multiple style="display: none;">
+                            <div id="preview-bitacoras" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+
+                    <!-- ===== RESPALDO DE ACTIVIDAD (solo Cierre de Tickets) ===== -->
+                    <div class="seccion-fotos mb-4 seccion-dinamica" id="seccion-respaldo" style="display: none;">
+                        <label class="form-label mb-2">Respaldo de Actividad <span class="text-muted fw-normal" style="font-size: 0.8rem;">(opcional)</span></label>
+
+                        <div class="evidencia-bloque" data-preview="preview-respaldo" data-input="input-galeria-respaldo">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-clipboard-check"></i> Respaldo de Actividad</span>
+                                    <span class="evidencia-contador" data-count-for="preview-respaldo">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-respaldo" title="Detectar duplicados">
+                                        <i class="fas fa-copy"></i>
+                                    </button>
+                                    <button type="button" class="evidencia-btn-add">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra tus imágenes o haz clic para seleccionarlas</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <input type="file" id="input-galeria-respaldo" accept="image/*" multiple style="display: none;">
+                            <div id="preview-respaldo" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="mb-3 seccion-dinamica" id="seccion-observaciones" style="display: none;">
+                        <label for="shampu-observaciones" class="form-label">Observaciones</label>
+                        <textarea class="form-control auto-save" id="shampu-observaciones" rows="6" placeholder="Describa las observaciones presentadas..."></textarea>
+                    </div>
+
+                    <div class="seccion-fotos mb-4 seccion-dinamica" id="seccion-evidencia-observaciones" style="display: none;">
+                        <label class="form-label mb-2">Evidencia de Observaciones <span class="text-muted fw-normal" style="font-size: 0.8rem;">(opcional)</span></label>
+
+                        <div class="evidencia-bloque" data-preview="preview-observaciones" data-input="input-galeria-observaciones">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-exclamation-circle"></i> Imágenes de Observaciones</span>
+                                    <span class="evidencia-contador" data-count-for="preview-observaciones">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-duplicados btn-detectar-duplicados" data-preview="preview-observaciones" title="Detectar duplicados">
+                                        <i class="fas fa-copy"></i>
+                                    </button>
+                                    <button type="button" class="evidencia-btn-add">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra tus imágenes o haz clic para seleccionarlas</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <input type="file" id="input-galeria-observaciones" accept="image/*" multiple style="display: none;">
+                            <div id="preview-observaciones" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="seccion-lista-asistencia mb-4 seccion-dinamica" id="seccion-lista-asistencia" style="display: none;">
+                        <label class="form-label mb-2">Listas de Asistencia (PDF)</label>
+
+                        <div class="evidencia-bloque" id="bloque-listas-pdf">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-file-pdf text-danger"></i> Listas de Asistencia</span>
+                                    <span class="evidencia-contador" id="contador-listas">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-add" id="btn-add-lista">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone" id="dropzone-listas">
+                                <i class="fas fa-file-pdf"></i>
+                                <div class="dz-titulo">Arrastra tus PDFs o haz clic para seleccionarlos</div>
+                                <div class="dz-subtitulo">Solo archivos PDF, máximo 10 MB cada uno</div>
+                            </div>
+                            <input type="file" id="input-lista-asistencia" accept=".pdf" multiple style="display: none;">
+                            <div id="preview-listas" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex justify-content-end mt-4">
+                        <button type="button" class="btn btn-primary" id="btn-enviar-actividad">
+                            <i class="fas fa-paper-plane me-2"></i> Enviar Reporte
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade photo-preview-modal" id="photoPreviewModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-images me-2"></i>Vista Previa de Fotos</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="photo-preview-container">
+                        <div class="photo-counter" id="photo-counter">1 de 1</div>
+                        <div class="photo-view">
+                            <div class="photo-loading" id="photo-loading">
+                                <div class="spinner-border text-light" role="status">
+                                    <span class="visually-hidden">Cargando...</span>
+                                </div>
+                                <span>Cargando foto...</span>
+                            </div>
+                            <img id="preview-photo" src="" alt="Vista previa" style="display: none;" loading="lazy" decoding="async">
+                        </div>
+                        <div class="photo-navigation">
+                            <button class="nav-btn" id="prev-photo"><i class="fas fa-chevron-left"></i></button>
+                            <button class="nav-btn" id="next-photo"><i class="fas fa-chevron-right"></i></button>
+                        </div>
+                        <div class="photo-thumbnails-container">
+                            <div class="photo-thumbnails" id="photo-thumbnails"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <div class="photo-actions">
+                        <button class="photo-action-btn" id="download-photo"><i class="fas fa-download me-2"></i>Descargar</button>
+                        <button class="photo-action-btn delete" id="delete-photo"><i class="fas fa-trash me-2"></i>Eliminar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor espera un momento...</h4>
+            <p></p>
+        </div>
+    </div>
+
+    <div class="modal fade" id="modalPdfPreview" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-fullscreen">
+            <div class="modal-content">
+                <div class="modal-header bg-dark text-white">
+                    <h5 class="modal-title" id="pdf-preview-title"><i class="fas fa-file-pdf me-2"></i>Vista Previa</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body bg-secondary d-flex justify-content-center" style="overflow-y: auto;">
+                    <div id="pdf-render-container" class="d-flex flex-column align-items-center w-100 p-2"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script src="js/reporte-actividades.js"></script>
+</body>
+</html>

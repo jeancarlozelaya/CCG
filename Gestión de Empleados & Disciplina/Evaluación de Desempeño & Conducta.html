@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Evaluación de Desempeño y Conducta</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/evaluacion-desempeno.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+<body>
+    <div class="header">Pisos Brillantes</div>
+    
+    <div class="form-container">
+        <h1>Evaluación de Desempeño y Conducta</h1>
+
+        <form id="formulario">
+            <div class="question-container">
+                <label for="nombreEmpleado"><strong>Nombre del Empleado:</strong></label>
+                <div class="autocomplete-container">
+                    <input type="text" id="nombreEmpleado" name="nombreEmpleado" placeholder="Escriba para buscar un empleado..." required autocomplete="off">
+                    <div class="autocomplete-list"></div>
+                </div>
+                <input type="hidden" id="identidadEmpleado" name="identidadEmpleado">
+                <label for="puesto"><strong>Puesto:</strong></label>
+                <input type="text" id="puesto" name="puesto" placeholder="Ej: Auxiliar de Higiene" value="AUXILIAR DE HIGIENENE">
+                
+                <label for="fechaEvaluacion"><strong>Fecha de Evaluación:</strong></label>
+                <input type="date" id="fechaEvaluacion" name="fechaEvaluacion" required>
+                
+                <label for="nombreEvaluador"><strong>Nombre del Evaluador:</strong></label>
+                <select id="nombreEvaluador" name="nombreEvaluador" required>
+                    <option value="" disabled selected>Seleccione un evaluador</option>
+                    <option value="Ana Moreno">Ana Moreno</option>
+                    <option value="Angela Flores">Angela Flores</option>
+                    <option value="Jeancarlo Zelaya">Jeancarlo Zelaya</option>
+                    <option value="Laura Palma">Laura Palma</option>
+                    <option value="Noe Izaguirre">Noe Izaguirre</option>
+                </select>
+            </div>
+
+            <div class="section-title">I. Productividad</div>
+            <div class="question-container">
+                <div class="rating-container" id="productividadContainer"></div>
+            </div>
+
+            <div class="section-title">II. Iniciativa</div>
+            <div class="question-container">
+                <div class="rating-container" id="iniciativaContainer"></div>
+            </div>
+            
+            <div class="section-title">III. Conducta Laboral</div>
+            <div class="question-container">
+                <div class="rating-container" id="conductaContainer"></div>
+            </div>
+
+            <div class="section-title">IV. Comentarios y Compromisos</div>
+            <div class="question-container">
+                <label for="comentariosGenerales"><strong>Observaciones y Comentarios Adicionales:</strong></label>
+                <textarea id="comentariosGenerales" name="comentariosGenerales" placeholder="Anote cualquier observación adicional que desee resaltar. La retroalimentación es valiosa."></textarea>
+                
+                <label for="compromisoMejora"><strong>Compromiso de Mejora del Evaluado:</strong></label>
+                <textarea id="compromisoMejora" name="compromisoMejora" placeholder="El evaluado expresa su compromiso identificando áreas específicas a mejorar."></textarea>
+                
+                <label for="recomendaciones"><strong>Recomendaciones del evaluador:</strong></label>
+                <textarea id="recomendaciones" name="recomendaciones" placeholder="Describa las recomendaciones para el empleado"></textarea>
+            </div>
+
+            <div class="section-title">V. Resultado Final</div>
+            <div class="result-container">
+                <div class="result-item">
+                    <span>Puntos de Productividad:</span>
+                    <span id="puntosProductividad" class="result-value">0</span>
+                </div>
+                <div class="result-item">
+                    <span>Puntos de Iniciativa:</span>
+                    <span id="puntosIniciativa" class="result-value">0</span>
+                </div>
+                <div class="result-item">
+                    <span>Puntos de Conducta Laboral:</span>
+                    <span id="puntosConducta" class="result-value">0</span>
+                </div>
+                <hr style="border: 0; border-top: 1px solid #ccc; margin: 10px 0;">
+                <div class="result-item">
+                    <span>Total de Puntos:</span>
+                    <span id="puntosTotal" class="result-value">0</span>
+                </div>
+                <div class="result-item" style="font-size: 1.2em;">
+                    <strong><span>Nota Final:</span></strong>
+                    <strong><span id="notaFinal" class="result-value">0.00</span></strong>
+                </div>
+            </div>
+
+            <div style="margin-top: 18px;">
+                <canvas id="firmaCanvasColaborador" width="400" height="200"></canvas>
+            </div>
+
+            <div style="margin-top: 18px;">
+                <canvas id="firmaCanvas" width="400" height="200"></canvas>
+            </div>
+
+            <div class="button-container">
+                <button type="button" id="generarPdf" disabled>Generar PDF</button>
+            </div>
+        </form>
+    </div>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor espera un momento...</h4>
+            <p id="loadingStatus"></p>
+        </div>
+    </div>
+
+    <button class="scroll-button" id="scroll-top-button" onclick="scrollToTop()" title="Ir arriba"><i class="fas fa-arrow-up"></i></button>
+    <button class="scroll-button" id="scroll-bottom-button" onclick="scrollToBottom()" title="Ir abajo"><i class="fas fa-arrow-down"></i></button>
+    <button class="scroll-button" id="constancia-pendiente-button" onclick="mostrarTodasLasConstancias()" title="Evaluaciones pendientes">
+        <i class="fa-solid fa-download"></i>
+        <span class="badge">0</span>
+    </button>
+
+    <script src="js/evaluacion-desempeno.js"></script>
+    <script>if (window.PibrisaDraft) window.PibrisaDraft.attach({ key: 'evaluacion_desempeno', rootSelector: '#formulario' });</script>
+</body>
+</html>
+

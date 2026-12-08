@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Estado & Mantenimiento de Equipos</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <link rel="stylesheet" href="css/revision-mantenimiento-maquinas.css">
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="header">
+    <div style="width:42px;"></div>
+    <div class="header-title">Pisos Brillantes</div>
+    <div style="display:flex; gap:8px;">
+        <button id="btn-sync" class="header-btn" title="Sincronizar">
+            <i class="fas fa-cloud-upload-alt"></i>
+            <span id="badge-pendientes" class="badge bg-danger badge-pendientes" style="display:none;">0</span>
+        </button>
+    </div>
+</div>
+
+<div class="container-main">
+
+    <!-- TABS PRINCIPALES -->
+    <div class="tabs-container">
+        <div class="tabs-header">
+            <button class="tab-button active" onclick="cambiarSeccion('equipos')" id="tab-equipos">
+                <i class="fas fa-tools"></i>
+                <span>Equipos</span>
+            </button>
+            <button class="tab-button" onclick="cambiarSeccion('mantenimiento')" id="tab-mantenimiento">
+                <i class="fas fa-wrench"></i>
+                <span>Nuevo Mantenimiento</span>
+            </button>
+            <button class="tab-button" onclick="cambiarSeccion('historial')" id="tab-historial">
+                <i class="fas fa-history"></i>
+                <span>Historial</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- SECCIÓN EQUIPOS -->
+    <div id="seccion-equipos">
+        <div class="seccion-card">
+            <div class="seccion-header">
+                <h2><i class="fas fa-industry"></i> Inventario de Equipos</h2>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <button class="btn-toolbar" onclick="abrirModalAgregarCategoria()">
+                        <i class="fas fa-folder-plus"></i> Nueva Categoría
+                    </button>
+                    <button class="btn-toolbar" onclick="abrirModalAgregarMaquina()">
+                        <i class="fas fa-plus"></i> Nueva Máquina
+                    </button>
+                </div>
+            </div>
+            <div class="seccion-body">
+                <div class="drag-hint">
+                    <i class="fas fa-hand-pointer"></i>
+                    <strong>Tip:</strong> Mantén presionada una máquina y arrástrala. Suéltala sobre otra máquina para insertarla antes o después, o al espacio libre del grid para dejarla al final de esa categoría.
+                </div>
+                <div class="search-box">
+                    <input type="text" id="buscadorEquipos" placeholder="Buscar máquinas...">
+                </div>
+                <div id="maquinasContainer"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN NUEVO MANTENIMIENTO -->
+    <div id="seccion-mantenimiento" style="display:none;">
+        <div class="seccion-card">
+            <div class="seccion-header">
+                <h2><i class="fas fa-wrench"></i> Registrar Mantenimiento</h2>
+            </div>
+            <div class="seccion-body">
+                <form id="form-mantenimiento">
+                    <div class="row g-3">
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold">Fecha <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control" id="mant-fecha" required>
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label fw-bold">Responsable <span class="text-danger">*</span></label>
+                            <input type="text" class="form-control" id="mant-responsable" placeholder="Nombre del responsable" required>
+                        </div>
+
+                        <!-- NUEVO: Selector Categoría + Equipo estilo Reporte de Fallas -->
+                        <div class="col-md-12">
+                            <label class="form-label fw-bold">Categoría del equipo <span class="text-danger">*</span></label>
+                            <div class="cats-grid" id="mant-cats-grid">
+                                <div style="grid-column:1/-1; text-align:center; padding:20px; color:#7f8c8d;">
+                                    <i class="fas fa-spinner fa-spin"></i> Cargando categorías...
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-12">
+                            <div class="eq-panel" id="mant-eq-panel">
+                                <div class="eq-panel-title">
+                                    <i class="fas fa-cogs"></i>
+                                    <span id="mant-eq-panel-title">Selecciona la máquina</span>
+                                </div>
+                                <div class="eq-list" id="mant-eq-list"></div>
+                                <div class="eq-resumen" id="mant-eq-resumen"></div>
+                            </div>
+                        </div>
+
+                        <div class="col-md-12">
+                            <label class="form-label fw-bold">Tipo de Mantenimiento <span class="text-danger">*</span></label>
+                            <div class="tipo-mant-group">
+                                <button type="button" class="tipo-mant-btn" data-tipo="preventivo" onclick="seleccionarTipoMant('preventivo')">
+                                    <i class="fas fa-shield-alt"></i> Preventivo
+                                </button>
+                                <button type="button" class="tipo-mant-btn correctivo" data-tipo="correctivo" onclick="seleccionarTipoMant('correctivo')">
+                                    <i class="fas fa-tools"></i> Correctivo
+                                </button>
+                            </div>
+                            <input type="hidden" id="mant-tipo" required>
+                        </div>
+                        <div class="col-md-12">
+                            <label class="form-label fw-bold">Observaciones</label>
+                            <textarea class="form-control" id="mant-observaciones" rows="3" placeholder="Observaciones adicionales..."></textarea>
+                        </div>
+                        <div class="col-md-12">
+                            <div class="pb-evidencia-bloque" id="bloque-fotos-mant" data-max="5">
+                                <div class="pb-evidencia-header">
+                                    <div class="pb-evidencia-header-info">
+                                        <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Fotos</span>
+                                        <span class="pb-evidencia-contador">0/5</span>
+                                    </div>
+                                    <div class="pb-evidencia-header-actions">
+                                        <button type="button" class="pb-evidencia-btn-add" id="btn-add-foto-mant">
+                                            <i class="fas fa-plus"></i>
+                                            <span>Agregar</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="pb-evidencia-dropzone" id="dz-fotos-mant">
+                                    <i class="fas fa-cloud-upload-alt"></i>
+                                    <div class="pb-dz-titulo">Arrastra las fotos o haz clic</div>
+                                    <div class="pb-dz-subtitulo">Cámara o galería · Máximo 5 fotos</div>
+                                </div>
+                                <input type="file" id="mant-imagen-input" accept="image/*" style="display:none;" multiple>
+                                <div class="pb-evidencia-grid imgs-preview" id="mant-imgs-preview"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="mt-4 d-flex gap-2">
+                        <button type="submit" class="btn-primary-action">
+                            <i class="fas fa-save"></i> Guardar Mantenimiento
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary rounded-pill" onclick="limpiarFormMantenimiento()">
+                            <i class="fas fa-broom"></i> Limpiar
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- SECCIÓN HISTORIAL (con sub-tabs) -->
+    <div id="seccion-historial" style="display:none;">
+        <div class="seccion-card">
+            <div class="seccion-header">
+                <h2><i class="fas fa-history"></i> Historial</h2>
+            </div>
+            <div class="subtabs-header">
+                <button class="subtab-button active" onclick="cambiarSubtab('mantenimiento')" id="subtab-mantenimiento">
+                    <i class="fas fa-wrench"></i>
+                    <span>Mantenimiento</span>
+                </button>
+                <button class="subtab-button" onclick="cambiarSubtab('fallas')" id="subtab-fallas">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <span>Fallas</span>
+                </button>
+            </div>
+            <div class="seccion-body">
+
+                <div id="subseccion-hist-mant">
+                    <div class="filtros-hist">
+                        <select id="filtroMesHist">
+                            <option value="todos">Mes</option>
+                        </select>
+                        <select id="filtroAnioHist">
+                            <option value="todos">Año</option>
+                        </select>
+                        <select id="filtroTipoHist">
+                            <option value="todos">Tipo</option>
+                            <option value="preventivo">Preventivo</option>
+                            <option value="correctivo">Correctivo</option>
+                        </select>
+                        <input type="text" id="filtroTextoHist" placeholder="Buscar máquina, responsable u observaciones...">
+                    </div>
+                    <div class="hist-table-container">
+                        <table class="hist-table">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Responsable</th>
+                                    <th>Máquina</th>
+                                    <th>Preventivo</th>
+                                    <th>Correctivo</th>
+                                    <th>Observaciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="histTbody"></tbody>
+                        </table>
+                    </div>
+                    <div style="text-align:right; margin-top:15px; font-weight:bold;">
+                        Total registros: <span id="totalRegistrosHist">0</span>
+                    </div>
+                </div>
+
+                <div id="subseccion-hist-fallas" style="display:none;">
+                    <div class="filtros-hist">
+                        <input type="text" id="filtroTextoFallas" placeholder="Buscar equipo, falla, colaborador...">
+                        <select id="filtroCategoriaFallas">
+                            <option value="todos">Toda categoría</option>
+                        </select>
+                    </div>
+                    <div class="hist-table-container">
+                        <table class="hist-table">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Equipo</th>
+                                    <th>Falla</th>
+                                    <th>Descripción</th>
+                                    <th>Reportado por</th>
+                                    <th>Área</th>
+                                </tr>
+                            </thead>
+                            <tbody id="fallasTbody"></tbody>
+                        </table>
+                    </div>
+                    <div style="text-align:right; margin-top:15px; font-weight:bold;">
+                        Total fallas: <span id="totalFallasMostradas">0</span>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<!-- MODAL: Agregar/Editar Máquina -->
+<div class="modal fade" id="modalMaquina" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title" id="modalMaquinaTitulo">Nueva Máquina</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="maquina-row-number">
+                <input type="hidden" id="maquina-modo">
+                <div class="mb-3">
+                    <label class="form-label fw-bold">Nombre de la máquina <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="maquina-nombre" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-bold">Estado <span class="text-danger">*</span></label>
+                    <select class="form-select" id="maquina-estado">
+                        <option value="Funcional">Funcional</option>
+                        <option value="Mantenimiento">Mantenimiento</option>
+                        <option value="Fuera de servicio">Fuera de servicio</option>
+                    </select>
+                </div>
+                <div class="mb-3" id="maquina-categoria-group">
+                    <label class="form-label fw-bold">Categoría</label>
+                    <select class="form-select" id="maquina-categoria">
+                        <option value="">(Sin categoría — al final)</option>
+                    </select>
+                    <small class="text-muted">Si la categoría no existe, se creará automáticamente.</small>
+                </div>
+                <div class="mb-3">
+                    <div class="pb-evidencia-bloque pb-evidencia-compact" id="bloque-imagen-maquina" data-single="true" data-label-add="Adjuntar" data-label-change="Cambiar">
+                        <div class="pb-evidencia-header">
+                            <div class="pb-evidencia-header-info">
+                                <span class="pb-evidencia-titulo"><i class="fas fa-file-image"></i> Imagen de la Máquina</span>
+                                <span class="pb-evidencia-contador">0</span>
+                            </div>
+                            <div class="pb-evidencia-header-actions">
+                                <button type="button" class="pb-evidencia-btn-add">
+                                    <i class="fas fa-plus"></i>
+                                    <span>Adjuntar</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="pb-evidencia-dropzone" id="dz-imagen-maquina">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <div class="pb-dz-titulo">Arrastra la imagen o haz clic</div>
+                            <div class="pb-dz-subtitulo">Se subirá a Drive al sincronizar</div>
+                        </div>
+                        <input type="file" id="maquina-imagen-input" accept="image/*" style="display:none;" onchange="cargarImagenLocal(event)">
+                        <div id="maquina-imagen-preview" class="pb-evidencia-grid"></div>
+                    </div>
+                    <input type="text" class="form-control mt-2" id="maquina-imagen" placeholder="O pega una URL de imagen (https://...)" oninput="actualizarPreviewUrlMaquina()">
+                </div>
+
+                <div class="mb-3">
+                    <div class="galeria-titulo">
+                        <i class="fas fa-images"></i> O elige una imagen por defecto
+                    </div>
+                    <div class="galeria-imagenes" id="galeriaImagenes"></div>
+                    <small class="text-muted">Haz clic para seleccionar. Se marcará con un ✓ verde.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary rounded-pill" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-success rounded-pill px-4" onclick="guardarMaquina()">
+                    <i class="fas fa-save me-2"></i> Guardar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: Agregar Categoría -->
+<div class="modal fade" id="modalCategoria" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title">Nueva Categoría</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label fw-bold">Nombre de la categoría <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="categoria-nombre" placeholder="Ej: Bombas de agua">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary rounded-pill" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-success rounded-pill px-4" onclick="guardarCategoria()">
+                    <i class="fas fa-save me-2"></i> Guardar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: Sincronización -->
+<div class="modal fade" id="modalSync" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title"><i class="fas fa-sync me-2"></i> Gestor de Envíos</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" id="btn-close-sync"></button>
+            </div>
+            <div class="modal-body bg-light p-0">
+                <div class="p-3">
+                    <div class="alert alert-info border-0 shadow-sm py-2 mb-3">
+                        <small><i class="fas fa-info-circle me-1"></i> Los cambios de inventario se agrupan en un solo item. Los mantenimientos se muestran por separado.</small>
+                    </div>
+                    <div class="toolbar-lista">
+                        <div class="form-check mb-0">
+                            <input class="form-check-input" type="checkbox" id="check-all-pendientes">
+                            <label class="form-check-label small fw-bold" for="check-all-pendientes">Seleccionar Todos</label>
+                        </div>
+                        <button class="btn btn-outline-danger btn-sm" id="btn-delete-pendientes-sel" disabled>
+                            <i class="fas fa-trash-alt me-1"></i> Eliminar Selección
+                        </button>
+                    </div>
+                    <div class="list-group list-group-flush lista-scrollable mb-3" id="lista-pendientes"></div>
+                    <div class="d-grid gap-2">
+                        <button type="button" class="btn btn-primary rounded-pill" id="btn-sincronizar-seleccionados" disabled>
+                            <i class="fas fa-cloud-upload-alt me-2"></i>Sincronizar Cambios
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: Visor de fotos -->
+<div class="modal fade photo-viewer-modal" id="photoViewerModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-images me-2"></i>Vista Previa de Fotos</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="photo-viewer-body">
+                <div class="photo-viewer-main">
+                    <div class="photo-viewer-counter" id="photoViewerCounter">1 de 1</div>
+                    <div class="photo-viewer-loading" id="photoViewerLoading">
+                        <div class="spinner-border text-light" role="status"><span class="visually-hidden">Cargando...</span></div>
+                        <span>Cargando foto...</span>
+                    </div>
+                    <img id="photoViewerImg" src="" alt="Vista previa" style="display:none;" loading="lazy" decoding="async">
+                    <button class="photo-nav-btn prev disabled" id="photoViewerPrev"><i class="fas fa-chevron-left"></i></button>
+                    <button class="photo-nav-btn next disabled" id="photoViewerNext"><i class="fas fa-chevron-right"></i></button>
+                </div>
+                <div class="photo-viewer-footer">
+                    <button class="photo-action-btn" id="photoViewerDownload">
+                        <i class="fas fa-download"></i> Descargar
+                    </button>
+                </div>
+                <div class="photo-thumbnails-strip" id="photoViewerThumbs"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MODAL: Cámara (copiado de Reporte de Fallas) -->
+<div class="modal camera-modal" id="cameraCaptureModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-camera me-2"></i>Cámara</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="camera-container">
+                    <div class="camera-view">
+                        <video id="camera-video" autoplay playsinline muted></video>
+                        <canvas id="camera-canvas" style="display:none;"></canvas>
+                        <img id="foto-capturada-preview" src="" alt="Foto capturada" loading="lazy" decoding="async">
+                        <div id="camera-loading-overlay">
+                            <div class="spinner-border text-light" role="status"></div>
+                            <span>Iniciando cámara...</span>
+                        </div>
+                        <div id="camera-message" class="camera-message" style="display:none;">No se pudo acceder a la cámara</div>
+                    </div>
+                    <div class="flash-control">
+                        <button class="flash-btn" id="flash-toggle" type="button">
+                            <i class="fas fa-bolt"></i><span>Flash</span>
+                        </button>
+                    </div>
+                    <div class="zoom-controls">
+                        <button class="zoom-btn" id="zoom-in" type="button"><i class="fas fa-search-plus"></i></button>
+                        <div class="zoom-level-display" id="zoom-level-display">1.0x</div>
+                        <button class="zoom-btn" id="zoom-out" type="button"><i class="fas fa-search-minus"></i></button>
+                    </div>
+                    <div class="camera-controls" id="camera-controls-captura">
+                        <button class="camera-btn capture" id="capture-btn" type="button">
+                            <i class="fas fa-camera"></i>
+                        </button>
+                    </div>
+                    <div id="fotoPreviewControls">
+                        <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
+                            <i class="fas fa-redo"></i> Reintentar
+                        </button>
+                        <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
+                            <i class="fas fa-check"></i> Usar foto
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- OVERLAY -->
+<div id="overlay">
+    <div class="spinner"></div>
+    <div id="loadingMessage">
+        <h4>Por favor espera un momento...</h4>
+        <p></p>
+    </div>
+</div>
+
+<script src="js/revision-mantenimiento-maquinas.js"></script>
+
+    <script>if (window.PibrisaDraft) window.PibrisaDraft.attach({ key: 'mantenimiento', rootSelector: '#form-mantenimiento' });</script>
+</body>
+</html>

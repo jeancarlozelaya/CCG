@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes - Reporte de Fallas</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<link rel="stylesheet" href="css/reporte-fallas-equipos.css">
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+
+<div class="header">
+    <div style="width:42px;"></div>
+    <div class="header-title">Pisos Brillantes</div>
+    <div class="header-actions">
+        <div class="conexion-indicator online" id="conexion-indicator">
+            <i class="fas fa-wifi" id="conexion-icon"></i>
+        </div>
+        <button class="header-btn" id="btn-sync" title="Revisar y sincronizar pendientes">
+            <i class="fas fa-cloud-upload-alt"></i>
+            <span id="badge-pendientes" class="badge-pendientes" style="display:none;">0</span>
+        </button>
+    </div>
+</div>
+
+<div class="offline-banner" id="offline-banner">
+    <i class="fas fa-wifi-slash"></i> Modo offline: los reportes se guardarán y sincronizarán cuando vuelva la conexión.
+</div>
+
+<div class="container-main">
+    <div class="form-card">
+        <div class="form-card-header">
+            <h2><i class="fas fa-exclamation-triangle"></i> Reportar Falla</h2>
+            <p>Registra una falla detectada en cualquier equipo.</p>
+        </div>
+        <div class="form-card-body">
+
+            <div class="form-group">
+                <label>Categoría del equipo <span class="req">*</span></label>
+                <div class="cats-grid" id="cats-grid">
+                    <div style="grid-column:1/-1; text-align:center; padding:20px; color:#7f8c8d;">
+                        <i class="fas fa-spinner fa-spin"></i> Cargando categorías...
+                    </div>
+                </div>
+            </div>
+
+            <div class="eq-panel" id="eq-panel">
+                <div class="eq-panel-title">
+                    <i class="fas fa-cogs"></i>
+                    <span id="eq-panel-cat-name">Selecciona la máquina</span>
+                </div>
+                <div class="eq-list" id="eq-list"></div>
+                <div class="eq-resumen" id="eq-resumen"></div>
+            </div>
+
+            <div class="form-group">
+                <label>Reportado por <span class="req">*</span></label>
+                <div class="autocomplete-wrapper">
+                    <input type="text" id="form-reportado" placeholder="Escribe el nombre del colaborador..." autocomplete="off">
+                    <div class="autocomplete-suggestions" id="form-reportado-suggestions"></div>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>Área / Ubicación <span class="req">*</span></label>
+                <select id="form-area">
+                    <option value="">Cargando áreas...</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label>Falla <span class="req">*</span></label>
+                <input type="text" id="form-falla" placeholder="Ej: No enciende, hace ruido extraño, suelta chispas..." maxlength="120">
+            </div>
+
+            <div class="form-group">
+                <label>Descripción detallada</label>
+                <textarea id="form-descripcion" placeholder="Explica qué pasó, cuándo, en qué circunstancias..."></textarea>
+            </div>
+
+            <div class="form-group">
+                <div class="pb-evidencia-bloque" id="bloque-fotos-falla" data-max="5">
+                    <div class="pb-evidencia-header">
+                        <div class="pb-evidencia-header-info">
+                            <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Fotos</span>
+                            <span class="pb-evidencia-contador">0/5</span>
+                        </div>
+                        <div class="pb-evidencia-header-actions">
+                            <button type="button" class="pb-evidencia-btn-add" id="btn-add-foto">
+                                <i class="fas fa-plus"></i>
+                                <span>Agregar</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pb-evidencia-dropzone" id="dz-fotos-falla">
+                        <i class="fas fa-camera"></i>
+                        <div class="pb-dz-titulo">Toca para tomar foto o arrastra aquí</div>
+                        <div class="pb-dz-subtitulo">Máximo 5 fotos por reporte</div>
+                    </div>
+                    <div class="pb-evidencia-grid imgs-preview" id="imgs-preview"></div>
+                </div>
+            </div>
+
+            <button type="button" class="btn-enviar" id="btn-enviar-reporte">
+                <i class="fas fa-paper-plane"></i> Enviar Reporte
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="modal camera-modal" id="cameraCaptureModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-camera me-2"></i>Cámara</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="camera-container">
+                    <div class="camera-view">
+                        <video id="camera-video" autoplay playsinline muted></video>
+                        <canvas id="camera-canvas" style="display:none;"></canvas>
+                        <img id="foto-capturada-preview" src="" alt="Foto capturada" loading="lazy" decoding="async">
+                        <div id="camera-loading-overlay">
+                            <div class="spinner-border text-light" role="status"></div>
+                            <span>Iniciando cámara...</span>
+                        </div>
+                        <div id="camera-message" class="camera-message" style="display:none;">No se pudo acceder a la cámara</div>
+                    </div>
+                    <div class="flash-control">
+                        <button class="flash-btn" id="flash-toggle" type="button">
+                            <i class="fas fa-bolt"></i><span>Flash</span>
+                        </button>
+                    </div>
+                    <div class="zoom-controls">
+                        <button class="zoom-btn" id="zoom-in" type="button"><i class="fas fa-search-plus"></i></button>
+                        <div class="zoom-level-display" id="zoom-level-display">1.0x</div>
+                        <button class="zoom-btn" id="zoom-out" type="button"><i class="fas fa-search-minus"></i></button>
+                    </div>
+                    <div class="camera-controls" id="camera-controls-captura">
+                        <button class="camera-btn capture" id="capture-btn" type="button">
+                            <i class="fas fa-camera"></i>
+                        </button>
+                    </div>
+                    <div id="fotoPreviewControls">
+                        <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
+                            <i class="fas fa-redo"></i> Reintentar
+                        </button>
+                        <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
+                            <i class="fas fa-check"></i> Usar foto
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal-custom" id="modal-sync">
+    <div class="modal-custom-content">
+        <div class="modal-custom-header">
+            <h2><i class="fas fa-sync-alt"></i> Gestor de Envíos Pendientes</h2>
+            <button class="close-modal-custom" id="close-modal-sync" onclick="cerrarModalSync()">&times;</button>
+        </div>
+        <div class="modal-custom-body">
+            <div class="toolbar-lista">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="check-all-pendientes" style="width:18px; height:18px; cursor:pointer;">
+                    <label for="check-all-pendientes" style="font-weight:600; font-size:0.9rem; cursor:pointer; margin:0;">Seleccionar Todos</label>
+                </div>
+                <button class="btn-delete-sel" id="btn-delete-sel" onclick="eliminarSeleccionados()" disabled>
+                    <i class="fas fa-trash-alt"></i> Eliminar Selección
+                </button>
+            </div>
+            <div class="lista-scrollable" id="lista-pendientes"></div>
+        </div>
+        <div class="modal-custom-footer">
+            <span id="contador-pendientes" style="font-weight:600; color: var(--dark-color);">0 pendientes</span>
+            <button class="btn-sincronizar" id="btn-sincronizar-seleccionados" onclick="sincronizarSeleccionados()" disabled>
+                <i class="fas fa-cloud-upload-alt"></i> Sincronizar
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="overlay">
+    <div class="spinner"></div>
+    <h4 id="overlay-msg">Por favor espera un momento...</h4>
+</div>
+
+<script src="js/reporte-fallas-equipos.js"></script>
+    <script>if (window.PibrisaDraft) window.PibrisaDraft.attach({ key: 'fallas_equipos' });</script>
+</body>
+</html>

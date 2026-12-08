@@ -1,11 +1,11 @@
 // ==================== URLS Y CONSTANTES ====================
-const SCRIPT_URL_OBTENER = "https://script.google.com/macros/s/AKfycbzzc0oprrMXsDIAOIkdHZaVj3gwI2u0uliSLtIKWRueTfHn8jJWAbYXkWOz0uPNwDDK/exec";
-const SCRIPT_URL_ENVIAR = "https://script.google.com/macros/s/AKfycbzNhz3UQhdFwL5fOYYJ8nHaQaBCsysAC6O3jiu-zMym4PT20JyQf8YkMcChaSz3PyRnZA/exec";
-const BUZON_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyrOFyYZzu8EFCox-en4loOdb0bG3w0zm3MxgxrbSAb7aeu46DLT6mS_KO2z-ngwyeI/exec";
-const CARNETS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwjoSBUgnB4ZtRv9-6ijNzFo9HufIhEZnsPxRCsmXQvYI25mllyloUo3qSRUaR54KojEQ/exec";
-const PERMISOS_GESTION_URL = "https://script.google.com/macros/s/AKfycbzyW8BXlcFBrVl2Ju_OsIifEfXGz4i7uskZzyd7iUxtozqijjDJBdN00MBcoM-CDAn3-A/exec";
-const SCRIPT_URL_EXAMENES = "https://script.google.com/macros/s/AKfycbwvIb0RKAP5ACSKHbYOTh0GkXt91YraOpwooKL2GvE8KJidAJIqTZo7swzwRARFityS3Q/exec";
-const ENCUESTAS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzsP6rcB5bJ646BTfwA8fiJgSxn3cBVy4NrDQyuZnNYvWuni2-Wq-bNJ4r3TsX2YNYv1A/exec";
+const SCRIPT_URL_OBTENER = window.PIBRISA_ENDPOINTS.EMPLEADOS_OBTENER;
+const SCRIPT_URL_ENVIAR = window.PIBRISA_ENDPOINTS.EMPLEADOS_ENVIAR;
+const BUZON_SCRIPT_URL = window.PIBRISA_ENDPOINTS.BUZON_SUGERENCIAS;
+const CARNETS_SCRIPT_URL = window.PIBRISA_ENDPOINTS.SOLICITUD_CARNETS;
+const PERMISOS_GESTION_URL = window.PIBRISA_ENDPOINTS.GESTION_PERMISOS;
+const SCRIPT_URL_EXAMENES = window.PIBRISA_ENDPOINTS.EXAMENES_ADMIN;
+const ENCUESTAS_SCRIPT_URL = window.PIBRISA_ENDPOINTS.ENCUESTAS_ADMIN;
 
 const ADMIN_PASSWORD = "pisos2026";
 const META_ASISTENCIA = 87;

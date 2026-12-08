@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Gestor de Envíos - Pisos Brillantes</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+
+<link rel="stylesheet" href="css/gestor-envios-liberacion.css">
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+
+    <div class="header">
+        <div class="header-title">Pisos Brillantes</div>
+    </div>
+
+    <div class="container">
+        <div class="card">
+            <div class="card-body">
+                <h1>Gestor de Envíos - Hojas de Liberación</h1>
+
+                <div class="info-box">
+                    <i class="fas fa-info-circle"></i>
+                    <strong>Arrastra o selecciona los archivos PDF</strong>
+                    <span class="text-muted ms-2">El sistema extraerá la información del nombre del archivo.</span>
+                </div>
+
+                <div class="drop-zone" id="dropZone">
+                    <i class="fas fa-cloud-upload-alt"></i>
+                    <div class="drop-text">Arrastra tus archivos PDF aquí</div>
+                    <div class="drop-subtext">o haz clic para seleccionarlos</div>
+                    <input type="file" id="fileInput" accept=".pdf" multiple style="display:none;">
+                </div>
+
+                <ul class="nav nav-tabs" id="tabsGestor" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link active" id="tab-pendientes" data-bs-toggle="tab" data-bs-target="#content-pendientes" type="button" role="tab">
+                            <i class="fas fa-hourglass-half text-warning"></i> Pendientes
+                            <span class="badge bg-danger" id="badge-pendientes">0</span>
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="tab-subidos" data-bs-toggle="tab" data-bs-target="#content-subidos" type="button" role="tab">
+                            <i class="fas fa-check-circle text-success"></i> Subidos
+                            <span class="badge bg-secondary" id="badge-subidos">0</span>
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content" id="tabsContent">
+                    <div class="tab-pane fade show active" id="content-pendientes" role="tabpanel">
+                        <div class="toolbar-lista">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="check-all-pendientes">
+                                <label class="form-check-label small fw-bold" for="check-all-pendientes">Seleccionar Todos</label>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-outline-danger btn-sm" id="btn-delete-pendientes-sel" disabled>
+                                    <i class="fas fa-trash-alt me-1"></i> Eliminar
+                                </button>
+                            </div>
+                        </div>
+                        <div class="lista-scrollable" id="lista-pendientes">
+                            <div class="text-center p-4 text-muted">No hay archivos pendientes.</div>
+                        </div>
+                        <div class="d-grid gap-2 mt-3">
+                            <button type="button" class="btn btn-success" id="btn-subir-seleccionados" disabled>
+                                <i class="fas fa-cloud-upload-alt me-2"></i>Subir Seleccionados
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="tab-pane fade" id="content-subidos" role="tabpanel">
+                        <div class="toolbar-lista">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="check-all-subidos">
+                                <label class="form-check-label small fw-bold" for="check-all-subidos">Seleccionar Todos</label>
+                            </div>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-outline-danger btn-sm" id="btn-delete-subidos-sel" disabled>
+                                    <i class="fas fa-trash-alt me-1"></i> Eliminar
+                                </button>
+                            </div>
+                        </div>
+                        <div class="lista-scrollable" id="lista-subidos">
+                            <div class="text-center p-4 text-muted">No hay archivos subidos.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL EDITAR -->
+    <div class="modal fade" id="modalEditar" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-edit"></i> Editar datos del archivo</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="edit-preview-nombre" id="editPreviewNombre">
+                        <span class="preview-label">Nombre reconstruido</span>
+                        <span id="editPreviewTexto">—</span>
+                    </div>
+
+                    <div class="edit-form-group">
+                        <label for="editFecha">Fecha</label>
+                        <input type="date" id="editFecha">
+                    </div>
+
+                    <div class="edit-form-group">
+                        <label for="editEdificio">Edificio / Área</label>
+                        <select id="editEdificio">
+                            <option value="">Seleccione...</option>
+                            <option value="CBA">CBA</option>
+                            <option value="CBB">CBB</option>
+                            <option value="CBC">CBC</option>
+                            <option value="Torre #1">Torre #1</option>
+                            <option value="Torre #2">Torre #2</option>
+                            <option value="Otro">Otro</option>
+                        </select>
+                    </div>
+
+                    <div class="edit-form-group" id="editNivelGroup">
+                        <label for="editNivel">Nivel</label>
+                        <select id="editNivel" disabled>
+                            <option value="">Seleccione un edificio primero...</option>
+                        </select>
+                    </div>
+
+                    <div class="edit-form-group" id="editUbicacionGroup">
+                        <label for="editUbicacion">Ubicación</label>
+                        <select id="editUbicacion">
+                            <option value="">Seleccione...</option>
+                            <option value="Baños Públicos">Baños Públicos</option>
+                            <option value="Comedor">Comedor</option>
+                            <option value="Espacio Abierto">Espacio Abierto</option>
+                            <option value="Oficina Privada">Oficina Privada</option>
+                            <option value="Sala de Juntas">Sala de Juntas</option>
+                        </select>
+                    </div>
+
+                    <div class="edit-form-group" id="editNumeroGroup">
+                        <label for="editNumero">Número</label>
+                        <input type="text" id="editNumero" placeholder="Ingrese el número o déjelo vacío para 'Sin número'">
+                        <div class="edit-helper-text">Si no hay número, se marcará automáticamente como "Sin número".</div>
+                    </div>
+
+                    <div class="edit-form-group" id="editOtroGroup" style="display:none;">
+                        <label for="editOtro">Especifique otro (ubicación)</label>
+                        <input type="text" id="editOtro" placeholder="Ej: Área de Cámaras">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-primary" id="btnGuardarEdicion">
+                        <i class="fas fa-save me-1"></i> Guardar cambios
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL VISOR PDF -->
+    <div class="modal fade" id="modalPDF" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-fullscreen">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-file-pdf"></i> <span id="pdfViewerTitulo">Visualizador de PDF</span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body modal-pdf-body">
+                    <div id="pdfLoading">
+                        <div class="spinner-border text-light mb-3" role="status" style="width:3rem; height:3rem;"></div>
+                        <span>Cargando PDF...</span>
+                    </div>
+                    <div id="pdfRenderContainer"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Procesando...</h4>
+            <p>Por favor, espera un momento.</p>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script src="js/gestor-envios-liberacion.js"></script>
+</body>
+</html>

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <title>Hoja de Liberación - Pisos Brillantes</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+<link rel="stylesheet" href="css/liberacion-responsabilidad.css">
+</head>
+<body>
+    <div class="header">
+        <div class="header-buttons-left">
+            <button class="header-btn" onclick="mostrarHistorial()" title="Registros Generados">
+                <i class="fas fa-download"></i> <span>Registros</span>
+                <span class="badge-header" id="badgeHeader">0</span>
+            </button>
+        </div>
+        <div class="header-title">Pisos Brillantes</div>
+        <div class="header-buttons">
+            <button class="header-btn" onclick="confirmClearSession()" title="Limpiar Hoja Actual">
+                <i class="fas fa-broom"></i> <span>Limpiar</span>
+            </button>
+            <button class="header-btn" onclick="abrirAyuda()" title="Ayuda">
+                <i class="fas fa-question-circle"></i> <span>Ayuda</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- TABS -->
+    <div class="tabs-container">
+        <div class="tabs-header" id="tabsHeader">
+            <button class="btn-nuevo-tab" onclick="crearNuevoTab()" title="Nueva Hoja de Liberación">
+                <i class="fas fa-plus"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Contenedor de formularios -->
+    <div id="formulariosContainer"></div>
+
+    <button id="btn-camara-flotante" onclick="dispararCamara()" title="Tomar Foto">
+        <i class="fas fa-camera"></i>
+    </button>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor, espera un momento...</h4>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- ================== CÁMARA MODAL ========================= -->
+    <!-- ========================================================= -->
+    <div class="camera-modal-overlay" id="cameraModal">
+        <div class="camera-modal-header">
+            <h5><i class="fas fa-camera"></i> Cámara</h5>
+            <button type="button" class="camera-close-btn" onclick="cerrarCamaraModal()" title="Cerrar">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+        <div class="camera-container" id="cameraContainer">
+            <div class="camera-view">
+                <video id="camera-video" autoplay playsinline muted></video>
+                <canvas id="camera-canvas" style="display:none;"></canvas>
+                <img id="foto-capturada-preview" src="" alt="Foto capturada" loading="lazy" decoding="async">
+                <div id="camera-loading-overlay">
+                    <div class="spinner-border" role="status"></div>
+                    <span>Iniciando cámara...</span>
+                </div>
+                <div id="camera-message" class="camera-message" style="display:none;">
+                    No se pudo acceder a la cámara
+                </div>
+            </div>
+            <div class="flash-control">
+                <button class="flash-btn" id="flash-toggle" type="button">
+                    <i class="fas fa-bolt"></i>
+                    <span>Flash</span>
+                </button>
+            </div>
+            <div class="zoom-controls">
+                <button class="zoom-btn" id="zoom-in" type="button" aria-label="Acercar">
+                    <i class="fas fa-search-plus"></i>
+                </button>
+                <div class="zoom-level-display" id="zoom-level-display">1.0x</div>
+                <button class="zoom-btn" id="zoom-out" type="button" aria-label="Alejar">
+                    <i class="fas fa-search-minus"></i>
+                </button>
+            </div>
+            <div class="camera-controls" id="camera-controls-captura">
+                <button class="camera-btn capture" id="capture-btn" type="button" title="Tomar foto">
+                    <i class="fas fa-camera"></i>
+                </button>
+            </div>
+            <div id="fotoPreviewControls">
+                <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
+                    <i class="fas fa-redo"></i> Reintentar
+                </button>
+                <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
+                    <i class="fas fa-check"></i> Usar foto
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- ==================== AYUDA MODAL ======================== -->
+    <!-- ========================================================= -->
+    <div class="help-modal-overlay" id="helpModal">
+        <div class="help-modal">
+            <div class="help-header">
+                <div style="width:40px;"></div>
+                <div class="help-header-brand">
+                    <div class="help-header-brand-title">Pisos Brillantes</div>
+                </div>
+                <button class="help-close-btn" onclick="cerrarAyuda()" title="Cerrar">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+
+            <div class="help-body">
+                <!-- HOME -->
+                <div id="helpHome" class="help-home">
+                    <div class="help-hero">
+                        <div class="badge-tutorial"><i class="fas fa-magic"></i> Aprende viendo ejemplos</div>
+                        <h1>¿Qué quieres aprender hoy?</h1>
+                        <p>Elige un recorrido y te mostramos paso a paso cómo funciona cada parte de la Hoja de Liberación, con ejemplos visuales.</p>
+                    </div>
+
+                    <div class="help-section-title"><i class="fas fa-play-circle" style="color:var(--secondary-color);"></i> Conceptos Básicos</div>
+                    <div class="help-grid" id="helpGridBasicos"></div>
+
+                    <div class="help-section-title"><i class="fas fa-clipboard-list" style="color:var(--secondary-color);"></i> Llenar la Hoja</div>
+                    <div class="help-grid" id="helpGridLlenar"></div>
+
+                    <div class="help-section-title"><i class="fas fa-file-pdf" style="color:var(--secondary-color);"></i> Generar y Administrar</div>
+                    <div class="help-grid" id="helpGridAdmin"></div>
+
+                    <div class="help-section-title"><i class="fas fa-question-circle" style="color:var(--secondary-color);"></i> Más Ayuda</div>
+                    <div class="help-grid">
+                        <div class="help-card" onclick="irHelpPantalla('faq')">
+                            <div class="help-card-icon"><i class="fas fa-question-circle"></i></div>
+                            <h3>Preguntas frecuentes</h3>
+                            <p>Respuestas rápidas a las dudas más comunes.</p>
+                            <div class="card-footer-row">
+                                <span class="pasos-count">12 preguntas</span>
+                                <span class="empezar-txt">Ver <i class="fas fa-arrow-right"></i></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TUTORIAL -->
+                <div id="helpTutorial" class="help-tutorial">
+                    <div class="help-tutorial-topbar">
+                        <button class="btn-volver-help" onclick="volverHelpHome()">
+                            <i class="fas fa-arrow-left"></i> Recorridos
+                        </button>
+                        <div class="help-progreso">
+                            <div class="help-progreso-fill" id="helpProgresoFill"></div>
+                        </div>
+                        <div class="help-pasos-txt" id="helpPasosTxt">Paso 1 de 5</div>
+                    </div>
+                    <div id="helpTutContenido"></div>
+                    <div class="help-mini-pasos" id="helpMiniPasos"></div>
+                </div>
+
+                <!-- FAQ -->
+                <div id="helpFAQ" class="help-faq">
+                    <div style="display:flex; gap:10px; margin-bottom:16px; flex-wrap:wrap;">
+                        <button class="btn-volver-help" onclick="volverHelpHome()">
+                            <i class="fas fa-arrow-left"></i> Recorridos
+                        </button>
+                    </div>
+                    <h1 style="font-size:1.3rem; font-weight:800; color:var(--primary-color); margin-bottom:6px; text-transform:none; letter-spacing:normal; padding-bottom:0; text-align:left;">Preguntas frecuentes</h1>
+                    <p style="color:#5a6c7d; font-size:0.88rem; margin-bottom:20px;">Respuestas rápidas a las dudas más comunes.</p>
+                    <div id="helpFaqLista"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script src="js/liberacion-responsabilidad.js"></script>
+    <script>if (window.PibrisaDraft) window.PibrisaDraft.attach({ key: 'liberacion' });</script>
+</body>
+</html>

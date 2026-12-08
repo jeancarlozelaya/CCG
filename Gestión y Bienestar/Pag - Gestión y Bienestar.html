@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <title>PIBRISA - Gestión y Bienestar</title>
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js" defer></script>
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    
+    <link rel="stylesheet" href="https://code.jquery.com/ui/1.13.2/themes/base/jquery-ui.css">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://code.jquery.com/ui/1.13.2/jquery-ui.min.js"></script>
+    
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+
+    <link rel="stylesheet" href="css/gestion-bienestar.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+
+<body>
+    <!-- PANTALLA DE REGALO (CUMPLEAÑOS HOY) -->
+    <div id="pantallaRegalo" onclick="abrirRegalo()">
+        <div class="regalo-icono">🎁</div>
+        <div class="regalo-texto">¡Toca el regalo!</div>
+    </div>
+
+    <!-- MODAL DE CELEBRACIÓN DE CUMPLEAÑOS -->
+    <div id="birthdayCelebrationModal" class="celebration-modal">
+        <button class="cerrar-celebration-modal" onclick="cerrarModalCelebracion()">✖</button>
+        <div class="celebration-modal-content">
+            <div id="celebration-body"></div>
+            <p id="mensajeCumple"></p>
+        </div>
+    </div>
+
+    <div class="header">
+        Gestión y Bienestar
+        <button class="gift-header-button" id="botonCumple" onclick="abrirCelebracionDesdeBoton()" title="Ver celebración de cumpleaños">
+            🎁
+        </button>
+    </div>
+    
+    <div class="app-container">
+        <div class="menu-container">
+            <div class="menu-item" onclick="mostrarBuzon()">
+                <span><i class="fas fa-envelope-open-text"></i></span>
+                <p>Buzón de Sugerencias</p>
+            </div>
+
+            <div class="menu-item" onclick="mostrarCumpleaños()">
+                <span><i class="fas fa-birthday-cake"></i></span>
+                <p>Cumpleañeros del Mes</p>
+            </div>
+
+            <div class="separator"></div>
+
+            <div class="menu-item" onclick="mostrarEncuesta()">
+                <span><i class="fas fa-poll"></i></span>
+                <p>Encuesta de Clima Laboral</p>
+            </div>
+
+            <div class="menu-item" onclick="mostrarOpcionesPermiso()">
+                <span><i class="fas fa-file-alt"></i></span>
+                <p>Gestión de Permisos</p>
+            </div>
+
+            <div class="separator"></div>
+
+            <div class="menu-item" onclick="mostrarSolicitudCarnet()">
+                <span><i class="fas fa-id-card"></i></span>
+                <p>Solicitud de Carnet</p>
+            </div>
+
+            <div class="separator"></div>
+
+            <div class="nav-button full-width" onclick="window.location.href='../index.html';">
+                <span><i class="fas fa-home"></i></span>
+                <p>Menú Principal</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <p><strong>Por favor espera un momento...</strong></p>
+        </div>
+    </div>
+
+    <div id="birthday-modal" class="birthday-modal">
+        <div class="birthday-modal-content">
+            <div class="birthday-header">
+                <h2><i class="fas fa-birthday-cake"></i> Cumpleañeros del Mes</h2>
+                <button class="close-modal" onclick="cerrarCumpleaños()">&times;</button>
+            </div>
+            <div id="birthday-list-container"></div>
+        </div>
+    </div>
+
+    <div id="suggestion-modal" class="suggestion-modal">
+        <div class="suggestion-modal-content">
+            <div class="suggestion-header">
+                <h2><i class="fas fa-envelope-open-text"></i> Buzón de Sugerencias</h2>
+                <button class="close-modal" onclick="cerrarBuzon()">&times;</button>
+            </div>
+            <form id="suggestion-form" class="suggestion-form">
+                <div class="form-group">
+                    <label><i class="fas fa-user"></i> Tu nombre</label>
+                    <div class="colab-input-row">
+                        <input type="text" id="sugerencia-nombre" placeholder="Escribe tu nombre completo" required maxlength="100" autocomplete="off">
+                        <button type="button" id="btn-cambiar-sugerencia" class="btn-switch-colab" style="display:none;" onclick="cambiarColaboradorCampo('sugerencia')">
+                            <i class="fas fa-exchange-alt"></i> Cambiar
+                        </button>
+                    </div>
+                    <input type="hidden" id="sugerencia-identidad">
+                </div>
+                <div class="form-group">
+                    <label><i class="fas fa-comment-dots"></i> Tu sugerencia o comentario</label>
+                    <textarea id="sugerencia-mensaje" placeholder="Comparte tu sugerencia, idea o comentario..." required maxlength="500"></textarea>
+                </div>
+                <button type="submit" class="submit-btn">
+                    <i class="fas fa-paper-plane"></i> Enviar sugerencia
+                </button>
+                <div class="form-note">
+                    <i class="fas fa-lock"></i> Tu opinión será revisada por coordinación
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="opciones-permiso-modal" class="permission-modal">
+        <div class="permission-modal-content">
+            <div class="permission-header">
+                <h2><i class="fas fa-file-alt"></i> Gestión de Permisos</h2>
+                <button class="close-modal" onclick="cerrarOpcionesPermiso()">&times;</button>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 15px;">
+                <button class="submit-btn" onclick="cerrarOpcionesPermiso(); mostrarSolicitarPermiso();" style="background: linear-gradient(135deg, #28A745, #1e7e34);">
+                    <i class="fas fa-plus-circle"></i> Solicitar nuevo permiso
+                </button>
+                <button class="submit-btn" onclick="cerrarOpcionesPermiso(); mostrarConsultarPermiso();" style="background: linear-gradient(135deg, #17A2B8, #117a8b);">
+                    <i class="fas fa-search"></i> Consultar estado de mi permiso
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="solicitar-permiso-modal" class="permission-modal">
+        <div class="permission-modal-content">
+            <div class="permission-header">
+                <h2><i class="fas fa-plus-circle"></i> Solicitar Permiso</h2>
+                <button class="close-modal" onclick="cerrarSolicitarPermiso()">&times;</button>
+            </div>
+            <form id="permission-form" class="permission-form">
+                <div class="form-group">
+                    <label><i class="fas fa-user"></i> Colaborador</label>
+                    <div class="colab-input-row">
+                        <input type="text" id="permission-nombre" placeholder="Escribe tu nombre..." required autocomplete="off">
+                        <button type="button" id="btn-cambiar-permission" class="btn-switch-colab" style="display:none;" onclick="cambiarColaboradorCampo('permission')">
+                            <i class="fas fa-exchange-alt"></i> Cambiar
+                        </button>
+                    </div>
+                    <input type="hidden" id="permission-identidad">
+                </div>
+                <div class="form-group">
+                    <label><i class="fas fa-phone"></i> Número de contacto</label>
+                    <input type="tel" id="permission-telefono" placeholder="Ej: 98765432" maxlength="8" pattern="\d{8}" required>
+                </div>
+                <div class="form-group">
+                    <label><i class="fas fa-calendar-alt"></i> Fecha del permiso</label>
+                    <input type="date" id="permission-fecha" required>
+                </div>
+                <div class="form-group">
+                    <label><i class="fas fa-tag"></i> Tipo de Permiso</label>
+                    <select id="permission-tipo" required>
+                        <option value="">Seleccione...</option>
+                        <option value="dias">Días</option>
+                        <option value="horas">Horas</option>
+                    </select>
+                </div>
+                <div id="campo-dias" class="form-group" style="display:none;">
+                    <label><i class="fas fa-calendar-week"></i> Cantidad de días</label>
+                    <input type="number" id="permission-dias" min="0.5" step="0.5" placeholder="Ej: 1, 1.5, 2">
+                </div>
+                <div id="campo-horas" class="form-group" style="display:none;">
+                    <label><i class="fas fa-clock"></i> Horario del permiso</label>
+                    <div style="display: flex; gap: 10px;">
+                        <input type="time" id="permission-hora-inicio" placeholder="Hora inicio" style="flex:1">
+                        <span>a</span>
+                        <input type="time" id="permission-hora-fin" placeholder="Hora fin" style="flex:1">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label><i class="fas fa-comment"></i> Motivo del permiso</label>
+                    <textarea id="permission-motivo" placeholder="Describe el motivo de tu solicitud..." required></textarea>
+                </div>
+
+                <div class="form-group">
+                    <canvas id="firmaCanvasPermiso" width="400" height="200"></canvas>
+                </div>
+
+                <div class="form-group">
+                    <div class="pb-evidencia-bloque" id="bloque-fotos-permiso">
+                        <div class="pb-evidencia-header">
+                            <div class="pb-evidencia-header-info">
+                                <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Evidencia (fotos)</span>
+                                <span class="pb-evidencia-contador">0</span>
+                            </div>
+                            <div class="pb-evidencia-header-actions">
+                                <button type="button" class="pb-evidencia-btn-add">
+                                    <i class="fas fa-plus"></i>
+                                    <span>Adjuntar</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="pb-evidencia-dropzone">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <div class="pb-dz-titulo">Arrastra las imágenes o haz clic</div>
+                            <div class="pb-dz-subtitulo">Puedes adjuntar una o varias fotos</div>
+                        </div>
+                        <input type="file" id="permission-fotos" accept="image/*" multiple style="display:none;">
+                        <div id="preview-container" class="pb-evidencia-grid preview-images"></div>
+                    </div>
+                </div>
+
+                <button type="submit" class="submit-btn"><i class="fas fa-paper-plane"></i> Enviar solicitud</button>
+                <div class="form-note"><i class="fas fa-shield-alt"></i> Recibirás un código de seguimiento</div>
+            </form>
+        </div>
+    </div>
+
+    <div id="consultar-permiso-modal" class="permission-modal">
+        <div class="permission-modal-content">
+            <div class="permission-header">
+                <h2><i class="fas fa-search"></i> Consultar mi Permiso</h2>
+                <button class="close-modal" onclick="cerrarConsultarPermiso()">&times;</button>
+            </div>
+            
+            <div class="form-group">
+                <label><i class="fas fa-hashtag"></i> Código de solicitud</label>
+                <input type="text" id="consulta-codigo" placeholder="Ej: A1B2C" maxlength="5" style="text-transform:uppercase">
+            </div>
+            <button class="submit-btn consulta-buscar-btn" onclick="buscarMiPermiso()">
+                <i class="fas fa-search"></i> Buscar solicitud
+            </button>
+            <div id="resultado-consulta"></div>
+            
+            <div class="historial-container" id="historial-container">
+                <div class="historial-header">
+                    <h3><i class="fas fa-history"></i> Mis solicitudes recientes</h3>
+                    <button class="limpiar-historial-btn" onclick="limpiarHistorialPermisos()" title="Limpiar historial">
+                        <i class="fas fa-trash-alt"></i> Limpiar
+                    </button>
+                </div>
+                <div id="historial-lista" class="historial-lista"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL SOLICITUD DE CARNET ==================== -->
+    <div id="solicitud-carnet-modal" class="carnet-modal">
+        <div class="carnet-modal-content">
+            <div class="carnet-header">
+                <h2><i class="fas fa-id-card"></i> Solicitud de Carnet</h2>
+                <button class="close-modal" onclick="cerrarSolicitudCarnet()">&times;</button>
+            </div>
+            <form id="carnet-form" class="carnet-form">
+                <div class="carnet-section">
+                    <h3><i class="fas fa-user-circle"></i> Datos del Colaborador</h3>
+                    
+                    <div class="form-group">
+                        <label><i class="fas fa-user"></i> Colaborador <span style="color: var(--secondary);">*</span></label>
+                        <div class="colab-input-row">
+                            <input type="text" id="carnet-nombre" placeholder="Escribe tu nombre completo" required autocomplete="off">
+                            <button type="button" id="btn-cambiar-carnet" class="btn-switch-colab" style="display:none;" onclick="cambiarColaboradorCampo('carnet')">
+                                <i class="fas fa-exchange-alt"></i> Cambiar
+                            </button>
+                        </div>
+                        <input type="hidden" id="carnet-identidad">
+                    </div>
+
+                    <div class="form-group" style="margin-top: 15px;">
+                        <label><i class="fas fa-hourglass-half"></i> ¿Cuánto tiempo lleva en la organización? <span style="color: var(--secondary);">*</span></label>
+                        <select id="carnet-tiempo" required disabled>
+                            <option value="">Seleccione...</option>
+                            <option value="Menos de 3 meses">Menos de 3 meses</option>
+                            <option value="3 a 6 meses">3 a 6 meses</option>
+                            <option value="6 meses a 1 año">6 meses a 1 año</option>
+                            <option value="1 a 2 años">1 a 2 años</option>
+                            <option value="2 a 5 años">2 a 5 años</option>
+                            <option value="Más de 5 años">Más de 5 años</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="carnet-section" style="border-left-color: var(--warning);">
+                    <h3><i class="fas fa-id-badge"></i> Información del Carnet</h3>
+                    
+                    <div class="pregunta-item">
+                        <div class="pregunta-texto">¿Tenía carnet antes? <span class="required">*</span></div>
+                        <div class="radio-group-vertical">
+                            <label id="label-tenia-si">
+                                <input type="radio" name="carnet_tenia" value="Sí" disabled>
+                                Sí, ya tenía carnet anteriormente
+                            </label>
+                            <label id="label-tenia-no">
+                                <input type="radio" name="carnet_tenia" value="No" disabled>
+                                No, es mi primer carnet
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="seccion-tiene-anterior" class="pregunta-item" style="display:none;">
+                        <div class="pregunta-texto">¿Tiene el carnet anterior en su poder? <span class="required">*</span></div>
+                        <div class="radio-group-vertical">
+                            <label id="label-tiene-si">
+                                <input type="radio" name="carnet_tiene_anterior" value="Sí" disabled>
+                                Sí, lo tengo
+                            </label>
+                            <label id="label-tiene-no">
+                                <input type="radio" name="carnet_tiene_anterior" value="No" disabled>
+                                No, no lo tengo
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="seccion-info-no-carnet" class="pregunta-item" style="display:none;">
+                        <div class="info-message">
+                            <i class="fas fa-info-circle"></i>
+                            <span>Como es su primer carnet, no es necesario adjuntar evidencia. Solo complete el formulario y firme.</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-top: 16px;">
+                    <canvas id="firmaCanvasCarnet" width="400" height="200"></canvas>
+                </div>
+
+                <div id="seccion-evidencia" class="carnet-section" style="border-left-color: var(--secondary); display:none;">
+                    <div class="pb-evidencia-bloque" id="bloque-fotos-carnet">
+                        <div class="pb-evidencia-header">
+                            <div class="pb-evidencia-header-info">
+                                <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Evidencia (Carnet Anterior) <span style="color: var(--secondary);">*</span></span>
+                                <span class="pb-evidencia-contador">0</span>
+                            </div>
+                            <div class="pb-evidencia-header-actions">
+                                <button type="button" class="pb-evidencia-btn-add">
+                                    <i class="fas fa-plus"></i>
+                                    <span>Adjuntar</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="pb-evidencia-dropzone">
+                            <i class="fas fa-cloud-upload-alt"></i>
+                            <div class="pb-dz-titulo">Arrastra la foto del carnet o haz clic</div>
+                            <div class="pb-dz-subtitulo">Foto clara del carnet anterior (dañado o vigente)</div>
+                        </div>
+                        <input type="file" id="carnet-fotos" accept="image/*" multiple style="display:none;">
+                        <div id="preview-container-carnet" class="pb-evidencia-grid preview-images"></div>
+                    </div>
+                </div>
+
+                <button type="submit" class="submit-btn" id="carnet-enviar-btn" disabled>
+                    <i class="fas fa-paper-plane"></i> Enviar Solicitud
+                </button>
+                <div class="form-note">
+                    <i class="fas fa-lock"></i> Tu solicitud será revisada por coordinación
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="encuesta-modal" class="encuesta-modal">
+        <div class="encuesta-modal-content">
+            <div class="encuesta-header">
+                <h2><i class="fas fa-poll"></i> Encuesta de Clima Laboral</h2>
+                <button class="close-modal" onclick="cerrarEncuesta()">&times;</button>
+            </div>
+            
+            <div id="encuesta-contenido">
+                <div id="encuesta-enviada-badge" class="encuesta-enviada-badge" style="display:none;">
+                    <i class="fas fa-check-circle"></i> Encuesta enviada exitosamente
+                </div>
+                
+                <form id="encuesta-form" class="encuesta-form">
+                    <div class="encuesta-section" style="border-left-color: var(--success);">
+                        <h3><i class="fas fa-user-circle"></i> Datos del Colaborador</h3>
+                        <div class="form-group" style="display:none;">
+                            <input type="hidden" id="encuesta-fecha">
+                        </div>
+                        <div class="form-group">
+                            <label><i class="fas fa-user"></i> Nombre completo <span class="required">*</span></label>
+                            <div class="colab-input-row">
+                                <input type="text" id="encuesta-nombre" placeholder="Escribe tu nombre completo" required autocomplete="off">
+                                <button type="button" id="btn-cambiar-encuesta" class="btn-switch-colab" style="display:none;" onclick="cambiarColaboradorCampo('encuesta')">
+                                    <i class="fas fa-exchange-alt"></i> Cambiar
+                                </button>
+                            </div>
+                            <input type="hidden" id="encuesta-identidad">
+                        </div>
+                    </div>
+
+                    <div class="encuesta-section">
+                        <h3><i class="fas fa-building"></i> Clima Laboral</h3>
+                        
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">¿Cuánto tiempo lleva en la organización? <span class="required">*</span></div>
+                            <div class="form-group">
+                                <select id="pregunta_tiempo" required disabled>
+                                    <option value="">Seleccione...</option>
+                                    <option value="Menos de 3 meses">Menos de 3 meses</option>
+                                    <option value="3 a 6 meses">3 a 6 meses</option>
+                                    <option value="6 meses a 1 año">6 meses a 1 año</option>
+                                    <option value="1 a 2 años">1 a 2 años</option>
+                                    <option value="2 a 5 años">2 a 5 años</option>
+                                    <option value="Más de 5 años">Más de 5 años</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">¿Cuál es su área de trabajo? <span class="required">*</span></div>
+                            <div class="form-group">
+                                <select id="pregunta_area" required disabled>
+                                    <option value="">Seleccione...</option>
+                                    <option value="Torre #1">Torre #1</option>
+                                    <option value="Torre #2">Torre #2</option>
+                                    <option value="CBA">CBA</option>
+                                    <option value="CBB">CBB</option>
+                                    <option value="CBC">CBC</option>
+                                    <option value="Depósitos">Depósitos</option>
+                                    <option value="Otro">Otro</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Me siento a gusto trabajando en esta organización. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_1">
+                                <input type="radio" name="clima_1" id="clima_1_5" value="5" disabled>
+                                <label for="clima_1_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_1" id="clima_1_4" value="4" disabled>
+                                <label for="clima_1_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_1" id="clima_1_3" value="3" disabled>
+                                <label for="clima_1_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_1" id="clima_1_2" value="2" disabled>
+                                <label for="clima_1_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_1" id="clima_1_1" value="1" disabled>
+                                <label for="clima_1_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Existe respeto entre los compañeros de trabajo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_2">
+                                <input type="radio" name="clima_2" id="clima_2_5" value="5" disabled>
+                                <label for="clima_2_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_2" id="clima_2_4" value="4" disabled>
+                                <label for="clima_2_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_2" id="clima_2_3" value="3" disabled>
+                                <label for="clima_2_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_2" id="clima_2_2" value="2" disabled>
+                                <label for="clima_2_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_2" id="clima_2_1" value="1" disabled>
+                                <label for="clima_2_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Mis compañeros colaboran entre sí cuando alguien necesita ayuda. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_3">
+                                <input type="radio" name="clima_3" id="clima_3_5" value="5" disabled>
+                                <label for="clima_3_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_3" id="clima_3_4" value="4" disabled>
+                                <label for="clima_3_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_3" id="clima_3_3" value="3" disabled>
+                                <label for="clima_3_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_3" id="clima_3_2" value="2" disabled>
+                                <label for="clima_3_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_3" id="clima_3_1" value="1" disabled>
+                                <label for="clima_3_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Puedo realizar mi trabajo sin sentir un ambiente de tensión constante. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_4">
+                                <input type="radio" name="clima_4" id="clima_4_5" value="5" disabled>
+                                <label for="clima_4_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_4" id="clima_4_4" value="4" disabled>
+                                <label for="clima_4_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_4" id="clima_4_3" value="3" disabled>
+                                <label for="clima_4_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_4" id="clima_4_2" value="2" disabled>
+                                <label for="clima_4_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_4" id="clima_4_1" value="1" disabled>
+                                <label for="clima_4_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Siento que puedo expresar una opinión sin temor a represalias. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_5">
+                                <input type="radio" name="clima_5" id="clima_5_5" value="5" disabled>
+                                <label for="clima_5_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_5" id="clima_5_4" value="4" disabled>
+                                <label for="clima_5_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_5" id="clima_5_3" value="3" disabled>
+                                <label for="clima_5_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_5" id="clima_5_2" value="2" disabled>
+                                <label for="clima_5_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_5" id="clima_5_1" value="1" disabled>
+                                <label for="clima_5_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Los problemas laborales se atienden de manera adecuada. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="clima_6">
+                                <input type="radio" name="clima_6" id="clima_6_5" value="5" disabled>
+                                <label for="clima_6_5" title="5 estrellas">★</label>
+                                <input type="radio" name="clima_6" id="clima_6_4" value="4" disabled>
+                                <label for="clima_6_4" title="4 estrellas">★</label>
+                                <input type="radio" name="clima_6" id="clima_6_3" value="3" disabled>
+                                <label for="clima_6_3" title="3 estrellas">★</label>
+                                <input type="radio" name="clima_6" id="clima_6_2" value="2" disabled>
+                                <label for="clima_6_2" title="2 estrellas">★</label>
+                                <input type="radio" name="clima_6" id="clima_6_1" value="1" disabled>
+                                <label for="clima_6_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">¿Qué es lo que más debería mejorar del ambiente laboral? <span class="required">*</span></div>
+                            <div class="form-group">
+                                <textarea id="pregunta_mejorar" placeholder="Escribe tu opinión..." required disabled></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="encuesta-section">
+                        <h3><i class="fas fa-user-tie"></i> Trato de Encargados y Supervisores</h3>
+                        
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Mi encargado/supervisor me trata con respeto. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_1">
+                                <input type="radio" name="super_1" id="super_1_5" value="5" disabled>
+                                <label for="super_1_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_1" id="super_1_4" value="4" disabled>
+                                <label for="super_1_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_1" id="super_1_3" value="3" disabled>
+                                <label for="super_1_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_1" id="super_1_2" value="2" disabled>
+                                <label for="super_1_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_1" id="super_1_1" value="1" disabled>
+                                <label for="super_1_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Mi encargado/supervisor escucha mis opiniones y sugerencias. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_2">
+                                <input type="radio" name="super_2" id="super_2_5" value="5" disabled>
+                                <label for="super_2_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_2" id="super_2_4" value="4" disabled>
+                                <label for="super_2_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_2" id="super_2_3" value="3" disabled>
+                                <label for="super_2_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_2" id="super_2_2" value="2" disabled>
+                                <label for="super_2_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_2" id="super_2_1" value="1" disabled>
+                                <label for="super_2_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Cuando cometo un error, se me corrige de manera respetuosa. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_3">
+                                <input type="radio" name="super_3" id="super_3_5" value="5" disabled>
+                                <label for="super_3_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_3" id="super_3_4" value="4" disabled>
+                                <label for="super_3_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_3" id="super_3_3" value="3" disabled>
+                                <label for="super_3_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_3" id="super_3_2" value="2" disabled>
+                                <label for="super_3_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_3" id="super_3_1" value="1" disabled>
+                                <label for="super_3_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Las llamadas de atención se realizan de manera profesional. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_4">
+                                <input type="radio" name="super_4" id="super_4_5" value="5" disabled>
+                                <label for="super_4_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_4" id="super_4_4" value="4" disabled>
+                                <label for="super_4_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_4" id="super_4_3" value="3" disabled>
+                                <label for="super_4_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_4" id="super_4_2" value="2" disabled>
+                                <label for="super_4_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_4" id="super_4_1" value="1" disabled>
+                                <label for="super_4_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Mi encargado/supervisor reconoce cuando realizo un buen trabajo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_5">
+                                <input type="radio" name="super_5" id="super_5_5" value="5" disabled>
+                                <label for="super_5_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_5" id="super_5_4" value="4" disabled>
+                                <label for="super_5_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_5" id="super_5_3" value="3" disabled>
+                                <label for="super_5_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_5" id="super_5_2" value="2" disabled>
+                                <label for="super_5_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_5" id="super_5_1" value="1" disabled>
+                                <label for="super_5_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Considero que mi encargado/supervisor es justo con el personal. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_6">
+                                <input type="radio" name="super_6" id="super_6_5" value="5" disabled>
+                                <label for="super_6_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_6" id="super_6_4" value="4" disabled>
+                                <label for="super_6_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_6" id="super_6_3" value="3" disabled>
+                                <label for="super_6_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_6" id="super_6_2" value="2" disabled>
+                                <label for="super_6_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_6" id="super_6_1" value="1" disabled>
+                                <label for="super_6_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Mi encargado/supervisor respeta mi dignidad como trabajador. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_7">
+                                <input type="radio" name="super_7" id="super_7_5" value="5" disabled>
+                                <label for="super_7_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_7" id="super_7_4" value="4" disabled>
+                                <label for="super_7_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_7" id="super_7_3" value="3" disabled>
+                                <label for="super_7_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_7" id="super_7_2" value="2" disabled>
+                                <label for="super_7_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_7" id="super_7_1" value="1" disabled>
+                                <label for="super_7_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Puedo hablar con mi encargado/supervisor sobre un problema sin miedo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="super_8">
+                                <input type="radio" name="super_8" id="super_8_5" value="5" disabled>
+                                <label for="super_8_5" title="5 estrellas">★</label>
+                                <input type="radio" name="super_8" id="super_8_4" value="4" disabled>
+                                <label for="super_8_4" title="4 estrellas">★</label>
+                                <input type="radio" name="super_8" id="super_8_3" value="3" disabled>
+                                <label for="super_8_3" title="3 estrellas">★</label>
+                                <input type="radio" name="super_8" id="super_8_2" value="2" disabled>
+                                <label for="super_8_2" title="2 estrellas">★</label>
+                                <input type="radio" name="super_8" id="super_8_1" value="1" disabled>
+                                <label for="super_8_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="encuesta-section">
+                        <h3><i class="fas fa-users-cog"></i> Trato de Coordinación</h3>
+                        
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">La coordinación mantiene una comunicación adecuada con los auxiliares. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="coord_1">
+                                <input type="radio" name="coord_1" id="coord_1_5" value="5" disabled>
+                                <label for="coord_1_5" title="5 estrellas">★</label>
+                                <input type="radio" name="coord_1" id="coord_1_4" value="4" disabled>
+                                <label for="coord_1_4" title="4 estrellas">★</label>
+                                <input type="radio" name="coord_1" id="coord_1_3" value="3" disabled>
+                                <label for="coord_1_3" title="3 estrellas">★</label>
+                                <input type="radio" name="coord_1" id="coord_1_2" value="2" disabled>
+                                <label for="coord_1_2" title="2 estrellas">★</label>
+                                <input type="radio" name="coord_1" id="coord_1_1" value="1" disabled>
+                                <label for="coord_1_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">La coordinación escucha las necesidades del personal operativo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="coord_2">
+                                <input type="radio" name="coord_2" id="coord_2_5" value="5" disabled>
+                                <label for="coord_2_5" title="5 estrellas">★</label>
+                                <input type="radio" name="coord_2" id="coord_2_4" value="4" disabled>
+                                <label for="coord_2_4" title="4 estrellas">★</label>
+                                <input type="radio" name="coord_2" id="coord_2_3" value="3" disabled>
+                                <label for="coord_2_3" title="3 estrellas">★</label>
+                                <input type="radio" name="coord_2" id="coord_2_2" value="2" disabled>
+                                <label for="coord_2_2" title="2 estrellas">★</label>
+                                <input type="radio" name="coord_2" id="coord_2_1" value="1" disabled>
+                                <label for="coord_2_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Considero que coordinación conoce las dificultades que enfrentamos en nuestro trabajo diario. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="coord_3">
+                                <input type="radio" name="coord_3" id="coord_3_5" value="5" disabled>
+                                <label for="coord_3_5" title="5 estrellas">★</label>
+                                <input type="radio" name="coord_3" id="coord_3_4" value="4" disabled>
+                                <label for="coord_3_4" title="4 estrellas">★</label>
+                                <input type="radio" name="coord_3" id="coord_3_3" value="3" disabled>
+                                <label for="coord_3_3" title="3 estrellas">★</label>
+                                <input type="radio" name="coord_3" id="coord_3_2" value="2" disabled>
+                                <label for="coord_3_2" title="2 estrellas">★</label>
+                                <input type="radio" name="coord_3" id="coord_3_1" value="1" disabled>
+                                <label for="coord_3_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Siento que coordinación está interesada en mejorar las condiciones de trabajo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="coord_4">
+                                <input type="radio" name="coord_4" id="coord_4_5" value="5" disabled>
+                                <label for="coord_4_5" title="5 estrellas">★</label>
+                                <input type="radio" name="coord_4" id="coord_4_4" value="4" disabled>
+                                <label for="coord_4_4" title="4 estrellas">★</label>
+                                <input type="radio" name="coord_4" id="coord_4_3" value="3" disabled>
+                                <label for="coord_4_3" title="3 estrellas">★</label>
+                                <input type="radio" name="coord_4" id="coord_4_2" value="2" disabled>
+                                <label for="coord_4_2" title="2 estrellas">★</label>
+                                <input type="radio" name="coord_4" id="coord_4_1" value="1" disabled>
+                                <label for="coord_4_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="encuesta-section">
+                        <h3><i class="fas fa-handshake"></i> Respeto y Dignidad Laboral</h3>
+                        
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Me siento respetado por mis compañeros. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="respeto_1">
+                                <input type="radio" name="respeto_1" id="respeto_1_5" value="5" disabled>
+                                <label for="respeto_1_5" title="5 estrellas">★</label>
+                                <input type="radio" name="respeto_1" id="respeto_1_4" value="4" disabled>
+                                <label for="respeto_1_4" title="4 estrellas">★</label>
+                                <input type="radio" name="respeto_1" id="respeto_1_3" value="3" disabled>
+                                <label for="respeto_1_3" title="3 estrellas">★</label>
+                                <input type="radio" name="respeto_1" id="respeto_1_2" value="2" disabled>
+                                <label for="respeto_1_2" title="2 estrellas">★</label>
+                                <input type="radio" name="respeto_1" id="respeto_1_1" value="1" disabled>
+                                <label for="respeto_1_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Me siento respetado por mis supervisores. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="respeto_2">
+                                <input type="radio" name="respeto_2" id="respeto_2_5" value="5" disabled>
+                                <label for="respeto_2_5" title="5 estrellas">★</label>
+                                <input type="radio" name="respeto_2" id="respeto_2_4" value="4" disabled>
+                                <label for="respeto_2_4" title="4 estrellas">★</label>
+                                <input type="radio" name="respeto_2" id="respeto_2_3" value="3" disabled>
+                                <label for="respeto_2_3" title="3 estrellas">★</label>
+                                <input type="radio" name="respeto_2" id="respeto_2_2" value="2" disabled>
+                                <label for="respeto_2_2" title="2 estrellas">★</label>
+                                <input type="radio" name="respeto_2" id="respeto_2_1" value="1" disabled>
+                                <label for="respeto_2_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">No he sido objeto de burlas, humillaciones o comentarios ofensivos en el trabajo. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="respeto_3">
+                                <input type="radio" name="respeto_3" id="respeto_3_5" value="5" disabled>
+                                <label for="respeto_3_5" title="5 estrellas">★</label>
+                                <input type="radio" name="respeto_3" id="respeto_3_4" value="4" disabled>
+                                <label for="respeto_3_4" title="4 estrellas">★</label>
+                                <input type="radio" name="respeto_3" id="respeto_3_3" value="3" disabled>
+                                <label for="respeto_3_3" title="3 estrellas">★</label>
+                                <input type="radio" name="respeto_3" id="respeto_3_2" value="2" disabled>
+                                <label for="respeto_3_2" title="2 estrellas">★</label>
+                                <input type="radio" name="respeto_3" id="respeto_3_1" value="1" disabled>
+                                <label for="respeto_3_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">Las llamadas de atención se realizan de manera privada y respetuosa cuando corresponde. <span class="required">*</span></div>
+                            <div class="star-rating" data-pregunta="respeto_4">
+                                <input type="radio" name="respeto_4" id="respeto_4_5" value="5" disabled>
+                                <label for="respeto_4_5" title="5 estrellas">★</label>
+                                <input type="radio" name="respeto_4" id="respeto_4_4" value="4" disabled>
+                                <label for="respeto_4_4" title="4 estrellas">★</label>
+                                <input type="radio" name="respeto_4" id="respeto_4_3" value="3" disabled>
+                                <label for="respeto_4_3" title="3 estrellas">★</label>
+                                <input type="radio" name="respeto_4" id="respeto_4_2" value="2" disabled>
+                                <label for="respeto_4_2" title="2 estrellas">★</label>
+                                <input type="radio" name="respeto_4" id="respeto_4_1" value="1" disabled>
+                                <label for="respeto_4_1" title="1 estrella">★</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="encuesta-section" style="border-left-color: var(--warning);">
+                        <h3><i class="fas fa-comment-dots"></i> Preguntas Abiertas</h3>
+                        
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">¿Has presenciado o experimentado alguna situación de maltrato, gritos, humillaciones o trato injusto? <span class="required">*</span></div>
+                            <div class="form-group">
+                                <textarea id="pregunta_maltrato" placeholder="Describe si has vivido o presenciado alguna situación de este tipo..." required disabled></textarea>
+                            </div>
+                        </div>
+
+                        <div class="pregunta-item">
+                            <div class="pregunta-texto">¿Qué es lo que más te gusta de tu trabajo y qué cambiarías para sentirte más valorado y respetado? <span class="required">*</span></div>
+                            <div class="form-group">
+                                <textarea id="pregunta_gusta_cambiar" placeholder="Comparte lo que te gusta y qué cambios te gustaría ver..." required disabled></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-top: 16px;">
+                        <canvas id="firmaCanvasEncuesta" width="400" height="200"></canvas>
+                    </div>
+
+                    <div class="btn-group-encuesta">
+                        <button type="submit" class="submit-btn" id="encuesta-enviar-btn" disabled>
+                            <i class="fas fa-paper-plane"></i> Enviar Encuesta
+                        </button>
+                        <button type="button" class="btn-limpiar" id="encuesta-limpiar-btn" onclick="limpiarEncuesta()">
+                            <i class="fas fa-undo"></i> Limpiar
+                        </button>
+                        <button type="button" class="btn-reenviar" id="encuesta-reenviar-btn" style="display:none;" onclick="reenviarEncuesta()">
+                            <i class="fas fa-redo"></i> Reenviar
+                        </button>
+                    </div>
+                    <div class="form-note">
+                        <i class="fas fa-lock"></i> Tus respuestas nos ayudarán a mejorar y la información se tratará de manera confidencial
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/gestion-bienestar.js"></script>
+</body>
+</html>

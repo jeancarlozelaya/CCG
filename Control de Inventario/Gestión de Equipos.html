@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes - Gestión de Equipos</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<link rel="stylesheet" href="css/gestion-equipos.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+<body>
+
+<div class="header">
+    <div style="width:42px;"></div>
+    <div class="header-title">Pisos Brillantes</div>
+    <div class="header-actions">
+        <div class="conexion-indicator online" id="conexion-indicator">
+            <i class="fas fa-wifi" id="conexion-icon"></i>
+            <div class="conexion-tooltip" id="conexion-tooltip">Conectado</div>
+        </div>
+        <button id="btn-sync" class="header-btn" title="Revisar y sincronizar pendientes">
+            <i class="fas fa-cloud-upload-alt"></i>
+            <span id="badge-pendientes" class="badge-pendientes" style="display:none;">0</span>
+        </button>
+        <button id="btn-config" class="header-btn" title="Configuraciones">
+            <i class="fas fa-cog"></i>
+        </button>
+    </div>
+</div>
+
+<div class="offline-banner" id="offline-banner">
+    <i class="fas fa-wifi-slash"></i> Modo offline: puedes seguir registrando movimientos. Se sincronizarán cuando vuelva la conexión.
+</div>
+
+<div class="form-container">
+    <div class="tabs-header">
+        <button class="tab-button active" id="tab-salidas" onclick="cambiarModo('salidas')">
+            <i class="fas fa-sign-out-alt"></i>
+            <span>Salidas</span>
+        </button>
+        <button class="tab-button" id="tab-entradas" onclick="cambiarModo('entradas')">
+            <i class="fas fa-sign-in-alt"></i>
+            <span>Entradas</span>
+        </button>
+    </div>
+
+    <div class="tab-content" id="tab-content-main">
+        <h1 id="titulo-principal">Gestión de Equipos</h1>
+
+        <div class="question-container">
+            <input type="hidden" id="fecha" name="fecha" class="auto-save">
+
+            <label for="colaborador"><strong>Colaborador:</strong></label>
+            <div class="autocomplete-container">
+                <input type="text" id="colaborador" name="colaborador" placeholder="Escribe el nombre del colaborador" autocomplete="off" class="auto-save">
+                <div class="autocomplete-suggestions" id="colaborador-suggestions"></div>
+            </div>
+
+            <label for="area"><strong>Destino:</strong></label>
+            <select id="area" name="area" class="auto-save">
+                <option value="">Seleccionar área</option>
+            </select>
+        </div>
+
+        <label><strong id="titulo-equipos">Seleccione la categoría y luego el equipo a prestar:</strong></label>
+
+        <div class="search-container">
+            <input type="text" id="buscador" placeholder="Buscar equipo por nombre...">
+        </div>
+
+        <!-- Selector estilo Reporte de Fallas -->
+        <div class="cats-grid" id="cats-grid"></div>
+
+        <div class="eq-panel" id="eq-panel">
+            <div class="eq-panel-title">
+                <i class="fas fa-cogs"></i>
+                <span id="eq-panel-cat-name">Selecciona la máquina</span>
+            </div>
+            <div class="eq-list" id="eq-list"></div>
+            <div class="eq-resumen" id="eq-resumen"></div>
+        </div>
+
+        <!-- Resultados cuando se usa el buscador -->
+        <div class="eq-panel" id="eq-search-panel">
+            <div class="eq-panel-title">
+                <i class="fas fa-search"></i>
+                <span>Resultados de búsqueda</span>
+            </div>
+            <div class="eq-list" id="eq-search-list"></div>
+        </div>
+        <br>
+
+        <div id="checklist-section" style="display: none;">
+            <div class="checklist-header">
+                <h2 class="checklist-title" id="checklistTitulo">Checklist Preoperativo</h2>
+                <p class="checklist-subtitle" id="checklistSubtitulo">Para: <span id="checklistEquipoNombre"></span></p>
+            </div>
+
+            <div class="progress-container">
+                <div class="progress-bar" id="progressBar" style="width: 0%"></div>
+            </div>
+            <div class="progress-text" id="progressText">0% completado</div>
+
+            <div id="checklistContainer" class="checklist-container"></div>
+
+            <div class="question-container" style="margin-top: 20px;">
+                <label for="checklistObservaciones"><strong>Observaciones:</strong></label>
+                <textarea id="checklistObservaciones" rows="3" placeholder="Escribe aquí cualquier observación adicional..." style="width: 100%; padding: 12px; border: 1px solid var(--border-color); border-radius: 6px; font-family: inherit; resize: vertical;" class="auto-save"></textarea>
+            </div>
+        </div>
+
+        <div id="firma-responsable-container" style="margin-top: 18px;">
+            <canvas id="firmaCanvas" width="400" height="200"></canvas>
+        </div>
+
+        <div id="firma-evaluador-container" style="margin-top: 18px;">
+            <canvas id="firmaEvaluadorCanvas" width="400" height="200"></canvas>
+        </div>
+
+        <div class="button-container">
+            <button type="button" id="btnConfirmar" onclick="validarFormularioCompleto()">Registrar Movimiento</button>
+        </div>
+    </div>
+</div>
+
+<div id="overlay">
+    <div class="spinner"></div>
+    <div id="loadingMessage">
+        <h4>Por favor espera un momento...</h4>
+        <p></p>
+    </div>
+</div>
+
+<button class="scroll-button" id="scroll-top-button" onclick="scrollToTop()" title="Ir al inicio">&#9650;</button>
+<button class="scroll-button" id="scroll-bottom-button" onclick="scrollToBottom()" title="Ir al final">&#9660;</button>
+
+<div class="modal-custom" id="modal-sync">
+    <div class="modal-custom-content">
+        <div class="modal-custom-header">
+            <h2><i class="fas fa-sync-alt"></i> Gestor de Envíos Pendientes</h2>
+            <button class="close-modal-custom" id="close-modal-sync" onclick="cerrarModalSync()">&times;</button>
+        </div>
+        <div class="modal-custom-body">
+            <div class="toolbar-lista">
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <input type="checkbox" id="check-all-pendientes" style="width:18px; height:18px; cursor:pointer;">
+                    <label for="check-all-pendientes" style="font-weight:600; font-size:0.9rem; cursor:pointer; margin:0;">Seleccionar Todos</label>
+                </div>
+                <button class="btn-delete-sel" id="btn-delete-sel" onclick="eliminarSeleccionados()" disabled>
+                    <i class="fas fa-trash-alt"></i> Eliminar Selección
+                </button>
+            </div>
+            <div class="lista-scrollable" id="lista-pendientes"></div>
+        </div>
+        <div class="modal-custom-footer">
+            <span id="contador-pendientes" style="font-weight:600; color: var(--dark-color);">0 pendientes</span>
+            <div>
+                <button class="btn-sincronizar" id="btn-sincronizar-seleccionados" onclick="sincronizarSeleccionados()" disabled>
+                    <i class="fas fa-cloud-upload-alt"></i> Sincronizar
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="modalConfig" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow-lg">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title">
+                    <i class="fas fa-cog me-2"></i>Configuraciones
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body bg-light p-4">
+
+                <div class="config-section-title">Modo de Revisión</div>
+
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-user-shield"></i>
+                            <span>Modo Administrador</span>
+                        </div>
+                        <p class="setting-description">
+                            Permite entregar o recibir equipos <b>sin necesidad de fotos ni de completar el checklist</b>. También permite eliminar reportes pendientes. Requiere contraseña.
+                        </p>
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="toggle-modo-admin">
+                    </div>
+                </div>
+
+                <div class="config-section-title mt-4">Datos</div>
+
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-sync"></i>
+                            <span>Recargar colaboradores y equipos</span>
+                        </div>
+                        <p class="setting-description">
+                            Fuerza una actualización inmediata desde el servidor. Útil si ves nombres de personas que ya no están en la lista o equipos con estado incorrecto.
+                        </p>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="btn-recargar-datos">
+                        <i class="fas fa-redo"></i> Recargar
+                    </button>
+                </div>
+
+                <div class="config-section-title mt-4">Mantenimiento</div>
+
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-broom text-danger"></i>
+                            <span>Reiniciar caché de la página</span>
+                        </div>
+                        <p class="setting-description">
+                            Borra <b>todo</b> lo almacenado localmente: reportes pendientes en memoria, fotos, firmas, sesión en curso, caché de equipos y colaboradores. La página se recargará al terminar.
+                            <br><br>
+                            <b class="text-danger"><i class="fas fa-exclamation-triangle"></i> Advertencia:</b> asegúrate de haber sincronizado <u>todos los reportes pendientes del día</u> antes de continuar. Esta acción es irreversible.
+                        </p>
+                    </div>
+                    <button type="button" class="btn btn-outline-danger" id="btn-reiniciar-cache">
+                        <i class="fas fa-trash-alt"></i> Reiniciar
+                    </button>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal camera-modal" id="cameraCaptureModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="fas fa-camera me-2"></i>Cámara
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="camera-container">
+                    <div class="camera-view">
+                        <video id="camera-video" autoplay playsinline muted></video>
+                        <canvas id="camera-canvas" style="display:none;"></canvas>
+                        <img id="foto-capturada-preview" src="" alt="Foto capturada" loading="lazy" decoding="async">
+                        <div id="camera-loading-overlay">
+                            <div class="spinner-border text-light" role="status"></div>
+                            <span>Iniciando cámara...</span>
+                        </div>
+                        <div id="camera-message" class="camera-message" style="display:none;">
+                            No se pudo acceder a la cámara
+                        </div>
+                    </div>
+                    <div class="flash-control">
+                        <button class="flash-btn" id="flash-toggle" type="button">
+                            <i class="fas fa-bolt"></i>
+                            <span>Flash</span>
+                        </button>
+                    </div>
+                    <div class="zoom-controls">
+                        <button class="zoom-btn" id="zoom-in" type="button" aria-label="Acercar">
+                            <i class="fas fa-search-plus"></i>
+                        </button>
+                        <div class="zoom-level-display" id="zoom-level-display">1.0x</div>
+                        <button class="zoom-btn" id="zoom-out" type="button" aria-label="Alejar">
+                            <i class="fas fa-search-minus"></i>
+                        </button>
+                    </div>
+                    <div class="camera-controls" id="camera-controls-captura">
+                        <button class="camera-btn capture" id="capture-btn" type="button" title="Tomar foto">
+                            <i class="fas fa-camera"></i>
+                        </button>
+                    </div>
+                    <div id="fotoPreviewControls">
+                        <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
+                            <i class="fas fa-redo"></i> Reintentar
+                        </button>
+                        <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
+                            <i class="fas fa-check"></i> Usar foto
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade photo-preview-modal" id="photoPreviewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="fas fa-images me-2"></i>Vista Previa de Fotos</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <div class="photo-preview-body">
+                <div class="photo-preview-main">
+                    <div class="photo-preview-counter" id="photo-counter">1 de 1</div>
+                    <div class="photo-preview-loading" id="photo-loading">
+                        <div class="spinner-border text-light" role="status"><span class="visually-hidden">Cargando...</span></div>
+                        <span>Cargando foto...</span>
+                    </div>
+                    <img id="preview-photo" src="" alt="Vista previa" style="display: none;" loading="lazy" decoding="async">
+                    <button class="photo-nav-btn prev disabled" id="prev-photo"><i class="fas fa-chevron-left"></i></button>
+                    <button class="photo-nav-btn next disabled" id="next-photo"><i class="fas fa-chevron-right"></i></button>
+                </div>
+
+                <div class="photo-preview-footer">
+                    <button class="photo-action-btn" id="download-photo"><i class="fas fa-download me-2"></i>Descargar</button>
+                    <button class="photo-action-btn delete" id="delete-photo"><i class="fas fa-trash me-2"></i>Eliminar</button>
+                </div>
+
+                <div class="photo-thumbnails-strip" id="photo-thumbnails"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade pdf-preview-modal" id="modalPdfPreview" tabindex="-1" aria-hidden="true" data-bs-backdrop="static">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title"><i class="fas fa-file-pdf me-2"></i>Vista Previa del Acta</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body bg-secondary" style="padding:0;">
+                <div id="pdf-render-container"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="js/gestion-equipos.js"></script>
+</body>
+</html>

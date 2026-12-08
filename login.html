@@ -2,12 +2,24 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="Imágenes/Icono.png">
     <title>PIBRISA - Iniciar Sesión</title>
     <link rel="icon" href="Imágenes/Icono.png" type="image/png">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="js/auth-config.js"></script>
+    <script src="js/endpoints.js"></script>
+    <script src="js/pibrisa-core.js"></script>
 
     <style>
         :root {
@@ -58,12 +70,12 @@
             box-shadow: 0 14px 40px rgba(0, 0, 0, 0.18);
             padding: 32px 24px;
             width: 100%;
-            max-width: 440px;
+            max-width: 460px;
         }
 
         .auth-logo {
             text-align: center;
-            margin-bottom: 22px;
+            margin-bottom: 20px;
         }
 
         .auth-logo-icon {
@@ -92,8 +104,22 @@
             margin-top: 4px;
         }
 
+        .auth-section-title {
+            font-size: 0.82rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--primary);
+            margin: 18px 0 12px;
+            padding-bottom: 6px;
+            border-bottom: 1.5px solid var(--gray-200);
+            display: flex;
+            align-items: center;
+            gap: 7px;
+        }
+
         .auth-field {
-            margin-bottom: 16px;
+            margin-bottom: 14px;
         }
 
         .auth-label {
@@ -104,16 +130,29 @@
             margin-bottom: 5px;
         }
 
+        .auth-label .req {
+            color: var(--danger);
+            margin-left: 2px;
+        }
+
+        .auth-input-wrap {
+            position: relative;
+        }
+
         .auth-input {
             width: 100%;
-            padding: 12px 14px;
+            padding: 11px 13px;
             border: 1.5px solid var(--gray-300);
             border-radius: 10px;
-            font-size: 0.96rem;
+            font-size: 0.94rem;
             font-family: inherit;
             transition: var(--transition);
             background: #fff;
             color: var(--dark);
+        }
+
+        .auth-input-wrap .auth-input {
+            padding-right: 42px;
         }
 
         .auth-input:focus {
@@ -127,6 +166,24 @@
             box-shadow: 0 0 0 3px rgba(231, 76, 60, 0.15);
         }
 
+        .auth-input.is-ok {
+            border-color: var(--success);
+            box-shadow: 0 0 0 3px rgba(40, 167, 69, 0.15);
+        }
+
+        .auth-toggle-pass {
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: none;
+            border: none;
+            color: var(--gray-600);
+            cursor: pointer;
+            padding: 4px;
+            font-size: 1rem;
+        }
+
         .auth-hint {
             font-size: 0.76rem;
             color: var(--gray-600);
@@ -135,16 +192,65 @@
 
         .auth-feedback {
             display: none;
-            font-size: 0.78rem;
-            margin-top: 6px;
+            font-size: 0.76rem;
+            margin-top: 5px;
             font-weight: 600;
-            color: var(--danger);
         }
 
         .auth-feedback.show {
             display: flex;
             align-items: center;
             gap: 5px;
+        }
+
+        .auth-feedback.err { color: var(--danger); }
+        .auth-feedback.ok { color: var(--success); }
+        .auth-feedback.warn { color: #d39e00; }
+
+        .auth-badge-user {
+            background: rgba(44, 115, 210, 0.08);
+            border: 1px solid rgba(44, 115, 210, 0.2);
+            border-radius: 10px;
+            padding: 11px 13px;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            gap: 11px;
+        }
+
+        .auth-badge-user i {
+            font-size: 1.45rem;
+            color: var(--primary);
+        }
+
+        .auth-badge-name {
+            font-weight: 700;
+            font-size: 0.94rem;
+            color: var(--dark);
+            line-height: 1.2;
+        }
+
+        .auth-badge-id {
+            font-size: 0.76rem;
+            color: var(--gray-600);
+            font-family: monospace;
+        }
+
+        .auth-alert {
+            background: rgba(44, 115, 210, 0.09);
+            color: var(--primary-dark);
+            border-radius: 10px;
+            padding: 10px 12px;
+            font-size: 0.81rem;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: flex-start;
+            gap: 9px;
+        }
+
+        .auth-alert i {
+            margin-top: 3px;
+            flex-shrink: 0;
         }
 
         .auth-btn {
@@ -175,6 +281,31 @@
             opacity: 0.65;
             cursor: not-allowed;
         }
+
+        .auth-btn-secondary {
+            width: 100%;
+            padding: 10px 16px;
+            margin-top: 10px;
+            border: 1.5px solid var(--gray-300);
+            border-radius: 10px;
+            background: #fff;
+            color: var(--gray-600);
+            font-family: inherit;
+            font-size: 0.86rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: var(--transition);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+        }
+
+        .auth-btn-secondary:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+            background: rgba(44, 115, 210, 0.05);
+        }
     </style>
 </head>
 <body>
@@ -183,10 +314,11 @@
             <div class="auth-logo">
                 <div class="auth-logo-icon"><i class="fas fa-user-lock"></i></div>
                 <h1 class="auth-title">PIBRISA</h1>
-                <p class="auth-subtitle">Control de Acceso</p>
+                <p class="auth-subtitle" id="loginSubtitle">Control de Acceso</p>
             </div>
 
-            <form id="formLogin" onsubmit="verificarAcceso(event)">
+            <!-- PASO 1: INGRESAR IDENTIDAD -->
+            <form id="formPasoIdentidad" onsubmit="verificarIdentidadLogin(event)">
                 <div class="auth-field">
                     <label class="auth-label" for="loginIdentidadInput">Número de Identidad</label>
                     <input
@@ -201,83 +333,284 @@
                         required
                     >
                     <div class="auth-hint">Formato: XXXX-XXXX-XXXXX (13 dígitos numéricos)</div>
-                    <div class="auth-feedback" id="errIdentidad"><i class="fas fa-exclamation-circle"></i> <span></span></div>
+                    <div class="auth-feedback err" id="errIdentidad"><i class="fas fa-exclamation-circle"></i> <span></span></div>
                 </div>
-                <button type="submit" class="auth-btn" id="btnIngresar">
-                    <i class="fas fa-sign-in-alt"></i> Ingresar
+                <button type="submit" class="auth-btn" id="btnVerificarIdentidad">
+                    <i class="fas fa-arrow-right"></i> Continuar
+                </button>
+            </form>
+
+            <!-- PASO 2A: PRIMER INGRESO (ACTUALIZAR DATOS + CREAR CONTRASEÑA) -->
+            <form id="formPasoRegistro" class="d-none-auth" onsubmit="registrarPrimeraPassword(event)" novalidate>
+                <div class="auth-badge-user">
+                    <i class="fas fa-user-check"></i>
+                    <div>
+                        <div class="auth-badge-name" id="regNombreColab">-</div>
+                        <div class="auth-badge-id" id="regIdentidadColab">-</div>
+                    </div>
+                </div>
+
+                <div class="auth-alert">
+                    <i class="fas fa-info-circle"></i>
+                    <div>Es tu primer ingreso. Verifica o actualiza tus datos personales y crea tu contraseña.</div>
+                </div>
+
+                <div class="auth-section-title">
+                    <i class="fas fa-address-card"></i> Tus Datos Personales
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regFechaNacimiento">Fecha de Nacimiento <span class="req">*</span></label>
+                    <input
+                        type="date"
+                        id="regFechaNacimiento"
+                        class="auth-input"
+                        onchange="validarFechaCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regMovil">Móvil Personal <span class="req">*</span></label>
+                    <input
+                        type="tel"
+                        id="regMovil"
+                        class="auth-input"
+                        placeholder="0000-0000"
+                        maxlength="9"
+                        inputmode="numeric"
+                        oninput="formatearTelefonoInput(this); validarTelefonoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regContactoEmergencia">Contacto de Emergencia <span class="req">*</span></label>
+                    <input
+                        type="text"
+                        id="regContactoEmergencia"
+                        class="auth-input"
+                        placeholder="Nombre completo"
+                        style="text-transform: uppercase;"
+                        oninput="validarContactoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regMovilEmergencia">Móvil de Emergencia <span class="req">*</span></label>
+                    <input
+                        type="tel"
+                        id="regMovilEmergencia"
+                        class="auth-input"
+                        placeholder="0000-0000"
+                        maxlength="9"
+                        inputmode="numeric"
+                        oninput="formatearTelefonoInput(this); validarTelefonoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-section-title">
+                    <i class="fas fa-key"></i> Crea tu Contraseña
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regPassNueva">Nueva Contraseña (mín. 6 caracteres) <span class="req">*</span></label>
+                    <div class="auth-input-wrap">
+                        <input
+                            type="password"
+                            id="regPassNueva"
+                            class="auth-input"
+                            placeholder="Crea tu contraseña"
+                            autocomplete="new-password"
+                            oninput="actualizarFortalezaPass('regPassNueva', 'regStrength'); verificarCoincidenciaPass('regPassNueva', 'regPassConfirm', 'errRegConfirm', 'okRegConfirm')"
+                            required
+                        >
+                        <button type="button" class="auth-toggle-pass" onclick="togglePassAuth('regPassNueva', this)" aria-label="Mostrar u ocultar contraseña"><i class="fas fa-eye"></i></button>
+                    </div>
+                    <div class="auth-feedback" id="regStrength"></div>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="regPassConfirm">Confirmar Contraseña <span class="req">*</span></label>
+                    <div class="auth-input-wrap">
+                        <input
+                            type="password"
+                            id="regPassConfirm"
+                            class="auth-input"
+                            placeholder="Repite tu contraseña"
+                            autocomplete="new-password"
+                            oninput="verificarCoincidenciaPass('regPassNueva', 'regPassConfirm', 'errRegConfirm', 'okRegConfirm')"
+                            required
+                        >
+                        <button type="button" class="auth-toggle-pass" onclick="togglePassAuth('regPassConfirm', this)" aria-label="Mostrar u ocultar confirmación"><i class="fas fa-eye"></i></button>
+                    </div>
+                    <div class="auth-feedback err" id="errRegConfirm"><i class="fas fa-exclamation-circle"></i> <span></span></div>
+                    <div class="auth-feedback ok" id="okRegConfirm"><i class="fas fa-check-circle"></i> Las contraseñas coinciden</div>
+                </div>
+
+                <button type="submit" class="auth-btn" id="btnRegistrarPassword">
+                    <i class="fas fa-save"></i> Guardar y Entrar
+                </button>
+                <button type="button" class="auth-btn-secondary" onclick="volverAPasoIdentidad()">
+                    <i class="fas fa-arrow-left"></i> Cambiar número de identidad
+                </button>
+            </form>
+
+            <!-- PASO 2B: LOGIN NORMAL CON CONTRASEÑA -->
+            <form id="formPasoPassword" class="d-none-auth" onsubmit="iniciarSesionColaborador(event)">
+                <div class="auth-badge-user">
+                    <i class="fas fa-user-circle"></i>
+                    <div>
+                        <div class="auth-badge-name" id="loginNombreColab">-</div>
+                        <div class="auth-badge-id" id="loginIdentidadColab">-</div>
+                    </div>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="loginPassInput">Contraseña</label>
+                    <div class="auth-input-wrap">
+                        <input
+                            type="password"
+                            id="loginPassInput"
+                            class="auth-input"
+                            placeholder="Tu contraseña"
+                            autocomplete="current-password"
+                            required
+                        >
+                        <button type="button" class="auth-toggle-pass" onclick="togglePassAuth('loginPassInput', this)" aria-label="Mostrar u ocultar contraseña"><i class="fas fa-eye"></i></button>
+                    </div>
+                </div>
+
+                <button type="submit" class="auth-btn" id="btnLoginColaborador">
+                    <i class="fas fa-sign-in-alt"></i> Iniciar Sesión
+                </button>
+                <button type="button" class="auth-btn-secondary" onclick="volverAPasoIdentidad()">
+                    <i class="fas fa-arrow-left"></i> Cambiar número de identidad
+                </button>
+            </form>
+
+            <!-- PASO 2C: COMPLETAR DATOS FALTANTES (SI YA TENÍA CONTRASEÑA) -->
+            <form id="formPasoCompletarDatos" class="d-none-auth" onsubmit="guardarDatosFaltantes(event)" novalidate>
+                <div class="auth-badge-user">
+                    <i class="fas fa-user-edit"></i>
+                    <div>
+                        <div class="auth-badge-name" id="compNombreColab">-</div>
+                        <div class="auth-badge-id" id="compIdentidadColab">-</div>
+                    </div>
+                </div>
+
+                <div class="auth-alert">
+                    <i class="fas fa-info-circle"></i>
+                    <div>Verifica y completa tus datos personales para continuar.</div>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="compFechaNacimiento">Fecha de Nacimiento <span class="req">*</span></label>
+                    <input
+                        type="date"
+                        id="compFechaNacimiento"
+                        class="auth-input"
+                        onchange="validarFechaCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="compMovil">Móvil Personal <span class="req">*</span></label>
+                    <input
+                        type="tel"
+                        id="compMovil"
+                        class="auth-input"
+                        placeholder="0000-0000"
+                        maxlength="9"
+                        inputmode="numeric"
+                        oninput="formatearTelefonoInput(this); validarTelefonoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="compContactoEmergencia">Contacto de Emergencia <span class="req">*</span></label>
+                    <input
+                        type="text"
+                        id="compContactoEmergencia"
+                        class="auth-input"
+                        placeholder="Nombre completo"
+                        style="text-transform: uppercase;"
+                        oninput="validarContactoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="compMovilEmergencia">Móvil de Emergencia <span class="req">*</span></label>
+                    <input
+                        type="tel"
+                        id="compMovilEmergencia"
+                        class="auth-input"
+                        placeholder="0000-0000"
+                        maxlength="9"
+                        inputmode="numeric"
+                        oninput="formatearTelefonoInput(this); validarTelefonoCampo(this)"
+                        required
+                    >
+                </div>
+
+                <button type="submit" class="auth-btn" id="btnGuardarDatosFaltantes">
+                    <i class="fas fa-save"></i> Guardar Datos y Entrar
+                </button>
+                <button type="button" class="auth-btn-secondary" onclick="volverAPasoIdentidad()">
+                    <i class="fas fa-arrow-left"></i> Cambiar número de identidad
                 </button>
             </form>
         </div>
     </div>
 
     <script>
-        // Lista local de las 5 identidades autorizadas (sin consultar script)
-        const IDENTIDADES_PERMITIDAS = [
-            "0301-1992-02639",
-            "0601-1980-05021",
-            "0801-1989-20454",
-            "0801-1989-26598",
-            "0615-1994-00742"
-        ];
+        const AUTH_SCRIPT_URL = window.PIBRISA_ENDPOINTS.AUTH_COLABORADORES;
+        const AUTH_ERROR_KEY = window.PibrisaAuth.AUTH_ERROR_KEY;
 
-        const DB_AUTH_NAME = "PibrisaAuthDB";
-        const DB_AUTH_VERSION = 1;
-        const STORE_AUTH = "sesion";
-        const SESSION_KEY = "colaborador_activo";
-        const FALLBACK_LS_KEY = "pibrisa_sesion_guardada";
-        let dbAuth = null;
+        const authState = {
+            identidad: null,
+            nombre: null,
+            sessionToken: null,
+            identidadPendiente: null,
+            nombrePendiente: null
+        };
 
-        function abrirDBAuth() {
-            return new Promise((resolve) => {
-                if (!("indexedDB" in window)) return resolve(null);
-                try {
-                    const req = indexedDB.open(DB_AUTH_NAME, DB_AUTH_VERSION);
-                    req.onupgradeneeded = (e) => {
-                        const db = e.target.result;
-                        if (!db.objectStoreNames.contains(STORE_AUTH)) {
-                            db.createObjectStore(STORE_AUTH, { keyPath: "key" });
-                        }
-                    };
-                    req.onsuccess = (e) => { dbAuth = e.target.result; resolve(dbAuth); };
-                    req.onerror = () => resolve(null);
-                } catch (err) {
-                    resolve(null);
+        async function apiAuth(payload, timeoutMs = 20000) {
+            try {
+                const resp = await window.PibrisaNet.fetchWithTimeout(
+                    AUTH_SCRIPT_URL,
+                    {
+                        method: "POST",
+                        body: JSON.stringify(payload),
+                        redirect: "follow"
+                    },
+                    timeoutMs
+                );
+                if (!resp.ok) throw new Error("Error HTTP " + resp.status);
+                const texto = await resp.text();
+                if (!texto) throw new Error("Respuesta vacía del servidor.");
+                if (texto.trim().startsWith("<")) {
+                    throw new Error("Revisa la configuración del script de Google.");
                 }
-            });
-        }
-
-        function guardarSesionAuth(datos) {
-            return new Promise((resolve) => {
-                try { localStorage.setItem(FALLBACK_LS_KEY, JSON.stringify(datos)); } catch (e) {}
-                if (!dbAuth) return resolve(true);
-                try {
-                    const tx = dbAuth.transaction([STORE_AUTH], "readwrite");
-                    const req = tx.objectStore(STORE_AUTH).put({ key: SESSION_KEY, datos, ts: Date.now() });
-                    req.onsuccess = () => resolve(true);
-                    req.onerror = () => resolve(false);
-                } catch (e) { resolve(false); }
-            });
-        }
-
-        function obtenerSesionAuth() {
-            return new Promise((resolve) => {
-                const leerLS = () => {
-                    try {
-                        const raw = localStorage.getItem(FALLBACK_LS_KEY);
-                        return raw ? JSON.parse(raw) : null;
-                    } catch (e) { return null; }
-                };
-                if (!dbAuth) return resolve(leerLS());
-                try {
-                    const tx = dbAuth.transaction([STORE_AUTH], "readonly");
-                    const req = tx.objectStore(STORE_AUTH).get(SESSION_KEY);
-                    req.onsuccess = () => {
-                        if (req.result && req.result.datos) return resolve(req.result.datos);
-                        resolve(leerLS());
-                    };
-                    req.onerror = () => resolve(leerLS());
-                } catch (e) { resolve(leerLS()); }
-            });
+                const json = JSON.parse(texto);
+                if (json.status === "error") {
+                    throw new Error(json.message || "Error de autenticación");
+                }
+                return json.data;
+            } catch (err) {
+                if (err && (err.name === "AbortError" || err.name === "TimeoutError")) {
+                    throw new Error("Tiempo de espera agotado. Verifica tu conexión.");
+                }
+                if (err && err.message && err.message.includes("Failed to fetch")) {
+                    throw new Error("No se pudo conectar al servidor. Verifica tu internet.");
+                }
+                throw err;
+            }
         }
 
         function formatearIdentidadInput(input) {
@@ -291,8 +624,48 @@
             input.value = formatted;
         }
 
+        function formatearTelefonoInput(input) {
+            if (!input) return;
+            let valor = input.value.replace(/\D/g, "").slice(0, 8);
+            if (valor.length > 4) {
+                valor = valor.slice(0, 4) + "-" + valor.slice(4, 8);
+            }
+            input.value = valor;
+        }
+
         function identidadValida(val) {
             return /^\d{4}-\d{4}-\d{5}$/.test(String(val || "").trim());
+        }
+
+        function validarFechaCampo(input) {
+            if (!input) return false;
+            input.classList.remove("is-ok", "is-error");
+            const val = input.value;
+            let ok = false;
+            if (val) {
+                const fecha = new Date(val + "T00:00:00");
+                const hoy = new Date();
+                hoy.setHours(0, 0, 0, 0);
+                ok = !isNaN(fecha.getTime()) && fecha <= hoy;
+            }
+            input.classList.add(ok ? "is-ok" : "is-error");
+            return ok;
+        }
+
+        function validarTelefonoCampo(input) {
+            if (!input) return false;
+            input.classList.remove("is-ok", "is-error");
+            const ok = /^\d{4}-\d{4}$/.test(input.value);
+            input.classList.add(ok ? "is-ok" : "is-error");
+            return ok;
+        }
+
+        function validarContactoCampo(input) {
+            if (!input) return false;
+            input.classList.remove("is-ok", "is-error");
+            const ok = !!(input.value && input.value.trim().length >= 3);
+            input.classList.add(ok ? "is-ok" : "is-error");
+            return ok;
         }
 
         function limpiarFeedbackIdentidad() {
@@ -300,7 +673,116 @@
             document.getElementById("errIdentidad").classList.remove("show");
         }
 
-        async function verificarAcceso(e) {
+        function volverAPasoIdentidad() {
+            authState.identidad = null;
+            authState.nombre = null;
+            authState.sessionToken = null;
+            authState.identidadPendiente = null;
+            authState.nombrePendiente = null;
+
+            document.getElementById("loginPassInput").value = "";
+            document.getElementById("regPassNueva").value = "";
+            document.getElementById("regPassConfirm").value = "";
+
+            document.getElementById("formPasoRegistro").classList.add("d-none-auth");
+            document.getElementById("formPasoPassword").classList.add("d-none-auth");
+            document.getElementById("formPasoCompletarDatos").classList.add("d-none-auth");
+            document.getElementById("formPasoIdentidad").classList.remove("d-none-auth");
+
+            const input = document.getElementById("loginIdentidadInput");
+            limpiarFeedbackIdentidad();
+            setTimeout(() => input.focus(), 60);
+        }
+
+        function togglePassAuth(inputId, btn) {
+            const el = document.getElementById(inputId);
+            if (!el) return;
+            if (el.type === "password") {
+                el.type = "text";
+                btn.innerHTML = '<i class="fas fa-eye-slash"></i>';
+            } else {
+                el.type = "password";
+                btn.innerHTML = '<i class="fas fa-eye"></i>';
+            }
+        }
+
+        function actualizarFortalezaPass(passId, feedbackId) {
+            const pass = document.getElementById(passId).value;
+            const el = document.getElementById(feedbackId);
+            if (!el) return;
+            if (!pass) {
+                el.className = "auth-feedback";
+                el.innerHTML = "";
+                return;
+            }
+            let pts = 0;
+            if (pass.length >= 6) pts++;
+            if (pass.length >= 10) pts++;
+            if (/[A-Z]/.test(pass) && /[a-z]/.test(pass)) pts++;
+            if (/\d/.test(pass)) pts++;
+            if (/[^A-Za-z0-9]/.test(pass)) pts++;
+
+            el.classList.add("show");
+            el.classList.remove("err", "warn", "ok");
+            if (pass.length < 6 || pts <= 2) {
+                el.classList.add("err");
+                el.innerHTML = '<i class="fas fa-exclamation-triangle"></i> Contraseña débil (mínimo 6 caracteres)';
+            } else if (pts === 3) {
+                el.classList.add("warn");
+                el.innerHTML = '<i class="fas fa-info-circle"></i> Contraseña aceptable';
+            } else {
+                el.classList.add("ok");
+                el.innerHTML = '<i class="fas fa-check-circle"></i> Contraseña segura';
+            }
+        }
+
+        function verificarCoincidenciaPass(p1Id, p2Id, errId, okId) {
+            const p1 = document.getElementById(p1Id).value;
+            const p2 = document.getElementById(p2Id).value;
+            const input2 = document.getElementById(p2Id);
+            const errEl = document.getElementById(errId);
+            const okEl = document.getElementById(okId);
+
+            if (!p2) {
+                input2.classList.remove("is-error", "is-ok");
+                errEl.classList.remove("show");
+                okEl.classList.remove("show");
+                return;
+            }
+            if (p1 === p2) {
+                input2.classList.add("is-ok");
+                input2.classList.remove("is-error");
+                errEl.classList.remove("show");
+                okEl.classList.add("show");
+            } else {
+                input2.classList.add("is-error");
+                input2.classList.remove("is-ok");
+                errEl.querySelector("span").textContent = "Las contraseñas no coinciden";
+                errEl.classList.add("show");
+                okEl.classList.remove("show");
+            }
+        }
+
+        function precargarCamposDatos(prefijo, datos) {
+            const d = datos || {};
+            const fechaEl = document.getElementById(prefijo + "FechaNacimiento");
+            const movilEl = document.getElementById(prefijo + "Movil");
+            const contactoEl = document.getElementById(prefijo + "ContactoEmergencia");
+            const movilEmEl = document.getElementById(prefijo + "MovilEmergencia");
+
+            fechaEl.value = d.fechaNacimiento || "";
+            movilEl.value = d.movil || "";
+            contactoEl.value = d.contactoEmergencia || "";
+            movilEmEl.value = d.movilEmergencia || "";
+
+            [fechaEl, movilEl, contactoEl, movilEmEl].forEach((el) => el.classList.remove("is-ok", "is-error"));
+            if (fechaEl.value) validarFechaCampo(fechaEl);
+            if (movilEl.value) validarTelefonoCampo(movilEl);
+            if (contactoEl.value) validarContactoCampo(contactoEl);
+            if (movilEmEl.value) validarTelefonoCampo(movilEmEl);
+        }
+
+        async function verificarIdentidadLogin(e) {
             e.preventDefault();
             const input = document.getElementById("loginIdentidadInput");
             const identidad = input.value.trim();
@@ -313,7 +795,28 @@
                 return;
             }
 
-            if (!IDENTIDADES_PERMITIDAS.includes(identidad)) {
+            // 1. Verificar si es una identidad maestra (Modo Administrador)
+            if (window.PibrisaAuth.isMasterIdentity(identidad)) {
+                await window.PibrisaAuth.guardarSesion({
+                    identidad: identidad,
+                    nombre: "ADMINISTRADOR",
+                    sessionToken: "MASTER_ADMIN_" + Date.now(),
+                    esAdmin: true
+                });
+
+                await Swal.fire({
+                    icon: "success",
+                    title: "Modo Administrador",
+                    text: "Acceso maestro concedido.",
+                    timer: 1100,
+                    showConfirmButton: false
+                });
+                window.location.replace("index.html");
+                return;
+            }
+
+            // 2. Si el interruptor de colaboradores está desactivado, bloquear localmente sin llamadas de red
+            if (!window.PibrisaAuth.isCollaboratorLoginEnabled()) {
                 input.classList.add("is-error");
                 Swal.fire({
                     icon: "error",
@@ -324,31 +827,276 @@
                 return;
             }
 
-            await guardarSesionAuth({
-                identidad: identidad,
-                sessionToken: "SUP_ACCESS_" + Date.now(),
-                esSupervisor: true
-            });
+            // 3. Interruptor activado: verificar colaborador activo en Google Sheets
+            const btn = document.getElementById("btnVerificarIdentidad");
+            const htmlOrig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verificando...';
 
-            await Swal.fire({
-                icon: "success",
-                title: "¡Bienvenido(a)!",
-                text: "Acceso concedido.",
-                timer: 1100,
-                showConfirmButton: false
-            });
+            try {
+                const res = await apiAuth({ action: "verificarIdentidad", identidad });
+                authState.identidadPendiente = res.identidad;
+                authState.nombrePendiente = res.nombre;
 
-            window.location.replace("index.html");
+                document.getElementById("formPasoIdentidad").classList.add("d-none-auth");
+                if (res.requiereRegistro) {
+                    document.getElementById("regNombreColab").textContent = res.nombre || "-";
+                    document.getElementById("regIdentidadColab").textContent = res.identidad || "-";
+                    precargarCamposDatos("reg", res.datos);
+                    document.getElementById("regPassNueva").value = "";
+                    document.getElementById("regPassConfirm").value = "";
+                    document.getElementById("regStrength").className = "auth-feedback";
+                    document.getElementById("errRegConfirm").classList.remove("show");
+                    document.getElementById("okRegConfirm").classList.remove("show");
+                    document.getElementById("formPasoRegistro").classList.remove("d-none-auth");
+                } else {
+                    document.getElementById("loginNombreColab").textContent = res.nombre || "-";
+                    document.getElementById("loginIdentidadColab").textContent = res.identidad || "-";
+                    document.getElementById("loginPassInput").value = "";
+                    document.getElementById("formPasoPassword").classList.remove("d-none-auth");
+                    setTimeout(() => document.getElementById("loginPassInput").focus(), 100);
+                }
+            } catch (err) {
+                Swal.fire({
+                    icon: "error",
+                    title: "Acceso denegado",
+                    text: (err && err.message) || "No se pudo verificar la identidad."
+                });
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = htmlOrig;
+            }
+        }
+
+        async function registrarPrimeraPassword(e) {
+            e.preventDefault();
+            if (!window.PibrisaAuth.isCollaboratorLoginEnabled()) return;
+
+            const fechaOk = validarFechaCampo(document.getElementById("regFechaNacimiento"));
+            const movilOk = validarTelefonoCampo(document.getElementById("regMovil"));
+            const contactoOk = validarContactoCampo(document.getElementById("regContactoEmergencia"));
+            const movilEmOk = validarTelefonoCampo(document.getElementById("regMovilEmergencia"));
+
+            if (!fechaOk || !movilOk || !contactoOk || !movilEmOk) {
+                return Swal.fire({
+                    icon: "warning",
+                    title: "Campos incompletos",
+                    text: "Completa correctamente todos tus datos personales obligatorios."
+                });
+            }
+
+            const pass = document.getElementById("regPassNueva").value;
+            const confirm = document.getElementById("regPassConfirm").value;
+
+            if (pass.length < 6) {
+                return Swal.fire({
+                    icon: "warning",
+                    title: "Contraseña muy corta",
+                    text: "Debe tener al menos 6 caracteres."
+                });
+            }
+            if (pass !== confirm) {
+                return Swal.fire({
+                    icon: "warning",
+                    title: "No coinciden",
+                    text: "Verifica que ambas contraseñas sean iguales."
+                });
+            }
+
+            const btn = document.getElementById("btnRegistrarPassword");
+            const htmlOrig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+
+            try {
+                const res = await apiAuth({
+                    action: "registrarPassword",
+                    identidad: authState.identidadPendiente,
+                    fechaNacimiento: document.getElementById("regFechaNacimiento").value,
+                    movil: document.getElementById("regMovil").value,
+                    contactoEmergencia: document.getElementById("regContactoEmergencia").value.trim().toUpperCase(),
+                    movilEmergencia: document.getElementById("regMovilEmergencia").value,
+                    password: pass,
+                    confirmarPassword: confirm
+                });
+
+                document.getElementById("regPassNueva").value = "";
+                document.getElementById("regPassConfirm").value = "";
+
+                await window.PibrisaAuth.guardarSesion({
+                    identidad: res.identidad,
+                    nombre: res.nombre,
+                    sessionToken: res.sessionToken,
+                    esAdmin: false
+                });
+
+                await Swal.fire({
+                    icon: "success",
+                    title: "¡Bienvenido(a)!",
+                    text: "Tus datos y contraseña han sido guardados.",
+                    timer: 1400,
+                    showConfirmButton: false
+                });
+                window.location.replace("index.html");
+            } catch (err) {
+                Swal.fire({
+                    icon: "error",
+                    title: "Error",
+                    text: (err && err.message) || "No se pudo completar el registro."
+                });
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = htmlOrig;
+            }
+        }
+
+        async function iniciarSesionColaborador(e) {
+            e.preventDefault();
+            if (!window.PibrisaAuth.isCollaboratorLoginEnabled()) return;
+
+            const password = document.getElementById("loginPassInput").value;
+            if (!password) return;
+
+            const btn = document.getElementById("btnLoginColaborador");
+            const htmlOrig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Ingresando...';
+
+            try {
+                const res = await apiAuth({
+                    action: "login",
+                    identidad: authState.identidadPendiente,
+                    password: password
+                });
+
+                document.getElementById("loginPassInput").value = "";
+
+                if (res.datosCompletos === false) {
+                    authState.identidad = res.identidad;
+                    authState.nombre = res.nombre;
+                    authState.sessionToken = res.sessionToken;
+                    document.getElementById("formPasoPassword").classList.add("d-none-auth");
+                    document.getElementById("compNombreColab").textContent = res.nombre || "-";
+                    document.getElementById("compIdentidadColab").textContent = res.identidad || "-";
+                    precargarCamposDatos("comp", res.datos);
+                    document.getElementById("formPasoCompletarDatos").classList.remove("d-none-auth");
+                    return;
+                }
+
+                await window.PibrisaAuth.guardarSesion({
+                    identidad: res.identidad,
+                    nombre: res.nombre,
+                    sessionToken: res.sessionToken,
+                    esAdmin: false
+                });
+
+                window.location.replace("index.html");
+            } catch (err) {
+                Swal.fire({
+                    icon: "error",
+                    title: "Error de acceso",
+                    text: (err && err.message) || "No se pudo iniciar sesión."
+                });
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = htmlOrig;
+            }
+        }
+
+        async function guardarDatosFaltantes(e) {
+            e.preventDefault();
+            if (!window.PibrisaAuth.isCollaboratorLoginEnabled()) return;
+
+            const fechaOk = validarFechaCampo(document.getElementById("compFechaNacimiento"));
+            const movilOk = validarTelefonoCampo(document.getElementById("compMovil"));
+            const contactoOk = validarContactoCampo(document.getElementById("compContactoEmergencia"));
+            const movilEmOk = validarTelefonoCampo(document.getElementById("compMovilEmergencia"));
+
+            if (!fechaOk || !movilOk || !contactoOk || !movilEmOk) {
+                return Swal.fire({
+                    icon: "warning",
+                    title: "Campos incompletos",
+                    text: "Completa correctamente todos tus datos personales obligatorios."
+                });
+            }
+
+            const btn = document.getElementById("btnGuardarDatosFaltantes");
+            const htmlOrig = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+
+            try {
+                const res = await apiAuth({
+                    action: "actualizarDatos",
+                    identidad: authState.identidad,
+                    sessionToken: authState.sessionToken,
+                    fechaNacimiento: document.getElementById("compFechaNacimiento").value,
+                    movil: document.getElementById("compMovil").value,
+                    contactoEmergencia: document.getElementById("compContactoEmergencia").value.trim().toUpperCase(),
+                    movilEmergencia: document.getElementById("compMovilEmergencia").value
+                });
+
+                await window.PibrisaAuth.guardarSesion({
+                    identidad: res.identidad,
+                    nombre: res.nombre,
+                    sessionToken: authState.sessionToken,
+                    esAdmin: false
+                });
+
+                await Swal.fire({
+                    icon: "success",
+                    title: "¡Datos actualizados!",
+                    timer: 1300,
+                    showConfirmButton: false
+                });
+                window.location.replace("index.html");
+            } catch (err) {
+                Swal.fire({
+                    icon: "error",
+                    title: "Error",
+                    text: (err && err.message) || "No se pudieron guardar los datos."
+                });
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = htmlOrig;
+            }
         }
 
         document.addEventListener("DOMContentLoaded", async () => {
-            await abrirDBAuth();
-            const sesion = await obtenerSesionAuth();
-            if (sesion && sesion.identidad && sesion.sessionToken) {
-                window.location.replace("index.html");
-                return;
+            const sub = document.getElementById("loginSubtitle");
+            if (sub) {
+                sub.textContent = window.PibrisaAuth.isCollaboratorLoginEnabled()
+                    ? "Acceso de Colaboradores Activos"
+                    : "Control de Acceso";
             }
+
+            await window.PibrisaAuth.abrirDB();
+            const sesion = await window.PibrisaAuth.obtenerSesion();
+
+            if (sesion && sesion.identidad && sesion.sessionToken) {
+                const esAdmin = window.PibrisaAuth.isMasterSession(sesion);
+                if (esAdmin || window.PibrisaAuth.isCollaboratorLoginEnabled()) {
+                    window.location.replace("index.html");
+                    return;
+                }
+                // Evita bucle de redirección si se desactivó el interruptor con una sesión de colaborador guardada
+                await window.PibrisaAuth.cerrarSesion();
+            }
+
             document.getElementById("pantallaLogin").classList.remove("d-none-auth");
+
+            try {
+                const errMsg = sessionStorage.getItem(AUTH_ERROR_KEY);
+                if (errMsg) {
+                    sessionStorage.removeItem(AUTH_ERROR_KEY);
+                    Swal.fire({
+                        icon: "error",
+                        title: "Acceso bloqueado",
+                        text: errMsg,
+                        confirmButtonText: "Entendido"
+                    });
+                }
+            } catch (e) {}
         });
 
         document.addEventListener("contextmenu", function(e) {

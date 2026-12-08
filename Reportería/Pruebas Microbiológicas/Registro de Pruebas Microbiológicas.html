@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pruebas Microbiológicas · Pisos Brillantes</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://unpkg.com/dexie/dist/dexie.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/registro-pruebas-microbiologicas.css">
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+    <div class="header">
+        <div class="header-buttons-left">
+            <button class="header-btn" onclick="mostrarAyuda()" title="Ayuda">
+                <i class="fas fa-question-circle"></i> <span>Ayuda</span>
+            </button>
+        </div>
+        <div class="header-title">Pisos Brillantes</div>
+        <div class="header-buttons">
+            <button class="header-btn" onclick="abrirMenuListado()" title="Listado">
+                <i class="fas fa-list"></i> <span>Listado</span>
+            </button>
+            <button class="header-btn" id="btnToggleUnir" onclick="toggleUnirMetadatos()" title="Generar Reporte">
+                <i class="fas fa-file-archive"></i> <span>Generar Reporte</span>
+            </button>
+        </div>
+    </div>
+
+        <img id="logo-loader" src="../../Imágenes/Icono.png" style="display: none;" alt="Logo">
+
+
+
+    <div class="main-container">
+        <div class="alert-listado" id="alertaListado">
+            <i class="fas fa-info-circle"></i>
+            <div class="alert-text">
+                <strong>Descarga el listado de lugares</strong><br>
+                Presiona el botón <strong>"Listado"</strong> en el encabezado.
+            </div>
+        </div>
+
+        <!-- FORMULARIO PRINCIPAL -->
+        <div id="formularioPrincipal">
+            <h1 class="section-title">Registro de Pruebas Microbiológicas</h1>
+            <div id="formulario">
+                <div class="question-container" id="container-lugar">
+                    <label><i class="fas fa-map-pin"></i> LUGAR</label>
+                    <select id="selectLugar"><option value="">-- Seleccionar --</option></select>
+                </div>
+
+                <div class="question-container" id="container-fotos">
+                    <label><i class="fas fa-camera"></i> EVIDENCIA FOTOGRÁFICA</label>
+                    <div class="evidencia-dual">
+                        <div class="evidencia-bloque" id="bloque-foto-1" data-preview="preview-foto-1">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-clock text-warning"></i> Proceso de Limpieza</span>
+                                    <span class="evidencia-contador" data-count-for="preview-foto-1">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-add" onclick="dispararCamara(1)">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone" id="dropzone-foto-1">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra una imagen o haz clic para tomar la foto</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <div id="preview-foto-1" class="evidencia-grid"></div>
+                        </div>
+
+                        <div class="evidencia-bloque" id="bloque-foto-2" data-preview="preview-foto-2">
+                            <div class="evidencia-header">
+                                <div class="evidencia-header-info">
+                                    <span class="evidencia-titulo"><i class="fas fa-check-circle text-success"></i> Prueba Microbiológica</span>
+                                    <span class="evidencia-contador" data-count-for="preview-foto-2">0</span>
+                                </div>
+                                <div class="evidencia-header-actions">
+                                    <button type="button" class="evidencia-btn-add" onclick="dispararCamara(2)">
+                                        <i class="fas fa-plus"></i>
+                                        <span>Agregar</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="evidencia-dropzone" id="dropzone-foto-2">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <div class="dz-titulo">Arrastra una imagen o haz clic para tomar la foto</div>
+                                <div class="dz-subtitulo">JPG, PNG, WEBP</div>
+                            </div>
+                            <div id="preview-foto-2" class="evidencia-grid"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="button-container">
+                    <button class="btn-generar" onclick="guardarRegistro()"><i class="fas fa-save"></i> Guardar Prueba</button>
+                    <button class="btn-secondary" onclick="limpiarFormulario()"><i class="fas fa-undo-alt"></i> Limpiar</button>
+                </div>
+            </div>
+
+            <div style="margin-top: 30px; border-top: 2px solid #ecf0f1; padding-top: 20px;">
+                <div class="reportes-header">
+                    <div class="reportes-header-left">
+                        <h2><i class="fas fa-list-ul"></i> Reportes guardados</h2>
+                        <span class="badge-count" id="badgeReportes">0</span>
+                    </div>
+                </div>
+
+                <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-bottom:15px;">
+                    <button class="btn-danger" onclick="eliminarTodosReportes()"><i class="fas fa-trash-alt"></i> Eliminar todos</button>
+                    <button class="btn-preview-reportes" onclick="abrirVistaPreviaReportes()"><i class="fas fa-eye"></i> Vista Previa</button>
+                    <button class="btn-metadata" onclick="exportarMetadatos()"><i class="fas fa-file-archive"></i> Generar Datos</button>
+                </div>
+
+                <div style="margin-bottom:15px;">
+                    <input type="text" class="filter-input" id="filterReportes" placeholder="Filtrar..." oninput="renderListaReportes()">
+                </div>
+                <div id="listaReportesContainer"><div style="color:#7f8c8d;font-size:0.9rem;padding:10px 0;">No hay reportes guardados.</div></div>
+            </div>
+        </div>
+
+        <!-- FORMULARIO DE GENERAR REPORTE -->
+        <div id="formularioUnir">
+            <h1 class="section-title">Generar Reporte</h1>
+            <div style="margin-bottom:15px;">
+                <label style="font-weight:600;font-size:0.85rem;color:var(--dark-color);display:block;margin-bottom:5px;">
+                    <i class="far fa-calendar-alt"></i> FECHA DEL REPORTE
+                </label>
+                <input type="date" id="fechaReporteUnir" value="" style="width:100%;padding:10px 14px;border:1px solid #ced4da;border-radius:6px;font-size:1rem;">
+            </div>
+            <div style="margin-bottom:10px;">
+                <label style="font-weight:600;font-size:0.85rem;color:var(--dark-color);display:block;margin-bottom:5px;">
+                    <i class="fas fa-file-archive"></i> ARCHIVOS DE METADATOS
+                </label>
+                <div class="metadata-upload-area" id="metadataDropArea">
+                    <i class="fas fa-cloud-upload-alt"></i>
+                    <p><strong>Arrastra y suelta</strong> archivos TXT aquí o haz clic para seleccionar</p>
+                    <p style="font-size:0.75rem;color:#95a5a6;">Puedes seleccionar múltiples archivos</p>
+                    <input type="file" id="metadataFileInput" accept=".txt" multiple style="display:none;">
+                </div>
+            </div>
+            <div id="metadataFileList" class="metadata-file-list"></div>
+
+            <div id="previewContainer" style="display:none; margin-top:15px;">
+                <div class="preview-header-actions">
+                    <div class="preview-left">
+                        <span style="font-weight:600; color:var(--dark-color);"><i class="fas fa-eye"></i> Vista previa</span>
+                        <span style="font-size:0.8rem; color:#7f8c8d;" id="previewCount">0 registros</span>
+                        <input type="text" class="filter-input-preview" id="filterPreview" placeholder="Filtrar lugar..." oninput="renderPreview()">
+                    </div>
+                    <button class="btn-reiniciar" onclick="confirmarLimpiarArchivos()">
+                        <i class="fas fa-undo-alt"></i> Reiniciar datos
+                    </button>
+                </div>
+                <div id="previewList" class="preview-list"></div>
+            </div>
+
+            <div class="button-container button-container-unir" style="margin-top:15px; gap:10px;">
+                <button class="btn-verificar" id="btnVerificarDatos" onclick="verificarDatos()">
+                    <i class="fas fa-check-circle"></i> Verificar Datos
+                </button>
+                <button class="btn-pdf-unir" id="btnGenerarPDFUnir" disabled onclick="procesarGeneracionPDF()">
+                    <i class="fas fa-file-pdf"></i> Generar Reporte
+                </button>
+                <button class="btn-subir-reporte" id="btnSubirReporte" disabled onclick="subirReporte()">
+                    <i class="fas fa-cloud-upload-alt"></i> Subir Reporte
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="overlay"><div class="spinner"></div><h4 style="color:var(--primary-color);">Por favor, espera un momento.</h4></div>
+
+    <!-- ========== MODAL CÁMARA ========== -->
+    <div class="modal fade camera-modal" id="cameraModal" tabindex="-1" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">
+                        <i class="fas fa-camera me-2"></i>Cámara
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="camera-container">
+                        <div class="camera-view">
+                            <video id="camera-video" autoplay playsinline muted></video>
+                            <canvas id="camera-canvas" style="display:none;"></canvas>
+                            <img id="foto-capturada-preview" src="" alt="Foto capturada" loading="lazy" decoding="async">
+                            <div id="camera-loading-overlay">
+                                <div class="spinner-border text-light" role="status"></div>
+                                <span>Iniciando cámara...</span>
+                            </div>
+                            <div id="camera-message" class="camera-message" style="display:none;">
+                                No se pudo acceder a la cámara
+                            </div>
+                        </div>
+                        <div class="flash-control">
+                            <button class="flash-btn" id="flash-toggle" type="button">
+                                <i class="fas fa-bolt"></i>
+                                <span>Flash</span>
+                            </button>
+                        </div>
+                        <div class="zoom-controls">
+                            <button class="zoom-btn" id="zoom-in" type="button" aria-label="Acercar">
+                                <i class="fas fa-search-plus"></i>
+                            </button>
+                            <div class="zoom-level-display" id="zoom-level-display">1.0x</div>
+                            <button class="zoom-btn" id="zoom-out" type="button" aria-label="Alejar">
+                                <i class="fas fa-search-minus"></i>
+                            </button>
+                        </div>
+                        <div class="camera-controls" id="camera-controls-captura">
+                            <button class="camera-btn capture" id="capture-btn" type="button" title="Tomar foto">
+                                <i class="fas fa-camera"></i>
+                            </button>
+                        </div>
+                        <div id="fotoPreviewControls">
+                            <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
+                                <i class="fas fa-redo"></i> Reintentar
+                            </button>
+                            <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
+                                <i class="fas fa-check"></i> Usar foto
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========== MODAL VISTA PREVIA DE FOTOS ========== -->
+    <div class="modal fade photo-preview-modal" id="photoPreviewModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="fas fa-images me-2"></i>Vista Previa</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="photo-preview-container">
+                        <div class="photo-counter" id="photo-counter">1 de 1</div>
+                        <div class="photo-view">
+                            <div class="photo-loading" id="photo-loading">
+                                <div class="spinner-border text-light" role="status"><span class="visually-hidden">Cargando...</span></div>
+                                <span>Cargando foto...</span>
+                            </div>
+                            <img id="preview-photo" src="" alt="Vista previa" style="display: none;" loading="lazy" decoding="async">
+                        </div>
+                        <div class="photo-navigation">
+                            <button class="nav-btn" id="prev-photo"><i class="fas fa-chevron-left"></i></button>
+                            <button class="nav-btn" id="next-photo"><i class="fas fa-chevron-right"></i></button>
+                        </div>
+                        <div class="photo-thumbnails-container">
+                            <div class="photo-thumbnails" id="photo-thumbnails"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <div class="photo-actions">
+                        <button class="photo-action-btn" id="download-photo"><i class="fas fa-download me-2"></i>Descargar</button>
+                        <button class="photo-action-btn delete" id="delete-photo"><i class="fas fa-trash me-2"></i>Eliminar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script src="js/registro-pruebas-microbiologicas.js"></script>
+</body>
+</html>

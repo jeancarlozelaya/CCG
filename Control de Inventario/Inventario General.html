@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes - Inventario General</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <link rel="stylesheet" href="css/inventario-general.css">
+    <script src="../js/endpoints.js"></script>
+</head>
+<body>
+
+<div class="header">
+    Pisos Brillantes
+</div>
+
+<div class="main-tabs">
+    <button class="main-tab active" onclick="cambiarSeccion('inventario')" id="tab-inventario">
+        <i class="fas fa-boxes"></i> Inventario General
+    </button>
+    <button class="main-tab" onclick="cambiarSeccion('epp')" id="tab-epp">
+        <i class="fas fa-first-aid"></i> EPP + Botiquín
+    </button>
+    <button class="main-tab" onclick="cambiarSeccion('maquinas')" id="tab-maquinas">
+        <i class="fas fa-tools"></i> Inventario de Máquinas
+    </button>
+    <button class="main-tab" onclick="cambiarSeccion('quimicos')" id="tab-quimicos">
+        <i class="fas fa-flask"></i> Químicos & Aromas
+    </button>
+</div>
+
+<div class="container">
+    <div id="seccion-inventario" style="display: block;">
+        <div class="section-card">
+            <div class="section-header">
+                <h2><i class="fas fa-box-open"></i> Inventario de Productos</h2>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div class="stats-badge" id="statsBadgeGeneral">
+                        <i class="fas fa-chart-line"></i> <span id="labelStatsGeneral">Total productos:</span> <span id="totalProductosGeneral">0</span>
+                    </div>
+                    <button class="btn-pdf" onclick="descargarPDFInventarioActual()" title="Descargar PDF">
+                        <i class="fas fa-file-pdf"></i> PDF
+                    </button>
+                </div>
+            </div>
+            <div class="section-body">
+                <div class="sub-tabs">
+                    <button class="sub-tab active" onclick="cambiarSubSeccionInventario('bodega')" id="subtab-inv-bodega">
+                        <i class="fas fa-warehouse"></i> En Bodega
+                    </button>
+                    <button class="sub-tab" onclick="cambiarSubSeccionInventario('areas')" id="subtab-inv-areas">
+                        <i class="fas fa-map-marker-alt"></i> En Áreas
+                    </button>
+                </div>
+
+                <div id="inventario-bodega" style="display: block;">
+                    <div class="search-box">
+                        <input type="text" id="buscadorGeneral" placeholder="Buscar productos..." autocomplete="off">
+                    </div>
+                    <div id="productosContainer"></div>
+                </div>
+
+                <div id="inventario-areas" style="display: none;">
+                    <div class="search-box">
+                        <input type="text" id="buscadorAreas" placeholder="Filtrar por área o producto..." autocomplete="off">
+                    </div>
+                    <div id="areasContainer"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="seccion-epp" style="display: none;">
+        <div class="section-card">
+            <div class="section-header" style="background: linear-gradient(135deg, #6c3483, #9b59b6);">
+                <h2><i class="fas fa-first-aid"></i> EPP + Botiquín</h2>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div class="stats-badge">
+                        <i class="fas fa-chart-line"></i> Total productos: <span id="totalProductosEPP">0</span>
+                    </div>
+                    <button class="btn-pdf" onclick="descargarPDFEPP()" title="Descargar PDF">
+                        <i class="fas fa-file-pdf"></i> PDF
+                    </button>
+                </div>
+            </div>
+            <div class="section-body">
+                <div class="sub-tabs">
+                    <button class="sub-tab active" onclick="cambiarSubSeccionEPP('inventario')" id="subtab-epp-inventario">
+                        <i class="fas fa-boxes"></i> Inventario
+                    </button>
+                    <button class="sub-tab" onclick="cambiarSubSeccionEPP('historial')" id="subtab-epp-historial">
+                        <i class="fas fa-history"></i> Historial de Requisiciones
+                    </button>
+                </div>
+
+                <div id="epp-inventario" style="display: block;">
+                    <div class="search-box">
+                        <input type="text" id="buscadorEPP" placeholder="Buscar productos EPP...">
+                    </div>
+                    <div id="productosEPPContainer"></div>
+                </div>
+
+                <div id="epp-historial" style="display: none;">
+                    <div class="filtros-historial">
+                        <select id="filtroMesEPP"><option value="todos">Mes</option></select>
+                        <select id="filtroAnioEPP"><option value="todos">Año</option></select>
+                        <select id="filtroColaboradorEPP"><option value="todos">Colaborador</option></select>
+                        <input type="text" id="filtroTextoEPP" placeholder="Buscar producto o colaborador...">
+                    </div>
+                    <div class="quimicos-table-container" style="max-height: 520px;">
+                        <table class="quimicos-table" id="tablaHistorialEPP">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Colaborador</th>
+                                    <th>Total productos</th>
+                                    <th>Total unidades</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-end mt-3 fw-bold" style="text-align:right; margin-top:15px; font-weight:bold;">
+                        Total requisiciones: <span id="totalRegistrosEPP">0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="seccion-maquinas" style="display: none;">
+        <div class="section-card">
+            <div class="section-header" style="background: linear-gradient(135deg, #16a085, #1abc9c);">
+                <h2><i class="fas fa-tools"></i> Inventario de Máquinas</h2>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div class="stats-badge">
+                        <i class="fas fa-chart-line"></i> Total máquinas: <span id="totalMaquinas">0</span>
+                    </div>
+                    <button class="btn-pdf" onclick="descargarPDFMaquinas()" title="Descargar PDF">
+                        <i class="fas fa-file-pdf"></i> PDF
+                    </button>
+                </div>
+            </div>
+            <div class="section-body">
+                <div class="sub-tabs">
+                    <button class="sub-tab active" onclick="cambiarSubSeccionMaquinas('inventario')" id="subtab-maq-inventario">
+                        <i class="fas fa-boxes"></i> Inventario
+                    </button>
+                    <button class="sub-tab" onclick="cambiarSubSeccionMaquinas('historial')" id="subtab-maq-historial">
+                        <i class="fas fa-history"></i> Historial de Mantenimiento
+                    </button>
+                    <button class="sub-tab" onclick="cambiarSubSeccionMaquinas('fallas')" id="subtab-maq-fallas">
+                        <i class="fas fa-exclamation-triangle"></i> Historial de Fallas
+                    </button>
+                </div>
+
+                <div id="maquinas-inventario" style="display: block;">
+                    <div class="search-box">
+                        <input type="text" id="buscadorMaquinas" placeholder="Buscar máquinas...">
+                    </div>
+                    <div id="maquinasContainer"></div>
+                </div>
+
+                <div id="maquinas-historial" style="display: none;">
+                    <div class="filtros-historial">
+                        <select id="filtroMesMant"><option value="todos">Mes</option></select>
+                        <select id="filtroAnioMant"><option value="todos">Año</option></select>
+                        <select id="filtroTipoMant">
+                            <option value="todos">Tipo</option>
+                            <option value="preventivo">Preventivo</option>
+                            <option value="correctivo">Correctivo</option>
+                        </select>
+                        <input type="text" id="filtroTextoMant" placeholder="Buscar máquina, responsable u observaciones...">
+                    </div>
+                    <div class="quimicos-table-container" style="max-height: 500px;">
+                        <table class="quimicos-table" id="tablaHistorialMant">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Responsable</th>
+                                    <th>Máquina</th>
+                                    <th>Preventivo</th>
+                                    <th>Correctivo</th>
+                                    <th>Observaciones</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-end mt-3 fw-bold" style="text-align:right; margin-top:15px; font-weight:bold;">
+                        Total registros: <span id="totalRegistrosMant">0</span>
+                    </div>
+                </div>
+
+                <!-- Historial de Fallas (idéntico a Revisión & Mantenimiento de Máquinas) -->
+                <div id="maquinas-fallas" style="display: none;">
+                    <div class="filtros-historial filtros-fallas-2col">
+                        <input type="text" id="filtroTextoFallas" placeholder="Buscar equipo, falla, colaborador...">
+                        <select id="filtroCategoriaFallas"><option value="todos">Toda categoría</option></select>
+                    </div>
+                    <div class="quimicos-table-container" style="max-height: 500px;">
+                        <table class="quimicos-table" id="tablaHistorialFallas">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Equipo</th>
+                                    <th>Falla</th>
+                                    <th>Descripción</th>
+                                    <th>Reportado por</th>
+                                    <th>Área</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-end mt-3 fw-bold" style="text-align:right; margin-top:15px; font-weight:bold;">
+                        Total fallas: <span id="totalRegistrosFallas">0</span>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <div id="seccion-quimicos" style="display: none;">
+        <div class="section-card">
+            <div class="section-header" style="background: linear-gradient(135deg, #e67e22, #f39c12);">
+                <h2><i class="fas fa-flask"></i> Químicos & Aromas</h2>
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                    <div class="stats-badge">
+                        <i class="fas fa-chart-line"></i> Total: <span id="totalQuimicos">0</span> unidades
+                    </div>
+                    <button class="btn-pdf" onclick="descargarPDFQuimicos()" title="Descargar PDF">
+                        <i class="fas fa-file-pdf"></i> PDF
+                    </button>
+                </div>
+            </div>
+            <div class="section-body">
+                <div class="sub-tabs">
+                    <button class="sub-tab active" onclick="cambiarSubSeccionQuimicos('inventario')" id="subtab-inventario">
+                        <i class="fas fa-boxes"></i> Inventario
+                    </button>
+                    <button class="sub-tab" onclick="cambiarSubSeccionQuimicos('historial')" id="subtab-historial">
+                        <i class="fas fa-history"></i> Historial de Entradas / Salidas
+                    </button>
+                </div>
+
+                <div id="quimicos-inventario" style="display: block;">
+                    <div class="search-box">
+                        <input type="text" id="buscadorQuimicos" placeholder="Buscar productos químicos...">
+                    </div>
+                    <div id="quimicosContainer"></div>
+                </div>
+
+                <div id="quimicos-historial" style="display: none;">
+                    <div class="filtros-historial">
+                        <select id="filtroTipoHistorial">
+                            <option value="todos">Todos</option>
+                            <option value="entrada">Entradas</option>
+                            <option value="salida">Salidas</option>
+                        </select>
+                        <select id="filtroMesHistorial"><option value="todos">Mes</option></select>
+                        <select id="filtroAnioHistorial"><option value="todos">Año</option></select>
+                        <input type="text" id="filtroProductoHistorial" placeholder="Buscar producto...">
+                    </div>
+                    <div class="quimicos-table-container" style="max-height: 500px;">
+                        <table class="quimicos-table" id="tablaHistorialQuimicos">
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Tipo</th>
+                                    <th>Producto</th>
+                                    <th>Vence</th>
+                                    <th>Cantidad</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="text-end mt-3 fw-bold">
+                        Total: <span id="totalCantidadHistorial">0</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="overlay">
+    <div class="overlay-content">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <p>Por favor espera un momento...</p>
+        </div>
+    </div>
+</div>
+
+<script src="js/inventario-general.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Pisos Brillantes - Registro de Trazabilidad & Volumen de Residuos</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/trazabilidad-residuos.css">
+    <script src="../../js/endpoints.js"></script>
+</head>
+<body>
+    <div class="header">Pisos Brillantes</div>
+    
+    <div class="form-container">
+        <h1>Registro de Trazabilidad & Volumen de Residuos</h1>
+
+        <div class="info-message">
+            <i class="fas fa-info-circle"></i> Selecciona el mes y año para generar un reporte detallado de los residuos registrados.
+        </div>
+
+        <form id="formulario-reporte">
+            <div class="question-container">
+                <label for="mes"><strong>Mes:</strong></label>
+                <select id="mes" name="mes">
+                    <option value="01">Enero</option>
+                    <option value="02">Febrero</option>
+                    <option value="03">Marzo</option>
+                    <option value="04">Abril</option>
+                    <option value="05">Mayo</option>
+                    <option value="06">Junio</option>
+                    <option value="07">Julio</option>
+                    <option value="08">Agosto</option>
+                    <option value="09">Septiembre</option>
+                    <option value="10">Octubre</option>
+                    <option value="11">Noviembre</option>
+                    <option value="12">Diciembre</option>
+                </select>
+            </div>
+
+            <div class="question-container">
+                <label for="anio"><strong>Año:</strong></label>
+                <input type="number" id="anio" name="anio" min="2020" max="2030" placeholder="Ingrese el año">
+            </div>
+
+            <div class="question-container">
+                <div class="unidad-selector">
+                    <label><i class="fas fa-weight-scale"></i> <strong>Unidad de medida:</strong></label>
+                    <div class="toggle-group">
+                        <button type="button" class="toggle-btn active" id="btn-libras" onclick="cambiarUnidad('lbs')">
+                            <i class="fas fa-weight-hanging"></i> Libras (lbs)
+                        </button>
+                        <button type="button" class="toggle-btn" id="btn-kilogramos" onclick="cambiarUnidad('kg')">
+                            <i class="fas fa-weight-scale"></i> Kilogramos (kg)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="button-container">
+                <button type="button" id="filtrar" disabled onclick="filtrarDatos()">Filtrar Datos</button>
+                <button type="button" id="generar-pdf" disabled onclick="generarPDF()">Generar PDF</button>
+            </div>
+        </form>
+
+        <div class="resultados-container" id="resultados-container">
+            <h2>Resultados</h2>
+
+            <div class="result-tabs-header">
+                <button class="result-tab-button active" id="tab-ingresos" onclick="cambiarResultTab('ingresos')">
+                    <i class="fas fa-arrow-down"></i>
+                    <span>Ingresos</span>
+                </button>
+                <button class="result-tab-button" id="tab-devoluciones" onclick="cambiarResultTab('devoluciones')">
+                    <i class="fas fa-arrow-up"></i>
+                    <span>Devoluciones</span>
+                </button>
+            </div>
+
+            <div class="result-tab-content active" id="tab-content-ingresos">
+                <div class="search-container" id="search-container" style="display: none;">
+                    <label for="search-input">Buscar en resultados:</label>
+                    <input type="text" id="search-input" placeholder="Filtrar por edificio, tipo, clasificación, estado..." autocomplete="off">
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="resultados-table" id="tabla-resultados">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Edificio</th>
+                                <th>Tipo Residuo</th>
+                                <th id="th-cantidad">Cantidad (Lbs)</th>
+                                <th>Clasificación</th>
+                                <th>Estado Físico</th>
+                                <th>Responsable</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpo-tabla">
+                        </tbody>
+                    </table>
+                </div>
+                <div class="scroll-indicator">
+                    <i class="fas fa-arrows-alt-h"></i> Desliza horizontalmente para ver más información
+                    <br>
+                    <i class="fas fa-arrows-alt-v"></i> Desliza verticalmente para ver más registros
+                </div>
+            </div>
+
+            <div class="result-tab-content" id="tab-content-devoluciones">
+                <div class="search-container" id="search-devolucion-container" style="display: none;">
+                    <label for="search-devolucion">Buscar en devoluciones:</label>
+                    <input type="text" id="search-devolucion" placeholder="Filtrar por tipo, destino, responsable..." autocomplete="off">
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="resultados-table" id="tabla-devoluciones">
+                        <thead>
+                            <tr>
+                                <th>Fecha</th>
+                                <th>Tipo Residuo</th>
+                                <th id="th-cantidad-devolucion">Cantidad (Lbs)</th>
+                                <th>Clasificación</th>
+                                <th>Estado Físico</th>
+                                <th>Destino</th>
+                                <th>Responsable</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpo-tabla-devoluciones">
+                        </tbody>
+                    </table>
+                </div>
+                <div class="scroll-indicator">
+                    <i class="fas fa-arrows-alt-h"></i> Desliza horizontalmente para ver más información
+                    <br>
+                    <i class="fas fa-arrows-alt-v"></i> Desliza verticalmente para ver más registros
+                </div>
+            </div>
+
+            <h3 id="totales-titulo">Totales por Tipo de Residuo</h3>
+            <table class="totales-vertical-table" id="tabla-totales">
+                <thead>
+                    <tr>
+                        <th>Tipo de Residuo</th>
+                        <th id="th-total-ingresos">Ingresos - Cantidad Total (Lbs)</th>
+                        <th id="th-total-devoluciones">Devoluciones - Cantidad Total (Lbs)</th>
+                        <th id="th-total-diferencia">Cantidad Total (Lbs)</th>
+                    </tr>
+                </thead>
+                <tbody id="cuerpo-totales">
+                </tbody>
+            </table>
+
+            <div id="recoleccion-container" style="margin-top: 40px; display: none;">
+                <h3>Registros de Recolección</h3>
+                
+                <div class="search-container" id="search-recoleccion-container" style="display: none;">
+                    <label for="search-recoleccion">Buscar en recolección:</label>
+                    <input type="text" id="search-recoleccion" placeholder="Filtrar por tipo de residuo, destino, responsable..." autocomplete="off">
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="resultados-table" id="tabla-recoleccion">
+                        <thead>
+                            <tr>
+                                <th>Fecha Salida</th>
+                                <th>Tipos de Residuo</th>
+                                <th>Destino</th>
+                                <th>Responsable</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cuerpo-tabla-recoleccion">
+                        </tbody>
+                    </table>
+                </div>
+                <div class="scroll-indicator">
+                    <i class="fas fa-arrows-alt-h"></i> Desliza horizontalmente para ver más información
+                    <br>
+                    <i class="fas fa-arrows-alt-v"></i> Desliza verticalmente para ver más registros
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor espera un momento...</h4>
+            <p id="loading-detail"></p>
+        </div>
+    </div>
+
+    <script src="js/trazabilidad-residuos.js"></script>
+</body>
+</html>

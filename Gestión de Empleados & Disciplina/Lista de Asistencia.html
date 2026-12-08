@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../Imágenes/Icono.png">
+    <link rel="icon" href="../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../manifest.json">
+    <script src="../js/auth-config.js"></script>
+    <script src="../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Lista de Asistencia</title>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="../js/endpoints.js"></script>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --secondary-color: #3498db;
+            --accent-color: #e74c3c;
+            --success-color: #2ecc71;
+            --light-color: #ecf0f1;
+            --dark-color: #34495e;
+            --text-color: #333;
+            --border-color: #ddd;
+            --shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+            --transition: all 0.25s ease;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f5f7fa;
+            color: var(--text-color);
+            line-height: 1.6;
+        }
+
+        .header {
+            background: linear-gradient(135deg, var(--primary-color), var(--dark-color));
+            color: white;
+            text-align: center;
+            padding: 20px 0;
+            font-size: 1.5rem;
+            font-weight: bold;
+            box-shadow: var(--shadow);
+            margin-bottom: 30px;
+            letter-spacing: 0.5px;
+        }
+
+        .form-container {
+            max-width: 820px;
+            margin: 0 auto 40px;
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+        }
+
+        h1 {
+            text-align: center;
+            color: var(--primary-color);
+            margin: 0 0 8px 0;
+            font-size: 1.75rem;
+            position: relative;
+            padding-bottom: 12px;
+        }
+
+        h1::after {
+            content: '';
+            display: block;
+            width: 80px;
+            height: 4px;
+            background: var(--secondary-color);
+            margin: 10px auto 0;
+            border-radius: 2px;
+        }
+
+        .form-subtitle {
+            text-align: center;
+            color: #6c757d;
+            font-size: 0.94rem;
+            margin: 0 0 24px 0;
+        }
+
+        .question-container {
+            background-color: #f9fafc;
+            border: 1px solid #e1e8ed;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            transition: var(--transition);
+        }
+
+        .section-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+
+        .section-heading h2 {
+            margin: 0;
+            font-size: 1.05rem;
+            color: var(--primary-color);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .section-heading h2 i {
+            color: var(--secondary-color);
+        }
+
+        .fields-grid {
+            display: grid;
+            grid-template-columns: 1fr 2fr;
+            gap: 14px;
+        }
+
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .field-group label {
+            font-weight: 600;
+            font-size: 0.9rem;
+            color: var(--primary-color);
+        }
+
+        .field-group input[type="date"],
+        .field-group input[type="text"] {
+            width: 100%;
+            padding: 11px 13px;
+            border: 1.5px solid #d5dde5;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            font-family: inherit;
+            background: #fff;
+            color: var(--text-color);
+            transition: var(--transition);
+        }
+
+        .field-group input:focus {
+            outline: none;
+            border-color: var(--secondary-color);
+            box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.16);
+        }
+
+        .field-hint {
+            font-size: 0.8rem;
+            color: #7f8c8d;
+            margin-top: 6px;
+        }
+
+        /* Selector de modo: Todos vs Específicos */
+        .mode-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+
+        .mode-option {
+            position: relative;
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 14px 16px;
+            border: 2px solid #dce3ea;
+            border-radius: 10px;
+            background: #ffffff;
+            cursor: pointer;
+            transition: var(--transition);
+        }
+
+        .mode-option:hover {
+            border-color: var(--secondary-color);
+        }
+
+        .mode-option.active {
+            border-color: var(--secondary-color);
+            background: #eef7ff;
+            box-shadow: 0 3px 10px rgba(52, 152, 219, 0.14);
+        }
+
+        .mode-option input[type="radio"] {
+            margin-top: 4px;
+            accent-color: var(--secondary-color);
+            width: 17px;
+            height: 17px;
+            flex-shrink: 0;
+            cursor: pointer;
+        }
+
+        .mode-option-body {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .mode-option-title {
+            font-weight: 700;
+            font-size: 0.95rem;
+            color: var(--primary-color);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .mode-option-desc {
+            font-size: 0.82rem;
+            color: #6c757d;
+            margin-top: 3px;
+            line-height: 1.35;
+        }
+
+        .btn-sync-inline {
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: var(--primary-color);
+            border-radius: 8px;
+            padding: 6px 12px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: var(--transition);
+        }
+
+        .btn-sync-inline:hover:not(:disabled) {
+            border-color: var(--secondary-color);
+            color: var(--secondary-color);
+        }
+
+        .btn-sync-inline:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        /* Panel de selección específica */
+        .specific-panel {
+            display: none;
+            margin-top: 16px;
+            padding-top: 16px;
+            border-top: 1px dashed #d5dde5;
+        }
+
+        .specific-panel.visible {
+            display: block;
+        }
+
+        .toolbar-seleccion {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+        }
+
+        .search-wrap {
+            position: relative;
+            flex: 1;
+            min-width: 200px;
+        }
+
+        .search-wrap i {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #94a3b8;
+            font-size: 0.9rem;
+        }
+
+        .search-wrap input {
+            width: 100%;
+            padding: 10px 12px 10px 36px;
+            border: 1.5px solid #d5dde5;
+            border-radius: 8px;
+            font-size: 0.92rem;
+            font-family: inherit;
+            background: #fff;
+        }
+
+        .search-wrap input:focus {
+            outline: none;
+            border-color: var(--secondary-color);
+            box-shadow: 0 0 0 3px rgba(52, 152, 219, 0.16);
+        }
+
+        .bulk-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .btn-mini {
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: var(--primary-color);
+            padding: 7px 11px;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            transition: var(--transition);
+        }
+
+        .btn-mini:hover {
+            border-color: var(--secondary-color);
+            color: var(--secondary-color);
+        }
+
+        .badge-count {
+            background: var(--secondary-color);
+            color: #fff;
+            font-size: 0.78rem;
+            font-weight: 700;
+            padding: 5px 11px;
+            border-radius: 20px;
+            white-space: nowrap;
+        }
+
+        .lista-colaboradores {
+            max-height: 290px;
+            overflow-y: auto;
+            border: 1px solid #dce3ea;
+            border-radius: 10px;
+            background: #ffffff;
+        }
+
+        .colab-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            border-bottom: 1px solid #edf2f7;
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+
+        .colab-item:last-child {
+            border-bottom: none;
+        }
+
+        .colab-item:hover {
+            background: #f4f8fc;
+        }
+
+        .colab-item.selected {
+            background: #ebf5ff;
+        }
+
+        .colab-item input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--secondary-color);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .colab-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .colab-nombre {
+            font-weight: 600;
+            font-size: 0.92rem;
+            color: var(--primary-color);
+            word-break: break-word;
+        }
+
+        .colab-identidad {
+            font-size: 0.78rem;
+            color: #6c757d;
+        }
+
+        .empty-list {
+            text-align: center;
+            padding: 26px 14px;
+            color: #7f8c8d;
+            font-size: 0.9rem;
+        }
+
+        /* Sección para agregar persona manual */
+        .manual-box {
+            margin-top: 14px;
+            padding: 14px;
+            border-radius: 10px;
+            background: #ffffff;
+            border: 1px dashed #cbd5e1;
+        }
+
+        .manual-box-title {
+            font-size: 0.86rem;
+            font-weight: 700;
+            color: var(--primary-color);
+            margin: 0 0 10px 0;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .manual-row {
+            display: grid;
+            grid-template-columns: 1.5fr 1fr auto;
+            gap: 8px;
+        }
+
+        .manual-row input {
+            padding: 9px 11px;
+            border: 1.5px solid #d5dde5;
+            border-radius: 8px;
+            font-size: 0.88rem;
+            font-family: inherit;
+        }
+
+        .btn-add-manual {
+            background: var(--secondary-color);
+            color: #fff;
+            border: none;
+            border-radius: 8px;
+            padding: 0 14px;
+            font-size: 0.86rem;
+            font-weight: 600;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            white-space: nowrap;
+            transition: var(--transition);
+        }
+
+        .btn-add-manual:hover {
+            background: #2579b8;
+        }
+
+        .manual-list {
+            margin-top: 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .manual-chip {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 12px;
+            border-radius: 8px;
+            background: #fef9e7;
+            border: 1px solid #f7dc6f;
+            font-size: 0.86rem;
+        }
+
+        .manual-chip-name {
+            font-weight: 600;
+            color: #7d6608;
+        }
+
+        .manual-chip-id {
+            font-size: 0.78rem;
+            color: #9a7d0a;
+            margin-left: 6px;
+        }
+
+        .btn-remove-manual {
+            background: none;
+            border: none;
+            color: #e74c3c;
+            cursor: pointer;
+            font-size: 0.95rem;
+            padding: 2px 6px;
+            border-radius: 6px;
+        }
+
+        .btn-remove-manual:hover {
+            background: rgba(231, 76, 60, 0.12);
+        }
+
+        .summary-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 12px 16px;
+            background: #eef7ff;
+            border: 1px solid #cde4fa;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 0.9rem;
+            color: var(--primary-color);
+            flex-wrap: wrap;
+        }
+
+        .summary-bar strong {
+            color: #1f6fa8;
+        }
+
+        .button-container {
+            display: flex;
+            justify-content: center;
+            margin-top: 8px;
+        }
+
+        .btn-submit {
+            background: linear-gradient(135deg, #2ecc71, #27ae60);
+            color: white;
+            border: none;
+            padding: 14px 32px;
+            border-radius: 10px;
+            font-size: 1.02rem;
+            font-weight: 700;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            box-shadow: 0 4px 12px rgba(46, 204, 113, 0.3);
+            transition: var(--transition);
+            min-width: 240px;
+        }
+
+        .btn-submit:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 16px rgba(46, 204, 113, 0.4);
+        }
+
+        .btn-submit:disabled {
+            background: #bdc3c7;
+            box-shadow: none;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        /* Modo oscuro específico de esta página */
+        body.modo-oscuro .form-subtitle,
+        body.modo-oscuro .field-hint,
+        body.modo-oscuro .mode-option-desc,
+        body.modo-oscuro .colab-identidad,
+        body.modo-oscuro .empty-list {
+            color: #94a3b8 !important;
+        }
+
+        body.modo-oscuro .mode-option,
+        body.modo-oscuro .lista-colaboradores,
+        body.modo-oscuro .manual-box,
+        body.modo-oscuro .btn-sync-inline,
+        body.modo-oscuro .btn-mini {
+            background-color: #1e293b !important;
+            border-color: #334155 !important;
+            color: #e2e8f0 !important;
+        }
+
+        body.modo-oscuro .mode-option.active {
+            background-color: #1e3a5f !important;
+            border-color: #60a5fa !important;
+        }
+
+        body.modo-oscuro .mode-option-title,
+        body.modo-oscuro .colab-nombre,
+        body.modo-oscuro .manual-box-title {
+            color: #f1f5f9 !important;
+        }
+
+        body.modo-oscuro .colab-item {
+            border-bottom-color: #334155 !important;
+        }
+
+        body.modo-oscuro .colab-item:hover {
+            background-color: #253449 !important;
+        }
+
+        body.modo-oscuro .colab-item.selected {
+            background-color: #1e3a5f !important;
+        }
+
+        body.modo-oscuro .summary-bar {
+            background-color: #162a45 !important;
+            border-color: #334155 !important;
+            color: #e2e8f0 !important;
+        }
+
+        body.modo-oscuro .summary-bar strong {
+            color: #93c5fd !important;
+        }
+
+        body.modo-oscuro .manual-chip {
+            background-color: rgba(245, 158, 11, 0.14) !important;
+            border-color: rgba(245, 158, 11, 0.45) !important;
+        }
+
+        body.modo-oscuro .manual-chip-name,
+        body.modo-oscuro .manual-chip-id {
+            color: #fde68a !important;
+        }
+
+        @media (max-width: 680px) {
+            .form-container {
+                margin: 0 12px 30px;
+                padding: 20px 16px;
+            }
+            .fields-grid,
+            .mode-grid,
+            .manual-row {
+                grid-template-columns: 1fr;
+            }
+            .btn-add-manual {
+                padding: 10px 14px;
+                justify-content: center;
+            }
+            .btn-submit {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">Pisos Brillantes</div>
+
+    <div class="form-container">
+        <h1>Lista de Asistencia</h1>
+        <p class="form-subtitle">Genera el formato de capacitaciones en PDF con espacio de firma y turno (A / B).</p>
+
+        <form id="formAsistencia" onsubmit="return false;">
+            <!-- Datos opcionales del encabezado del PDF -->
+            <div class="question-container">
+                <div class="section-heading">
+                    <h2><i class="fas fa-file-signature"></i> Datos del Encabezado (Opcional)</h2>
+                </div>
+                <div class="fields-grid">
+                    <div class="field-group">
+                        <label for="fechaFormato">Fecha:</label>
+                        <input type="date" id="fechaFormato" name="fechaFormato">
+                    </div>
+                    <div class="field-group">
+                        <label for="temaFormato">Tema de la Capacitación:</label>
+                        <input type="text" id="temaFormato" name="temaFormato" placeholder="Dejar vacío para llenar a mano en el impreso">
+                    </div>
+                </div>
+                <div class="field-hint">Si dejas estos campos vacíos, el PDF mostrará las líneas en blanco para llenarlos manualmente.</div>
+            </div>
+
+            <!-- Selección de colaboradores -->
+            <div class="question-container">
+                <div class="section-heading">
+                    <h2><i class="fas fa-users"></i> Colaboradores a Incluir</h2>
+                    <button type="button" class="btn-sync-inline" id="btnRefrescarLista" title="Actualizar lista de colaboradores desde el servidor">
+                        <i class="fas fa-sync-alt"></i> Actualizar lista
+                    </button>
+                </div>
+
+                <div class="mode-grid">
+                    <label class="mode-option active" id="optTodos">
+                        <input type="radio" name="modoSeleccion" value="todos" checked>
+                        <div class="mode-option-body">
+                            <div class="mode-option-title">
+                                <i class="fas fa-users"></i> Todos los activos
+                            </div>
+                            <div class="mode-option-desc">
+                                Incluye automáticamente a todos los colaboradores activos en orden alfabético.
+                            </div>
+                        </div>
+                    </label>
+
+                    <label class="mode-option" id="optEspecificos">
+                        <input type="radio" name="modoSeleccion" value="especificos">
+                        <div class="mode-option-body">
+                            <div class="mode-option-title">
+                                <i class="fas fa-user-check"></i> Seleccionar personas
+                            </div>
+                            <div class="mode-option-desc">
+                                Elige colaboradores específicos de la lista o agrega participantes manualmente.
+                            </div>
+                        </div>
+                    </label>
+                </div>
+
+                <!-- Panel visible solo al elegir "Seleccionar personas" -->
+                <div class="specific-panel" id="panelEspecificos">
+                    <div class="toolbar-seleccion">
+                        <div class="search-wrap">
+                            <i class="fas fa-search"></i>
+                            <input type="text" id="buscadorColaboradores" placeholder="Buscar por nombre o identidad..." autocomplete="off">
+                        </div>
+                        <div class="bulk-actions">
+                            <button type="button" class="btn-mini" id="btnSeleccionarTodos">
+                                <i class="fas fa-check-double"></i> Todos
+                            </button>
+                            <button type="button" class="btn-mini" id="btnLimpiarSeleccion">
+                                <i class="fas fa-times"></i> Ninguno
+                            </button>
+                            <span class="badge-count" id="badgeSeleccionados">0 seleccionados</span>
+                        </div>
+                    </div>
+
+                    <div class="lista-colaboradores" id="listaColaboradores">
+                        <div class="empty-list">Cargando colaboradores...</div>
+                    </div>
+
+                    <div class="manual-box">
+                        <div class="manual-box-title">
+                            <i class="fas fa-user-plus"></i> Agregar persona manualmente (opcional)
+                        </div>
+                        <div class="manual-row">
+                            <input type="text" id="manualNombre" placeholder="Nombre completo" autocomplete="off">
+                            <input type="text" id="manualIdentidad" placeholder="Identidad (opcional)" autocomplete="off">
+                            <button type="button" class="btn-add-manual" id="btnAgregarManual">
+                                <i class="fas fa-plus"></i> Agregar
+                            </button>
+                        </div>
+                        <div class="manual-list" id="listaManuales"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="summary-bar" id="resumenSeleccion">
+                <span><i class="fas fa-clipboard-check"></i> Se incluirán <strong id="totalIncluir">0</strong> colaboradores en el formato PDF.</span>
+                <span id="estadoLista" style="font-size: 0.82rem; opacity: 0.85;"></span>
+            </div>
+
+            <div class="button-container">
+                <button type="button" id="btnGenerarPDF" class="btn-submit" disabled>
+                    <i class="fas fa-file-pdf"></i> Descargar Lista de Asistencia
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        const SCRIPT_URL_OBTENER = window.PIBRISA_ENDPOINTS.EMPLEADOS_OBTENER;
+
+        let colaboradoresActivos = [];
+        const seleccionadosSet = new Set();
+        let personasManuales = [];
+        let modoActual = 'todos';
+
+        function escapeHtmlSafe(str) {
+            if (window.PibrisaSec && typeof window.PibrisaSec.escapeHtml === 'function') {
+                return window.PibrisaSec.escapeHtml(str);
+            }
+            return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        function claveColaborador(col) {
+            return (col.identidad && String(col.identidad).trim()) || String(col.nombre || '').trim().toUpperCase();
+        }
+
+        function aplicarListaActivos(lista, etiquetaEstado) {
+            const ordenados = (Array.isArray(lista) ? lista : [])
+                .filter(c => c && c.nombre)
+                .slice()
+                .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+
+            colaboradoresActivos = ordenados;
+            if (etiquetaEstado) {
+                $('#estadoLista').text(etiquetaEstado);
+            }
+            renderizarListaColaboradores();
+            actualizarResumen();
+        }
+
+        async function cargarColaboradores(forzar = false) {
+            const $btn = $('#btnRefrescarLista');
+            if (forzar) {
+                $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> Actualizando...');
+            }
+
+            try {
+                if (window.PibrisaEmployees && typeof window.PibrisaEmployees.loadActivos === 'function') {
+                    await window.PibrisaEmployees.loadActivos({
+                        url: SCRIPT_URL_OBTENER,
+                        forceRefresh: forzar,
+                        onUpdate: (res) => {
+                            const total = (res && res.activos) ? res.activos.length : 0;
+                            const txt = total > 0 ? `${total} activos disponibles` : '';
+                            aplicarListaActivos(res.activos, txt);
+                        }
+                    });
+                } else {
+                    const data = await $.get(SCRIPT_URL_OBTENER + '?t=' + Date.now());
+                    if (data && data.activos) {
+                        aplicarListaActivos(data.activos, `${data.activos.length} activos disponibles`);
+                    }
+                }
+                if (forzar && typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Lista actualizada',
+                        text: `Se cargaron ${colaboradoresActivos.length} colaboradores activos.`,
+                        toast: true,
+                        position: 'top-end',
+                        showConfirmButton: false,
+                        timer: 2000
+                    });
+                }
+            } catch (err) {
+                console.error('Error al cargar colaboradores:', err);
+                if (colaboradoresActivos.length === 0) {
+                    $('#listaColaboradores').html('<div class="empty-list">No se pudo cargar la lista de colaboradores. Verifica tu conexión e intenta actualizar.</div>');
+                    if (forzar) {
+                        Swal.fire('Error', 'No se pudo actualizar la lista de colaboradores.', 'error');
+                    }
+                }
+            } finally {
+                $btn.prop('disabled', false).html('<i class="fas fa-sync-alt"></i> Actualizar lista');
+            }
+        }
+
+        function renderizarListaColaboradores() {
+            const $lista = $('#listaColaboradores');
+            const filtro = ($('#buscadorColaboradores').val() || '').trim().toLowerCase();
+
+            if (colaboradoresActivos.length === 0) {
+                $lista.html('<div class="empty-list">No hay colaboradores cargados todavía.</div>');
+                return;
+            }
+
+            const filtrados = colaboradoresActivos.filter(col => {
+                if (!filtro) return true;
+                const nombre = String(col.nombre || '').toLowerCase();
+                const id = String(col.identidad || '').toLowerCase();
+                return nombre.includes(filtro) || id.includes(filtro);
+            });
+
+            if (filtrados.length === 0) {
+                $lista.html('<div class="empty-list">No se encontraron colaboradores con ese filtro.</div>');
+                return;
+            }
+
+            const html = filtrados.map(col => {
+                const key = claveColaborador(col);
+                const checked = seleccionadosSet.has(key);
+                return `
+                    <label class="colab-item ${checked ? 'selected' : ''}" data-key="${escapeHtmlSafe(key)}">
+                        <input type="checkbox" class="check-colab" value="${escapeHtmlSafe(key)}" ${checked ? 'checked' : ''}>
+                        <div class="colab-info">
+                            <div class="colab-nombre">${escapeHtmlSafe(col.nombre)}</div>
+                            ${col.identidad ? `<div class="colab-identidad"><i class="fas fa-id-card"></i> ${escapeHtmlSafe(col.identidad)}</div>` : ''}
+                        </div>
+                    </label>`;
+            }).join('');
+
+            $lista.html(html);
+        }
+
+        function renderizarManuales() {
+            const $cont = $('#listaManuales');
+            if (personasManuales.length === 0) {
+                $cont.empty();
+                return;
+            }
+            $cont.html(personasManuales.map((p, idx) => `
+                <div class="manual-chip">
+                    <div>
+                        <span class="manual-chip-name">${escapeHtmlSafe(p.nombre)}</span>
+                        ${p.identidad ? `<span class="manual-chip-id">(${escapeHtmlSafe(p.identidad)})</span>` : ''}
+                    </div>
+                    <button type="button" class="btn-remove-manual" data-idx="${idx}" title="Quitar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            `).join(''));
+        }
+
+        function obtenerColaboradoresSeleccionados() {
+            if (modoActual === 'todos') {
+                return colaboradoresActivos.slice();
+            }
+            const elegidos = colaboradoresActivos.filter(col => seleccionadosSet.has(claveColaborador(col)));
+            const combinados = elegidos.concat(personasManuales);
+            combinados.sort((a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es'));
+            return combinados;
+        }
+
+        function actualizarResumen() {
+            const listaFinal = obtenerColaboradoresSeleccionados();
+            const n = listaFinal.length;
+            $('#totalIncluir').text(n);
+            const totalEspecificos = seleccionadosSet.size + personasManuales.length;
+            $('#badgeSeleccionados').text(`${totalEspecificos} ${totalEspecificos === 1 ? 'seleccionado' : 'seleccionados'}`);
+            $('#btnGenerarPDF').prop('disabled', n === 0);
+        }
+
+        function formatearFechaCorta(isoDate) {
+            if (!isoDate) return '';
+            const parts = String(isoDate).split('-');
+            if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+            return isoDate;
+        }
+
+        function generarPDFConFirma(colaboradores, opciones = {}) {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+
+            const pageWidth = doc.internal.pageSize.getWidth();
+            const pageHeight = doc.internal.pageSize.getHeight();
+            const marginLeft = 10;
+            const marginRight = 10;
+            const marginTop = 15;
+            const marginBottom = 20;
+
+            const usableWidth = pageWidth - marginLeft - marginRight;
+
+            const colWidths = {
+                num: 8,
+                nombreCompleto: 75,
+                identidad: 35,
+                firma: 60,
+                turno: 30
+            };
+
+            const totalWidth = Object.values(colWidths).reduce((a, b) => a + b, 0);
+
+            if (totalWidth > usableWidth) {
+                const factor = usableWidth / totalWidth;
+                for (let key in colWidths) {
+                    colWidths[key] = Math.floor(colWidths[key] * factor);
+                }
+            }
+
+            const rowHeight = 12;
+            const fechaTexto = formatearFechaCorta(opciones.fecha || '');
+            const temaTexto = String(opciones.tema || '').trim();
+
+            function addPageHeader(pageNum, totalPages, isFirstPage = false) {
+                if (isFirstPage) {
+                    doc.setFontSize(16);
+                    doc.setFont("helvetica", "bold");
+                    doc.text("LISTA DE ASISTENCIA", pageWidth / 2, 10, { align: "center" });
+
+                    doc.setFontSize(10);
+                    doc.setFont("helvetica", "normal");
+                    doc.setTextColor(0, 0, 0);
+                    doc.text("Fecha: ", marginLeft, 18);
+
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.2);
+                    const fechaLineStartX = marginLeft + 15;
+                    const fechaLineLength = 30;
+                    doc.line(fechaLineStartX, 18.5, fechaLineStartX + fechaLineLength, 18.5);
+                    if (fechaTexto) {
+                        doc.setFont("helvetica", "bold");
+                        doc.text(fechaTexto, fechaLineStartX + 2, 17.5);
+                        doc.setFont("helvetica", "normal");
+                    }
+
+                    doc.text("Tema: ", marginLeft + 60, 18);
+
+                    const temaLineStartX = marginLeft + 75;
+                    const temaLineLength = pageWidth - marginRight - temaLineStartX;
+                    doc.line(temaLineStartX, 18.5, temaLineStartX + temaLineLength, 18.5);
+                    if (temaTexto) {
+                        doc.setFont("helvetica", "bold");
+                        const temaRecortado = doc.splitTextToSize(temaTexto, temaLineLength - 2)[0] || temaTexto;
+                        doc.text(temaRecortado, temaLineStartX + 2, 17.5);
+                        doc.setFont("helvetica", "normal");
+                    }
+
+                    doc.setDrawColor(200, 200, 200);
+                    doc.line(marginLeft, 22, pageWidth - marginRight, 22);
+                } else {
+                    doc.setDrawColor(200, 200, 200);
+                    doc.line(marginLeft, 10, pageWidth - marginRight, 10);
+                }
+
+                const headers = ["#", "Nombre Completo", "Identidad", "Firma", "Turno"];
+                const colPositions = [];
+                let currentX = marginLeft;
+
+                const headerRectY = isFirstPage ? 24 : 12;
+                const headerTextY = isFirstPage ? 28 : 16;
+
+                doc.setFontSize(9);
+                doc.setFont("helvetica", "bold");
+                doc.setTextColor(255, 255, 255);
+
+                doc.setFillColor(44, 62, 80);
+                doc.rect(marginLeft, headerRectY, usableWidth, 6, 'F');
+
+                Object.keys(colWidths).forEach((key, index) => {
+                    const width = colWidths[key];
+                    doc.text(headers[index], currentX + width / 2, headerTextY, { align: "center" });
+
+                    if (index < Object.keys(colWidths).length - 1) {
+                        doc.setDrawColor(255, 255, 255);
+                        doc.line(currentX + width, headerRectY, currentX + width, headerRectY + 6);
+                    }
+
+                    colPositions.push(currentX);
+                    currentX += width;
+                });
+
+                doc.setTextColor(0, 0, 0);
+                doc.setFont("helvetica", "normal");
+
+                return { colPositions, headerY: headerRectY + 6 };
+            }
+
+            const firstPageHeaderHeight = 32;
+            const otherPageHeaderHeight = 18;
+            const rowsPerPageFirst = Math.floor((pageHeight - marginTop - firstPageHeaderHeight - marginBottom) / rowHeight);
+            const rowsPerPageOther = Math.floor((pageHeight - marginTop - otherPageHeaderHeight - marginBottom) / rowHeight);
+
+            const maxRowsPerPage = 20;
+            const actualRowsPerPageFirst = Math.min(rowsPerPageFirst, maxRowsPerPage);
+            const actualRowsPerPageOther = Math.min(rowsPerPageOther, maxRowsPerPage);
+
+            let totalPages = 0;
+            let remainingCollaborators = colaboradores.length;
+
+            if (remainingCollaborators > 0) {
+                totalPages = 1;
+                remainingCollaborators -= actualRowsPerPageFirst;
+                while (remainingCollaborators > 0) {
+                    totalPages++;
+                    remainingCollaborators -= actualRowsPerPageOther;
+                }
+            }
+
+            for (let page = 0; page < totalPages; page++) {
+                if (page > 0) doc.addPage();
+
+                const isFirstPage = page === 0;
+                const rowsPerPage = isFirstPage ? actualRowsPerPageFirst : actualRowsPerPageOther;
+
+                const headerResult = addPageHeader(page + 1, totalPages, isFirstPage);
+                const colPositions = headerResult.colPositions;
+                const startY = headerResult.headerY;
+
+                let adjustedStartIdx = page * rowsPerPage;
+                if (page > 0) {
+                    adjustedStartIdx = (actualRowsPerPageFirst) + ((page - 1) * actualRowsPerPageOther);
+                }
+
+                const endIdx = Math.min(adjustedStartIdx + rowsPerPage, colaboradores.length);
+                const pageColaboradores = colaboradores.slice(adjustedStartIdx, endIdx);
+
+                doc.setFontSize(9);
+
+                pageColaboradores.forEach((col, idx) => {
+                    const globalIdx = adjustedStartIdx + idx;
+                    const rowY = startY + (idx * rowHeight);
+
+                    if (idx % 2 === 0) {
+                        doc.setFillColor(245, 245, 245);
+                        doc.rect(marginLeft, rowY, usableWidth, rowHeight, 'F');
+                    }
+
+                    doc.text(String(globalIdx + 1), colPositions[0] + colWidths.num / 2, rowY + rowHeight / 2, { align: "center" });
+
+                    const nombreCompleto = col.nombre || "";
+                    doc.text(nombreCompleto, colPositions[1] + 2, rowY + rowHeight / 2);
+
+                    const identidad = col.identidad || "";
+                    doc.text(identidad, colPositions[2] + 2, rowY + rowHeight / 2);
+
+                    doc.setDrawColor(180, 180, 180);
+                    doc.setLineWidth(0.2);
+
+                    const firmaStartX = colPositions[3] + 5;
+                    const firmaEndX = colPositions[3] + colWidths.firma - 5;
+                    const firmaY = rowY + rowHeight - 3;
+
+                    const dashLength = 2;
+                    const gapLength = 1;
+                    let currentX = firmaStartX;
+
+                    while (currentX < firmaEndX) {
+                        doc.line(currentX, firmaY, Math.min(currentX + dashLength, firmaEndX), firmaY);
+                        currentX += dashLength + gapLength;
+                    }
+
+                    doc.setFontSize(8);
+                    const turnoX = colPositions[4] + 2;
+                    const turnoY = rowY + rowHeight / 2;
+
+                    doc.text("A", turnoX, turnoY);
+                    const squareASize = 5;
+                    const squareAX = turnoX + 4;
+                    const squareAY = turnoY - squareASize / 2;
+                    doc.setDrawColor(0, 0, 0);
+                    doc.setLineWidth(0.2);
+                    doc.rect(squareAX, squareAY, squareASize, squareASize);
+
+                    doc.text("B", turnoX + 15, turnoY);
+                    const squareBSize = 5;
+                    const squareBX = turnoX + 19;
+                    const squareBY = turnoY - squareBSize / 2;
+                    doc.rect(squareBX, squareBY, squareBSize, squareBSize);
+
+                    doc.setFontSize(9);
+
+                    doc.setDrawColor(220, 220, 220);
+                    doc.line(marginLeft, rowY + rowHeight, pageWidth - marginRight, rowY + rowHeight);
+                });
+
+                doc.setDrawColor(220, 220, 220);
+                let currentX = marginLeft;
+                Object.keys(colWidths).forEach((key, index) => {
+                    if (index < Object.keys(colWidths).length - 1) {
+                        currentX += colWidths[key];
+                        const startLineY = isFirstPage ? 32 : 18;
+                        const endLineY = startY + (pageColaboradores.length * rowHeight);
+                        doc.line(currentX, startLineY, currentX, endLineY);
+                    }
+                });
+
+                doc.setFontSize(8);
+                doc.setTextColor(100);
+                doc.text(`Página ${page + 1} de ${totalPages}`, pageWidth / 2, pageHeight - 5, { align: "center" });
+            }
+
+            doc.save('Formato_Capacitaciones.pdf');
+            Swal.fire({
+                icon: 'success',
+                title: 'Formato Generado',
+                text: `Se ha generado la Lista de Asistencia con ${colaboradores.length} ${colaboradores.length === 1 ? 'colaborador' : 'colaboradores'} en ${totalPages} ${totalPages === 1 ? 'página' : 'páginas'}.`,
+                timer: 3000
+            });
+        }
+
+        $(document).ready(function() {
+            $('input[name="modoSeleccion"]').on('change', function() {
+                modoActual = $(this).val();
+                $('#optTodos').toggleClass('active', modoActual === 'todos');
+                $('#optEspecificos').toggleClass('active', modoActual === 'especificos');
+                $('#panelEspecificos').toggleClass('visible', modoActual === 'especificos');
+                actualizarResumen();
+            });
+
+            $('#buscadorColaboradores').on('input', renderizarListaColaboradores);
+
+            $(document).on('change', '.check-colab', function() {
+                const key = $(this).val();
+                const checked = $(this).is(':checked');
+                if (checked) seleccionadosSet.add(key);
+                else seleccionadosSet.delete(key);
+                $(this).closest('.colab-item').toggleClass('selected', checked);
+                actualizarResumen();
+            });
+
+            $('#btnSeleccionarTodos').on('click', function() {
+                const filtro = ($('#buscadorColaboradores').val() || '').trim().toLowerCase();
+                colaboradoresActivos.forEach(col => {
+                    const match = !filtro
+                        || String(col.nombre || '').toLowerCase().includes(filtro)
+                        || String(col.identidad || '').toLowerCase().includes(filtro);
+                    if (match) seleccionadosSet.add(claveColaborador(col));
+                });
+                renderizarListaColaboradores();
+                actualizarResumen();
+            });
+
+            $('#btnLimpiarSeleccion').on('click', function() {
+                seleccionadosSet.clear();
+                renderizarListaColaboradores();
+                actualizarResumen();
+            });
+
+            $('#btnAgregarManual').on('click', function() {
+                const nombre = ($('#manualNombre').val() || '').trim().toUpperCase();
+                const identidad = ($('#manualIdentidad').val() || '').trim();
+                if (!nombre) {
+                    Swal.fire('Nombre requerido', 'Escribe el nombre completo de la persona a agregar.', 'warning');
+                    return;
+                }
+                personasManuales.push({ nombre, identidad });
+                $('#manualNombre').val('');
+                $('#manualIdentidad').val('');
+                renderizarManuales();
+                actualizarResumen();
+            });
+
+            $(document).on('click', '.btn-remove-manual', function() {
+                const idx = parseInt($(this).data('idx'), 10);
+                if (!isNaN(idx)) {
+                    personasManuales.splice(idx, 1);
+                    renderizarManuales();
+                    actualizarResumen();
+                }
+            });
+
+            $('#btnRefrescarLista').on('click', () => cargarColaboradores(true));
+
+            $('#btnGenerarPDF').on('click', function() {
+                const seleccionados = obtenerColaboradoresSeleccionados();
+                if (seleccionados.length === 0) {
+                    Swal.fire('Sin colaboradores', 'Selecciona al menos un colaborador para generar la lista.', 'warning');
+                    return;
+                }
+                generarPDFConFirma(seleccionados, {
+                    fecha: $('#fechaFormato').val(),
+                    tema: $('#temaFormato').val()
+                });
+            });
+
+            cargarColaboradores(false);
+        });
+    </script>
+</body>
+</html>

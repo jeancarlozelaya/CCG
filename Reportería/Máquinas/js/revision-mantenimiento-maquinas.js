@@ -562,14 +562,8 @@ function renderizarInventario() {
                     <button class="btn-accion btn-editar" onclick="abrirModalEditarMaquina(${m.rowNumber || 'null'}, '${m._localId || ''}')">
                         <i class="fas fa-edit"></i> Editar
                     </button>
-                    <button class="btn-accion btn-mant" onclick="irANuevoMantenimiento('${escapeAttr(m.nombre)}')">
-                        <i class="fas fa-wrench"></i> Mant.
-                    </button>
-                    <button class="btn-accion btn-fallas" onclick="irAFallasDeMaquina('${escapeAttr(m.nombre)}')">
-                        <i class="fas fa-exclamation-triangle"></i> Fallas
-                    </button>
                     <button class="btn-accion btn-eliminar" onclick="confirmarEliminarMaquina(${m.rowNumber || 'null'}, '${m._localId || ''}', '${escapeAttr(m.nombre)}')">
-                        <i class="fas fa-trash"></i>
+                        <i class="fas fa-trash"></i> Eliminar
                     </button>
                 </div>
             `;

@@ -15,6 +15,7 @@
 
     const ADMIN_PASSWORD = window.PIBRISA_ADMIN_PASSWORD || "pisos2026";
     const SS_ADMIN_KEY   = "pb_inv_modoAdmin";
+    const SS_UNSAVED_DRAFT_KEY = "pb_inv_unsaved_draft";
 
     const DB_NAME          = "GestionProductosDB";
     const DB_VERSION       = 1;
@@ -50,7 +51,6 @@
 
     let modalProductoBS = null;
     let modalCategoriaBS = null;
-    let modalRecepcionBS = null;
     let contextoModalCatalogo = 'general'; // 'general' | 'epp'
     let productoEditandoId = null;
     let categoriaEditandoId = null;
@@ -59,6 +59,7 @@
     let imagenCambiada = false;
     let imagenSubiendo = false;
     let hayCambiosPendientesProductos = false;
+    let unsavedHistoryGuardActive = false;
 
     // Vistas derivadas para PDF / consulta normal
     let inventarioGeneral = [];
@@ -66,7 +67,7 @@
     let inventarioAreasAgrupado = [];
     let inventarioAreasCargado = false;
     let inventarioAreasError = null;
-    let subSeccionInventarioActual = 'bodega'; // 'bodega' | 'areas' | 'recepciones'
+    let subSeccionInventarioActual = 'bodega'; // 'bodega' | 'areas' | 'registrar-recepcion' | 'recepciones'
 
     // Historial de Recepciones (solo lectura) + Borrador Recepción (admin)
     let historialRecepciones = [];
@@ -319,6 +320,7 @@
     function aplicarEstadoAdminUI() {
         const btnConfig = document.getElementById('btnConfig');
         const btnSync = document.getElementById('btn-sync');
+        const tabRegRec = document.getElementById('subtab-inv-registrar-recepcion');
         const toolbarGen = document.getElementById('admin-toolbar-general');
         const saveWrapGen = document.getElementById('admin-save-wrap-general');
         const toolbarEPP = document.getElementById('admin-toolbar-epp');
@@ -330,6 +332,7 @@
         if (toggle) toggle.checked = modoAdmin;
         if (btnConfig) btnConfig.classList.toggle('admin-active', modoAdmin);
         if (btnSync) btnSync.style.display = modoAdmin ? 'flex' : 'none';
+        if (tabRegRec) tabRegRec.style.display = modoAdmin ? '' : 'none';
 
         if (toolbarGen) toolbarGen.style.display = modoAdmin ? 'block' : 'none';
         if (saveWrapGen) saveWrapGen.style.display = modoAdmin ? 'block' : 'none';
@@ -345,6 +348,9 @@
             document.querySelectorAll('#filtros-productos-general .filter-chip, #filtros-productos-epp .filter-chip').forEach(btn => {
                 btn.classList.toggle('active', btn.dataset.filter === 'todos');
             });
+            if (subSeccionInventarioActual === 'registrar-recepcion') {
+                cambiarSubSeccionInventario('bodega');
+            }
         }
 
         mostrarInventarioGeneral();
@@ -367,6 +373,8 @@
             actualizarBadgeInventarioGeneral();
             if (subSeccionInventarioActual === 'areas') {
                 mostrarInventarioAreas();
+            } else if (subSeccionInventarioActual === 'registrar-recepcion') {
+                prepararSubtabRegistrarRecepcion();
             } else if (subSeccionInventarioActual === 'recepciones') {
                 filtrarHistorialRecepciones();
             }
@@ -399,10 +407,15 @@
     function actualizarBadgeInventarioGeneral() {
         const labelEl = document.getElementById('labelStatsGeneral');
         const valEl = document.getElementById('totalProductosGeneral');
+        const btnPdf = document.getElementById('btnPDFGeneral');
         if (!labelEl || !valEl) return;
+        if (btnPdf) btnPdf.style.display = subSeccionInventarioActual === 'registrar-recepcion' ? 'none' : '';
         if (subSeccionInventarioActual === 'areas') {
             labelEl.textContent = 'Total áreas:';
             valEl.textContent = String(inventarioAreasAgrupado.length);
+        } else if (subSeccionInventarioActual === 'registrar-recepcion') {
+            labelEl.textContent = 'En lote:';
+            valEl.textContent = String(recepcionesBorrador.length);
         } else if (subSeccionInventarioActual === 'recepciones') {
             labelEl.textContent = 'Total recepciones:';
             valEl.textContent = String(historialRecepcionesFiltrado.length);
@@ -416,22 +429,27 @@
     function cambiarSubSeccionInventario(subSeccion) {
         const bodegaDiv = document.getElementById('inventario-bodega');
         const areasDiv = document.getElementById('inventario-areas');
+        const regRecDiv = document.getElementById('inventario-registrar-recepcion');
         const recDiv = document.getElementById('inventario-recepciones');
         const tabBodega = document.getElementById('subtab-inv-bodega');
         const tabAreas = document.getElementById('subtab-inv-areas');
+        const tabRegRec = document.getElementById('subtab-inv-registrar-recepcion');
         const tabRec = document.getElementById('subtab-inv-recepciones');
         if (!bodegaDiv || !areasDiv || !recDiv) return;
 
         if (subSeccion === 'areas') subSeccionInventarioActual = 'areas';
+        else if (subSeccion === 'registrar-recepcion' && modoAdmin) subSeccionInventarioActual = 'registrar-recepcion';
         else if (subSeccion === 'recepciones') subSeccionInventarioActual = 'recepciones';
         else subSeccionInventarioActual = 'bodega';
 
         if (tabBodega) tabBodega.classList.toggle('active', subSeccionInventarioActual === 'bodega');
         if (tabAreas) tabAreas.classList.toggle('active', subSeccionInventarioActual === 'areas');
+        if (tabRegRec) tabRegRec.classList.toggle('active', subSeccionInventarioActual === 'registrar-recepcion');
         if (tabRec) tabRec.classList.toggle('active', subSeccionInventarioActual === 'recepciones');
 
         bodegaDiv.style.display = subSeccionInventarioActual === 'bodega' ? 'block' : 'none';
         areasDiv.style.display = subSeccionInventarioActual === 'areas' ? 'block' : 'none';
+        if (regRecDiv) regRecDiv.style.display = subSeccionInventarioActual === 'registrar-recepcion' ? 'block' : 'none';
         recDiv.style.display = subSeccionInventarioActual === 'recepciones' ? 'block' : 'none';
 
         if (subSeccionInventarioActual === 'areas') {
@@ -440,6 +458,8 @@
             } else {
                 mostrarInventarioAreas();
             }
+        } else if (subSeccionInventarioActual === 'registrar-recepcion') {
+            prepararSubtabRegistrarRecepcion();
         } else if (subSeccionInventarioActual === 'recepciones') {
             filtrarHistorialRecepciones();
         }
@@ -451,7 +471,7 @@
             descargarPDFAreas();
         } else if (subSeccionInventarioActual === 'recepciones') {
             descargarPDFRecepciones();
-        } else {
+        } else if (subSeccionInventarioActual === 'bodega') {
             descargarPDFGeneral();
         }
     }
@@ -679,15 +699,16 @@
 
     async function recargarCatalogoAdmin() {
         if (hayCambiosPendientesProductos) {
-            const r = await Swal.fire({
-                title: 'Hay cambios sin guardar',
-                text: 'Si recargas ahora perderás los cambios realizados en el catálogo.',
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonText: 'Recargar igual',
-                cancelButtonText: 'Cancelar'
+            await confirmarCambiosSinGuardar({
+                titulo: '¿Recargar catálogo?',
+                texto: 'Tienes cambios sin guardar en el catálogo. ¿Qué deseas hacer antes de recargar?',
+                textoDescartar: 'Recargar sin guardar',
+                alContinuar: async () => {
+                    await cargarCatalogoUnificado(false);
+                    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Catálogo actualizado', showConfirmButton: false, timer: 1500 });
+                }
             });
-            if (!r.isConfirmed) return;
+            return;
         }
         await cargarCatalogoUnificado(false);
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Catálogo actualizado', showConfirmButton: false, timer: 1500 });
@@ -1467,8 +1488,41 @@
         });
     }
 
+    function serializarCatalogoBorrador(lista) {
+        return (lista || []).map(cat => ({
+            ...cat,
+            productos: (cat.productos || []).map(p => {
+                const copia = { ...p };
+                delete copia.imagenPendiente;
+                return copia;
+            })
+        }));
+    }
+
+    function guardarBorradorPendienteSession() {
+        try {
+            sessionStorage.setItem(SS_UNSAVED_DRAFT_KEY, JSON.stringify({
+                ts: Date.now(),
+                categorias: serializarCatalogoBorrador(categoriasAdmin),
+                categoriasEPP: serializarCatalogoBorrador(categoriasEPPAdmin)
+            }));
+        } catch (e) {}
+    }
+
+    function limpiarBorradorPendienteSession() {
+        try { sessionStorage.removeItem(SS_UNSAVED_DRAFT_KEY); } catch (e) {}
+    }
+
     function marcarCambiosPendientes() {
+        const eraLimpio = !hayCambiosPendientesProductos;
         hayCambiosPendientesProductos = true;
+        guardarBorradorPendienteSession();
+        if (eraLimpio && !unsavedHistoryGuardActive) {
+            try {
+                history.pushState({ pbUnsavedGuard: true }, '', window.location.href);
+                unsavedHistoryGuardActive = true;
+            } catch (e) {}
+        }
         const ind = document.getElementById('pendingChangesIndicator');
         if (ind && modoAdmin) ind.style.display = 'flex';
         document.querySelectorAll('.btn-guardar-catalogo').forEach(btn => {
@@ -1479,6 +1533,7 @@
 
     function cambiosGuardadosExitosamente() {
         hayCambiosPendientesProductos = false;
+        limpiarBorradorPendienteSession();
         const ind = document.getElementById('pendingChangesIndicator');
         if (ind) ind.style.display = 'none';
         document.querySelectorAll('.btn-guardar-catalogo').forEach(btn => {
@@ -1487,11 +1542,112 @@
         });
     }
 
-    window.addEventListener('beforeunload', (e) => {
-        if (hayCambiosPendientesProductos) {
-            e.preventDefault();
-            e.returnValue = '';
+    async function confirmarCambiosSinGuardar({ titulo, texto, textoDescartar, alContinuar, alCancelar }) {
+        const res = await Swal.fire({
+            title: titulo || 'Tienes cambios sin guardar',
+            text: texto || 'Hay modificaciones pendientes en el catálogo de productos. ¿Qué deseas hacer?',
+            icon: 'warning',
+            showDenyButton: true,
+            showCancelButton: true,
+            confirmButtonText: '<i class="fas fa-save me-1"></i> Guardar cambios',
+            denyButtonText: textoDescartar || 'Continuar sin guardar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#2ecc71',
+            denyButtonColor: '#e74c3c',
+            cancelButtonColor: '#6c757d'
+        });
+
+        if (res.isConfirmed) {
+            await guardarCambiosCatalogo();
+            if (!hayCambiosPendientesProductos && typeof alContinuar === 'function') {
+                await alContinuar();
+            } else if (typeof alCancelar === 'function') {
+                alCancelar();
+            }
+        } else if (res.isDenied) {
+            cambiosGuardadosExitosamente();
+            if (typeof alContinuar === 'function') {
+                await alContinuar();
+            }
+        } else if (typeof alCancelar === 'function') {
+            alCancelar();
         }
+    }
+
+    async function verificarBorradorPendienteAlIniciar() {
+        if (!modoAdmin) return;
+        let raw = null;
+        try { raw = sessionStorage.getItem(SS_UNSAVED_DRAFT_KEY); } catch (e) {}
+        if (!raw) return;
+
+        let draft = null;
+        try { draft = JSON.parse(raw); } catch (e) { limpiarBorradorPendienteSession(); return; }
+        if (!draft || (!Array.isArray(draft.categorias) && !Array.isArray(draft.categoriasEPP))) {
+            limpiarBorradorPendienteSession();
+            return;
+        }
+
+        const res = await Swal.fire({
+            title: 'Cambios sin guardar',
+            text: 'Se detectaron cambios pendientes del catálogo antes de recargar la página. ¿Deseas restaurarlos o descartarlos?',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: '<i class="fas fa-undo me-1"></i> Restaurar cambios',
+            cancelButtonText: 'Descartar',
+            confirmButtonColor: '#2C73D2',
+            cancelButtonColor: '#e74c3c',
+            allowOutsideClick: false
+        });
+
+        if (res.isConfirmed) {
+            if (Array.isArray(draft.categorias)) {
+                categoriasAdmin = draft.categorias;
+                asegurarIdsLista(categoriasAdmin, 'g');
+            }
+            if (Array.isArray(draft.categoriasEPP)) {
+                categoriasEPPAdmin = draft.categoriasEPP;
+                asegurarIdsLista(categoriasEPPAdmin, 'e');
+            }
+            sincronizarVistasDesdeCatalogo();
+            marcarCambiosPendientes();
+            Swal.fire({ toast: true, position: 'top-end', icon: 'info', title: 'Cambios restaurados. Recuerda guardarlos.', showConfirmButton: false, timer: 2400 });
+        } else {
+            limpiarBorradorPendienteSession();
+        }
+    }
+
+    // Interceptar atajos de recarga (F5 / Ctrl+R / Cmd+R) con nuestro mensaje propio
+    window.addEventListener('keydown', (e) => {
+        if (!hayCambiosPendientesProductos) return;
+        const esRecarga = e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r');
+        if (!esRecarga) return;
+        e.preventDefault();
+        confirmarCambiosSinGuardar({
+            titulo: '¿Volver a cargar la página?',
+            texto: 'Tienes cambios sin guardar en el catálogo. Si recargas sin guardar se perderán.',
+            textoDescartar: 'Recargar sin guardar',
+            alContinuar: () => window.location.reload()
+        });
+    });
+
+    // Interceptar botón Atrás del navegador con nuestro mensaje propio
+    window.addEventListener('popstate', () => {
+        if (!hayCambiosPendientesProductos) {
+            unsavedHistoryGuardActive = false;
+            return;
+        }
+        confirmarCambiosSinGuardar({
+            titulo: '¿Salir sin guardar?',
+            texto: 'Tienes cambios sin guardar en el catálogo de productos. ¿Qué deseas hacer?',
+            textoDescartar: 'Salir sin guardar',
+            alContinuar: () => {
+                unsavedHistoryGuardActive = false;
+                history.back();
+            },
+            alCancelar: () => {
+                try { history.pushState({ pbUnsavedGuard: true }, '', window.location.href); } catch (e) {}
+            }
+        });
     });
 
     async function subirImagenSiNecesaria(file, nombreProducto) {
@@ -1704,7 +1860,7 @@
     // =========================================================================
     // REGISTRAR RECEPCIÓN Y SINCRONIZACIÓN OFFLINE (SOLO ADMIN)
     // =========================================================================
-    function abrirModalRegistrarRecepcion() {
+    function prepararSubtabRegistrarRecepcion() {
         if (!modoAdmin) return;
         const fechaEl = document.getElementById('recepcionFecha');
         if (fechaEl && !fechaEl.value) {
@@ -1712,7 +1868,6 @@
             fechaEl.value = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
         }
         actualizarTablaRecepcionesBorrador();
-        modalRecepcionBS.show();
     }
 
     function obtenerListaPlanaProductos() {
@@ -1871,6 +2026,7 @@
         if (recepcionesBorrador.length === 0) {
             container.style.display = 'none';
             tbody.innerHTML = '';
+            actualizarBadgeInventarioGeneral();
             return;
         }
 
@@ -1900,6 +2056,7 @@
                 </td>`;
             tbody.appendChild(tr);
         });
+        actualizarBadgeInventarioGeneral();
     }
 
     function editarCantidadBorrador(index, valor) {
@@ -1987,7 +2144,6 @@
             await actualizarBadgePendientes();
             recepcionesBorrador = [];
             actualizarTablaRecepcionesBorrador();
-            modalRecepcionBS.hide();
 
             Swal.fire({
                 icon: 'success',
@@ -3985,7 +4141,6 @@
     $(document).ready(async function() {
         modalProductoBS = new bootstrap.Modal(document.getElementById('modalProducto'));
         modalCategoriaBS = new bootstrap.Modal(document.getElementById('modalCategoria'));
-        modalRecepcionBS = new bootstrap.Modal(document.getElementById('modalRegistrarRecepcion'));
 
         document.getElementById('cfgModalBackdrop')?.addEventListener('click', cerrarConfig);
         document.getElementById('toggle-modo-admin')?.addEventListener('change', function() {
@@ -4051,7 +4206,7 @@
                 if (el) el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', aplicarFiltrosFallas);
             });
 
-            // Abrir pestaña/subpestaña directa si viene por parámetro (?tab=areas|recepciones|fallas|mantenimiento / ?seccion=...)
+            // Abrir pestaña/subpestaña directa si viene por parámetro (?tab=areas|recepciones|registrar-recepcion|fallas|mantenimiento / ?seccion=...)
             try {
                 const params = new URLSearchParams(window.location.search);
                 const tabParam = (params.get('tab') || '').toLowerCase();
@@ -4062,6 +4217,9 @@
                 if (tabParam === 'areas') {
                     cambiarSeccion('inventario');
                     cambiarSubSeccionInventario('areas');
+                } else if (tabParam === 'registrar-recepcion' && modoAdmin) {
+                    cambiarSeccion('inventario');
+                    cambiarSubSeccionInventario('registrar-recepcion');
                 } else if (tabParam === 'recepciones') {
                     cambiarSeccion('inventario');
                     cambiarSubSeccionInventario('recepciones');
@@ -4079,4 +4237,6 @@
         } finally {
             hideLoading();
         }
+
+        await verificarBorradorPendienteAlIniciar();
     });

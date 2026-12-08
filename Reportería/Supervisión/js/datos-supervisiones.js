@@ -102,7 +102,7 @@
             });
             document.getElementById('modalPDF').addEventListener('hidden.bs.modal', function () {
                 document.body.classList.remove('pdf-abierto');
-                document.getElementById('iframePDF').src = '';
+                limpiarVisorPDF();
                 restaurarEstadoBody();
             });
 
@@ -556,13 +556,27 @@
         // =========================================================
         // PDF
         // =========================================================
+        function limpiarVisorPDF() {
+            const body = document.getElementById('pdfModalBody');
+            if (body) body.innerHTML = '';
+        }
+
         function verPDF(url) {
             if(!url) return;
             let previewUrl = url;
             if (url.includes('/view')) {
                 previewUrl = url.replace(/\/view.*/, '/preview');
             }
-            document.getElementById('iframePDF').src = previewUrl;
+            const body = document.getElementById('pdfModalBody');
+            if (body) {
+                body.innerHTML = '';
+                const iframe = document.createElement('iframe');
+                iframe.id = 'iframePDF';
+                iframe.className = 'modal-pdf-iframe';
+                iframe.setAttribute('allow', 'autoplay');
+                iframe.src = previewUrl;
+                body.appendChild(iframe);
+            }
             modalPDF.show();
         }
 

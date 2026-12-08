@@ -28,7 +28,8 @@
             Object.freeze([74442903, 645221230]),
             Object.freeze([31908069, 8712092]),
             Object.freeze([32124916, 8891927]),
-            Object.freeze([776072165, 78206550])
+            Object.freeze([776072165, 78206550]),
+            Object.freeze([821738295, 745019070])
         ]),
 
         // Intervalos de validación silenciosa de sesión contra Google Sheets (solo colaboradores)

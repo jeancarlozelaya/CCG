@@ -227,6 +227,11 @@
     const sufijo = edificioFiltro !== 'todos' ? ' - ' + edificioFiltro : '';
     let totalGraficos = 0;
 
+    const isDarkChart = document.documentElement.classList.contains('modo-oscuro');
+    if (window.Chart) {
+      Chart.defaults.color = isDarkChart ? '#cbd5e1' : '#555';
+      Chart.defaults.borderColor = isDarkChart ? 'rgba(148, 163, 184, 0.14)' : 'rgba(0, 0, 0, 0.08)';
+    }
     const tooltipOptions = {
       enabled: true,
       mode: 'index',
@@ -566,6 +571,11 @@
     setTimeout(() => {
       const ctx = document.getElementById('anual-chart-canvas');
       if (!ctx) return;
+      const isDarkAnual = document.documentElement.classList.contains('modo-oscuro');
+      if (window.Chart) {
+        Chart.defaults.color = isDarkAnual ? '#cbd5e1' : '#555';
+        Chart.defaults.borderColor = isDarkAnual ? 'rgba(148, 163, 184, 0.14)' : 'rgba(0, 0, 0, 0.08)';
+      }
 
       const datasets = data.datos.map((item, index) => {
         const hue = (index * 137) % 360;

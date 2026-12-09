@@ -102,7 +102,18 @@ window.addEventListener('DOMContentLoaded', async () => {
     });
 
     configProyecto = leerConfigLocal();
-    await cargarListaProyectos();
+
+    // Poblar proyectos al instante desde catálogo/caché sin bloquear la carga inicial
+    if (window.SUPERVISION_AUTH) {
+        proyectosDisponibles = window.SUPERVISION_AUTH.getCachedProyectos();
+    } else if (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS) {
+        proyectosDisponibles = Object.keys(window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos || {}).sort();
+    }
+    poblarSelectProyectos('setupProyectoSelect', configProyecto?.proyecto || '');
+    poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
+
+    // Actualizar catálogo de proyectos en segundo plano sin bloquear la UI
+    cargarListaProyectos();
 
     if (configProyecto && configProyecto.proyecto) {
         mostrarWorkspace();
@@ -119,14 +130,17 @@ async function cargarListaProyectos() {
             body: JSON.stringify({ action: 'obtenerProyectos' })
         }).then(r => r.json());
 
-        if (resp.status === 'success' && resp.data && Array.isArray(resp.data.proyectos)) {
+        if (resp.status === 'success' && resp.data && Array.isArray(resp.data.proyectos) && resp.data.proyectos.length > 0) {
             proyectosDisponibles = resp.data.proyectos;
+            if (window.SUPERVISION_AUTH) window.SUPERVISION_AUTH.setCachedProyectos(proyectosDisponibles);
+            const selSetupVal = document.getElementById('setupProyectoSelect')?.value || configProyecto?.proyecto || '';
+            const selCfgVal = document.getElementById('cfgProyectoSelect')?.value || configProyecto?.proyecto || '';
+            poblarSelectProyectos('setupProyectoSelect', selSetupVal);
+            poblarSelectProyectos('cfgProyectoSelect', selCfgVal);
         }
     } catch (e) {
         console.warn('Error cargando lista de proyectos:', e);
     }
-    poblarSelectProyectos('setupProyectoSelect', configProyecto?.proyecto || '');
-    poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
 }
 
 function poblarSelectProyectos(selectId, seleccionado) {
@@ -257,24 +271,89 @@ async function desvincularProyecto() {
 // CARGA Y RENDERIZADO DE HALLAZGOS
 // =========================================================
 
+const HAL_CACHE_PREFIX = 'pibrisa_hal_cache_v1:';
+
+function leerCacheHallazgos(proyecto) {
+    try {
+        const raw = sessionStorage.getItem(HAL_CACHE_PREFIX + proyecto);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !Array.isArray(parsed.hallazgos)) return null;
+        if (Date.now() - Number(parsed.ts || 0) > 15 * 60 * 1000) return null;
+        return parsed;
+    } catch (e) {
+        return null;
+    }
+}
+
+function guardarCacheHallazgos(proyecto, hallazgos, resumen) {
+    try {
+        sessionStorage.setItem(HAL_CACHE_PREFIX + proyecto, JSON.stringify({
+            ts: Date.now(),
+            hallazgos,
+            resumen
+        }));
+    } catch (e) {}
+}
+
+function calcularResumenHallazgosLocal(lista) {
+    let abiertos = 0, enProceso = 0, cerrados = 0, vencidos = 0;
+    const hoyIso = new Date().toISOString().slice(0, 10);
+    (lista || []).forEach(h => {
+        const est = String(h.estado || 'Abierto').toLowerCase();
+        if (est === 'cerrado') {
+            cerrados++;
+        } else {
+            if (est.includes('proceso')) enProceso++;
+            else abiertos++;
+            if (h.fechaLimite && String(h.fechaLimite).trim() < hoyIso) vencidos++;
+        }
+    });
+    return { total: (lista || []).length, abiertos, enProceso, cerrados, vencidos };
+}
+
+function marcarRefrescoHallazgos(activo) {
+    const icon = document.querySelector('#btnRefrescar i');
+    if (icon) icon.classList.toggle('fa-spin', Boolean(activo));
+}
+
+function getSessionTokenAdmin() {
+    const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+    return (ses && ses.role === 'admin' && ses.token) ? ses.token : '';
+}
+
 async function cargarHallazgosProyecto(mostrarToast = false) {
     if (!configProyecto || !configProyecto.proyecto) {
         mostrarSetup();
         return;
     }
 
-    showLoading('Cargando hallazgos...', `Proyecto ${configProyecto.proyecto}`);
+    const proyecto = configProyecto.proyecto;
+    const cached = leerCacheHallazgos(proyecto);
+    if (cached) {
+        datosHallazgos = cached.hallazgos;
+        actualizarKPIs(cached.resumen || calcularResumenHallazgosLocal(datosHallazgos));
+        renderizarHallazgos();
+    }
+
+    const usarOverlay = !cached && !mostrarToast;
+    if (usarOverlay) showLoading('Cargando hallazgos...', `Proyecto ${proyecto}`);
+    else marcarRefrescoHallazgos(true);
+
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'obtenerHallazgos',
-                proyecto: configProyecto.proyecto,
+                proyecto: proyecto,
                 password: configProyecto.password,
-                adminPassword: configProyecto.password
+                adminPassword: configProyecto.password,
+                sessionToken: getSessionTokenAdmin()
             })
         }).then(r => r.json());
-        hideLoading();
+
+        if (usarOverlay) hideLoading();
+        else marcarRefrescoHallazgos(false);
 
         if (resp.status !== 'success') {
             if ((resp.message || '').toLowerCase().includes('contraseña')) {
@@ -283,12 +362,16 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
                 mostrarSetup();
                 return;
             }
-            Swal.fire('Error', resp.message || 'No se pudieron cargar los hallazgos.', 'error');
+            if (!cached || mostrarToast) {
+                Swal.fire('Error', resp.message || 'No se pudieron cargar los hallazgos.', 'error');
+            }
             return;
         }
 
         datosHallazgos = (resp.data && Array.isArray(resp.data.hallazgos)) ? resp.data.hallazgos : [];
-        actualizarKPIs(resp.data?.resumen);
+        const resumen = resp.data?.resumen || calcularResumenHallazgosLocal(datosHallazgos);
+        guardarCacheHallazgos(proyecto, datosHallazgos, resumen);
+        actualizarKPIs(resumen);
         renderizarHallazgos();
 
         if (mostrarToast) {
@@ -299,9 +382,12 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
             });
         }
     } catch (e) {
-        hideLoading();
+        if (usarOverlay) hideLoading();
+        else marcarRefrescoHallazgos(false);
         console.error(e);
-        Swal.fire('Error', 'Error de conexión al cargar los hallazgos.', 'error');
+        if (!cached) {
+            Swal.fire('Error', 'Error de conexión al cargar los hallazgos.', 'error');
+        }
     }
 }
 
@@ -514,6 +600,7 @@ async function guardarAtencionHallazgo() {
                 proyecto: configProyecto.proyecto,
                 password: configProyecto.password,
                 adminPassword: configProyecto.password,
+                sessionToken: getSessionTokenAdmin(),
                 idHallazgo: idHallazgo,
                 estado: estado,
                 responsable: hallazgoEditando.responsable || cerradoPor,
@@ -529,13 +616,32 @@ async function guardarAtencionHallazgo() {
             return;
         }
 
+        // Actualización instantánea en memoria (sin recargar todo el servidor)
+        const idx = datosHallazgos.findIndex(h => h.id === idHallazgo);
+        if (idx >= 0) {
+            const d = resp.data || {};
+            datosHallazgos[idx] = {
+                ...datosHallazgos[idx],
+                estado: d.estado || estado,
+                responsable: datosHallazgos[idx].responsable || cerradoPor,
+                accionCorrectiva: accionCorrectiva,
+                cerradoPor: cerradoPor,
+                fotoDespuesUrl: d.fotoDespuesUrl !== undefined ? d.fotoDespuesUrl : datosHallazgos[idx].fotoDespuesUrl,
+                fechaCierre: d.fechaCierre !== undefined ? d.fechaCierre : datosHallazgos[idx].fechaCierre,
+                horasResolucion: d.horasResolucion !== undefined ? d.horasResolucion : datosHallazgos[idx].horasResolucion
+            };
+        }
+        const resumenLocal = calcularResumenHallazgosLocal(datosHallazgos);
+        guardarCacheHallazgos(configProyecto.proyecto, datosHallazgos, resumenLocal);
+        actualizarKPIs(resumenLocal);
+        renderizarHallazgos();
+
         modalAtender.hide();
-        await cargarHallazgosProyecto(false);
         Swal.fire({
             icon: 'success',
             title: estado === 'Cerrado' ? '¡Hallazgo Cerrado!' : 'Estado Actualizado',
             text: resp.data?.message || 'Cambios guardados correctamente.',
-            timer: 2200,
+            timer: 2000,
             showConfirmButton: false
         });
     } catch (e) {

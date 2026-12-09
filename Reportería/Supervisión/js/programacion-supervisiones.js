@@ -314,19 +314,16 @@ function inicializarCatalogosYFiltros() {
         });
     });
 
-    const selFiltroProy = document.getElementById('filtroProyecto');
     const selMpProy = document.getElementById('mpProyecto');
-    selFiltroProy.innerHTML = '<option value="">Todos los proyectos</option>';
-    selMpProy.innerHTML = '<option value="">Seleccionar Proyecto...</option>';
-
-    proyectos.forEach(p => {
-        [selFiltroProy, selMpProy].forEach(sel => {
+    if (selMpProy) {
+        selMpProy.innerHTML = '<option value="">Seleccionar Proyecto...</option>';
+        proyectos.forEach(p => {
             const opt = document.createElement('option');
             opt.value = p;
             opt.textContent = p;
-            sel.appendChild(opt);
+            selMpProy.appendChild(opt);
         });
-    });
+    }
 
     const selMes = document.getElementById('filtroMes');
     selMes.innerHTML = '';
@@ -417,26 +414,102 @@ function actualizarSubUbicacionesModal(subPreseleccionada = '') {
 // CARGA DE DATOS DESDE SERVIDOR
 // =========================================================
 
-async function cargarAgendaMes() {
+let solicitudAgendaSeq = 0;
+
+function marcarRefrescoAgenda(activo) {
+    const icon = document.getElementById('iconRefrescarAgenda');
+    const btn = document.getElementById('btnRefrescarAgenda');
+    if (icon) icon.classList.toggle('fa-spin', Boolean(activo));
+    if (btn) btn.disabled = Boolean(activo);
+}
+
+function aplicarDatosAgenda(data) {
+    programacionMes = Array.isArray(data.programacion) ? data.programacion : [];
+    resumenEquipoMes = Array.isArray(data.resumenPorSupervisor) ? data.resumenPorSupervisor : [];
+
+    const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
+    const hoyIso = obtenerFechaHoyISO();
+    if (!fechaSeleccionada.startsWith(prefijoMes)) {
+        fechaSeleccionada = hoyIso.startsWith(prefijoMes) ? hoyIso : `${prefijoMes}-01`;
+    }
+    if (!lunesSemanaActiva.startsWith(prefijoMes) && !sumarDiasISO(lunesSemanaActiva, 6).startsWith(prefijoMes)) {
+        lunesSemanaActiva = obtenerLunesDeFecha(fechaSeleccionada);
+    }
+    renderizarTodo();
+}
+
+function recalcularResumenLocal() {
+    if (!Array.isArray(resumenEquipoMes) || resumenEquipoMes.length === 0) return;
+    const norm = v => String(v || '').trim().toLowerCase();
+    resumenEquipoMes.forEach(row => {
+        const suyos = programacionMes.filter(it => norm(it.colaborador) === norm(row.supervisor));
+        let real = 0, pend = 0, atras = 0;
+        suyos.forEach(it => {
+            const est = resolverEstadoLocal(it);
+            if (est === 'Realizada') real++;
+            else if (est === 'Atrasada') atras++;
+            else pend++;
+        });
+        row.programadas = suyos.length;
+        row.realizadasProgramadas = real;
+        row.pendientes = pend;
+        row.atrasadas = atras;
+        row.cumplimientoPct = suyos.length > 0
+            ? Math.round((real / suyos.length) * 100)
+            : ((Number(row.totalReportesMes) || 0) > 0 ? 100 : 0);
+    });
+}
+
+function guardarSnapshotLocalEnCache() {
+    if (!window.SUPERVISION_AUTH) return;
+    window.SUPERVISION_AUTH.setCachedAgenda(mesActivo, anioActivo, {
+        mes: mesActivo,
+        anio: anioActivo,
+        role: sesionActual?.role || 'supervisor',
+        supervisorActivo: sesionActual?.supervisor || '',
+        programacion: programacionMes,
+        resumenPorSupervisor: resumenEquipoMes
+    });
+}
+
+async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     if (!sesionActual || !sesionActual.token) {
         mostrarVistaLogin();
         return;
     }
-    mesActivo = Number(document.getElementById('filtroMes').value) || mesActivo;
-    anioActivo = Number(document.getElementById('filtroAnio').value) || anioActivo;
+    const mesSolicitado = Number(document.getElementById('filtroMes').value) || mesActivo;
+    const anioSolicitado = Number(document.getElementById('filtroAnio').value) || anioActivo;
+    mesActivo = mesSolicitado;
+    anioActivo = anioSolicitado;
 
-    showLoading();
+    const seq = ++solicitudAgendaSeq;
+    const cached = window.SUPERVISION_AUTH
+        ? window.SUPERVISION_AUTH.getCachedAgenda(mesSolicitado, anioSolicitado)
+        : null;
+
+    if (cached) {
+        aplicarDatosAgenda(cached);
+    }
+
+    const usarOverlay = !cached && !forzarRefresco;
+    if (usarOverlay) showLoading();
+    else marcarRefrescoAgenda(true);
+
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'obtenerAgendaSupervisor',
                 sessionToken: sesionActual.token,
-                mes: mesActivo,
-                anio: anioActivo
+                mes: mesSolicitado,
+                anio: anioSolicitado
             })
         }).then(r => r.json());
-        hideLoading();
+
+        if (usarOverlay) hideLoading();
+        else marcarRefrescoAgenda(false);
+
+        if (seq !== solicitudAgendaSeq) return;
 
         if (resp.status !== 'success') {
             const msg = String(resp.message || 'No se pudo cargar la agenda.');
@@ -445,40 +518,39 @@ async function cargarAgendaMes() {
                 sesionActual = null;
                 mostrarVistaLogin();
             }
-            Swal.fire('Aviso', msg, 'warning');
+            if (!cached || forzarRefresco) Swal.fire('Aviso', msg, 'warning');
             return;
         }
 
         const data = resp.data || {};
-        programacionMes = Array.isArray(data.programacion) ? data.programacion : [];
-        resumenEquipoMes = Array.isArray(data.resumenPorSupervisor) ? data.resumenPorSupervisor : [];
-
-        // Ajustar fecha seleccionada si no pertenece al mes cargado
-        const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
-        const hoyIso = obtenerFechaHoyISO();
-        if (!fechaSeleccionada.startsWith(prefijoMes)) {
-            fechaSeleccionada = hoyIso.startsWith(prefijoMes) ? hoyIso : `${prefijoMes}-01`;
+        if (window.SUPERVISION_AUTH) {
+            window.SUPERVISION_AUTH.setCachedAgenda(mesSolicitado, anioSolicitado, data);
         }
-        if (!lunesSemanaActiva.startsWith(prefijoMes) && !sumarDiasISO(lunesSemanaActiva, 6).startsWith(prefijoMes)) {
-            lunesSemanaActiva = obtenerLunesDeFecha(fechaSeleccionada);
-        }
+        aplicarDatosAgenda(data);
 
-        renderizarTodo();
+        if (forzarRefresco) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Agenda actualizada',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 1500
+            });
+        }
     } catch (e) {
-        hideLoading();
+        if (usarOverlay) hideLoading();
+        else marcarRefrescoAgenda(false);
         console.error(e);
-        Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
+        if (!cached) {
+            Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
+        }
     }
 }
 
 function getItemsFiltrados() {
     const esAdmin = sesionActual && sesionActual.role === 'admin';
     const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : '';
-    const proyFiltro = document.getElementById('filtroProyecto')?.value || '';
 
     return programacionMes.filter(it => {
         if (supFiltro && it.colaborador !== supFiltro) return false;
-        if (proyFiltro && it.proyecto !== proyFiltro) return false;
         return true;
     }).sort((a, b) => {
         const cmp = String(a.fechaProgramada || '').localeCompare(String(b.fechaProgramada || ''));
@@ -912,7 +984,10 @@ function detectarChoqueHorarioLocal() {
     const fecha = document.getElementById('mpFechaProgramada').value.trim();
     const horaInicio = document.getElementById('mpHoraInicio').value.trim();
     const horaFin = document.getElementById('mpHoraFin').value.trim();
-    const colaborador = document.getElementById('mpColaborador').value.trim();
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const colaborador = esAdmin
+        ? document.getElementById('mpColaborador').value.trim()
+        : (sesionActual ? sesionActual.supervisor : '');
     const alerta = document.getElementById('mpAlertaChoque');
     const txt = document.getElementById('mpAlertaChoqueTexto');
     const btnGuardar = document.getElementById('btnGuardarProg');
@@ -986,10 +1061,17 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     document.getElementById('mpHoraFin').value = horasSug.fin;
 
     const selCol = document.getElementById('mpColaborador');
-    selCol.value = colDefault;
-    selCol.disabled = !esAdmin;
+    const colCol = document.getElementById('mpColColaborador');
+    const colProy = document.getElementById('mpColProyecto');
+    if (selCol) {
+        selCol.value = colDefault;
+        selCol.disabled = !esAdmin;
+        selCol.required = esAdmin;
+    }
+    if (colCol) colCol.style.display = esAdmin ? 'block' : 'none';
+    if (colProy) colProy.className = esAdmin ? 'col-md-6' : 'col-12';
 
-    const proyDefault = item ? item.proyecto : (document.getElementById('filtroProyecto').value || '');
+    const proyDefault = item ? item.proyecto : '';
     document.getElementById('mpProyecto').value = proyDefault;
     actualizarUbicacionesModal(item ? (item.ubicacion || '') : '');
     actualizarSubUbicacionesModal(item ? (item.subUbicacion || '') : '');
@@ -1026,7 +1108,7 @@ async function guardarProgramacion(ev) {
     const notas = document.getElementById('mpNotas').value.trim();
 
     if (!fechaProgramada || !horaInicio || !horaFin || !colaborador || !proyecto) {
-        Swal.fire('Campos incompletos', 'Completa Fecha, Hora de inicio, Hora de fin, Colaborador y Proyecto.', 'warning');
+        Swal.fire('Campos incompletos', 'Completa Fecha, Hora de inicio, Hora de fin y Proyecto.', 'warning');
         return;
     }
     if (!selUbi.disabled && !ubicacion) {
@@ -1038,7 +1120,13 @@ async function guardarProgramacion(ev) {
         return;
     }
 
-    showLoading();
+    const btnGuardar = document.getElementById('btnGuardarProg');
+    const btnOrigHtml = btnGuardar ? btnGuardar.innerHTML : '';
+    if (btnGuardar) {
+        btnGuardar.disabled = true;
+        btnGuardar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Guardando...';
+    }
+
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
@@ -1057,7 +1145,6 @@ async function guardarProgramacion(ev) {
                 activa: true
             })
         }).then(r => r.json());
-        hideLoading();
 
         if (resp.status !== 'success') {
             Swal.fire('No se pudo guardar', resp.message || 'Verifica los datos e intenta nuevamente.', 'error');
@@ -1069,23 +1156,68 @@ async function guardarProgramacion(ev) {
         lunesSemanaActiva = obtenerLunesDeFecha(fechaProgramada);
 
         const mFecha = fechaProgramada.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-        if (mFecha) {
-            mesActivo = parseInt(mFecha[2], 10);
-            anioActivo = parseInt(mFecha[1], 10);
+        const nuevoMes = mFecha ? parseInt(mFecha[2], 10) : mesActivo;
+        const nuevoAnio = mFecha ? parseInt(mFecha[1], 10) : anioActivo;
+        const cambioDeMes = (nuevoMes !== mesActivo || nuevoAnio !== anioActivo);
+
+        const savedItem = (resp.data && resp.data.item) ? resp.data.item : {
+            id: (resp.data && resp.data.id) || id,
+            fechaProgramada,
+            horaInicio,
+            horaFin,
+            colaborador,
+            proyecto,
+            ubicacion,
+            subUbicacion,
+            notas,
+            realizada: false,
+            fechaRealizacion: '',
+            estado: resolverEstadoLocal({ fechaProgramada, realizada: false })
+        };
+
+        if (cambioDeMes) {
+            // Si movió una cita existente a otro mes, quitarla del mes anterior en cache
+            if (id) {
+                programacionMes = programacionMes.filter(p => p.id !== id);
+                recalcularResumenLocal();
+                guardarSnapshotLocalEnCache();
+            }
+            mesActivo = nuevoMes;
+            anioActivo = nuevoAnio;
             document.getElementById('filtroMes').value = String(mesActivo);
             document.getElementById('filtroAnio').value = String(anioActivo);
+            cargarAgendaMes();
+        } else {
+            const idx = programacionMes.findIndex(p => p.id === savedItem.id);
+            if (idx >= 0) {
+                // Preservar estado realizada si ya estaba completada
+                if (programacionMes[idx].realizada) {
+                    savedItem.realizada = true;
+                    savedItem.fechaRealizacion = programacionMes[idx].fechaRealizacion;
+                    savedItem.estado = 'Realizada';
+                }
+                programacionMes[idx] = savedItem;
+            } else {
+                programacionMes.push(savedItem);
+            }
+            recalcularResumenLocal();
+            guardarSnapshotLocalEnCache();
+            renderizarTodo();
         }
 
-        await cargarAgendaMes();
         Swal.fire({
             icon: 'success',
             title: id ? 'Programación actualizada' : 'Supervisión programada',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
         });
     } catch (e) {
-        hideLoading();
         console.error(e);
         Swal.fire('Error', 'Error de conexión al guardar la programación.', 'error');
+    } finally {
+        if (btnGuardar) {
+            btnGuardar.disabled = false;
+            btnGuardar.innerHTML = btnOrigHtml;
+        }
     }
 }
 
@@ -1104,7 +1236,7 @@ async function eliminarProgramacionConfirm(id) {
     });
     if (!res.isConfirmed) return;
 
-    showLoading();
+    marcarRefrescoAgenda(true);
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
@@ -1114,20 +1246,25 @@ async function eliminarProgramacionConfirm(id) {
                 id: id
             })
         }).then(r => r.json());
-        hideLoading();
+        marcarRefrescoAgenda(false);
 
         if (resp.status !== 'success') {
             Swal.fire('Error', resp.message || 'No se pudo eliminar.', 'error');
             return;
         }
-        await cargarAgendaMes();
+
+        programacionMes = programacionMes.filter(p => p.id !== id);
+        recalcularResumenLocal();
+        guardarSnapshotLocalEnCache();
+        renderizarTodo();
+
         Swal.fire({
             icon: 'success',
             title: 'Programación eliminada',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
         });
     } catch (e) {
-        hideLoading();
+        marcarRefrescoAgenda(false);
         Swal.fire('Error', 'No se pudo eliminar la programación.', 'error');
     }
 }
@@ -1155,9 +1292,8 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('cfgModalBackdrop')?.addEventListener('click', cerrarConfig);
     document.getElementById('filtroSupervisor')?.addEventListener('change', renderizarTodo);
-    document.getElementById('filtroProyecto')?.addEventListener('change', renderizarTodo);
-    document.getElementById('filtroMes')?.addEventListener('change', cargarAgendaMes);
-    document.getElementById('filtroAnio')?.addEventListener('change', cargarAgendaMes);
+    document.getElementById('filtroMes')?.addEventListener('change', () => cargarAgendaMes());
+    document.getElementById('filtroAnio')?.addEventListener('change', () => cargarAgendaMes());
 
     document.getElementById('mpProyecto')?.addEventListener('change', () => {
         actualizarUbicacionesModal('');

@@ -41,8 +41,111 @@ window.SUPERVISION_AUTH = (function () {
         }
     }
 
+    const AGENDA_CACHE_PREFIX = 'pibrisa_sup_agenda_v1:';
+    const PROYECTOS_CACHE_KEY = 'pibrisa_sup_proyectos_v1';
+    let prefetchPromise = null;
+
+    function getAgendaCacheKey(sesion, mes, anio) {
+        if (!sesion) return '';
+        const mesPad = String(Number(mes) || 1).padStart(2, '0');
+        return `${AGENDA_CACHE_PREFIX}${sesion.role}:${sesion.supervisor}:${anio}-${mesPad}`;
+    }
+
+    function getCachedAgenda(mes, anio, maxAgeMs = 15 * 60 * 1000) {
+        try {
+            const sesion = getSession();
+            const key = getAgendaCacheKey(sesion, mes, anio);
+            if (!key) return null;
+            const raw = sessionStorage.getItem(key);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.data || !parsed.ts) return null;
+            if (Date.now() - Number(parsed.ts) > maxAgeMs) return null;
+            return parsed.data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function setCachedAgenda(mes, anio, data) {
+        try {
+            const sesion = getSession();
+            const key = getAgendaCacheKey(sesion, mes, anio);
+            if (!key || !data) return;
+            sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+        } catch (e) {}
+    }
+
+    function clearAgendaCache() {
+        try {
+            const toRemove = [];
+            for (let i = 0; i < sessionStorage.length; i++) {
+                const k = sessionStorage.key(i);
+                if (k && k.startsWith(AGENDA_CACHE_PREFIX)) toRemove.push(k);
+            }
+            toRemove.forEach(k => sessionStorage.removeItem(k));
+        } catch (e) {}
+    }
+
+    function getCachedProyectos() {
+        try {
+            const raw = sessionStorage.getItem(PROYECTOS_CACHE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.proyectos) && parsed.proyectos.length > 0) {
+                    return parsed.proyectos;
+                }
+            }
+        } catch (e) {}
+        if (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos) {
+            return Object.keys(window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos).sort();
+        }
+        return [];
+    }
+
+    function setCachedProyectos(proyectos) {
+        try {
+            if (!Array.isArray(proyectos) || proyectos.length === 0) return;
+            sessionStorage.setItem(PROYECTOS_CACHE_KEY, JSON.stringify({ ts: Date.now(), proyectos }));
+        } catch (e) {}
+    }
+
+    function prefetchAgendaMesActual() {
+        const sesion = getSession();
+        const url = getEndpoint();
+        if (!sesion || !sesion.token || !url) return Promise.resolve(null);
+        const hoy = new Date();
+        const mes = hoy.getMonth() + 1;
+        const anio = hoy.getFullYear();
+        if (getCachedAgenda(mes, anio, 90 * 1000)) return Promise.resolve(getCachedAgenda(mes, anio));
+        if (prefetchPromise) return prefetchPromise;
+
+        prefetchPromise = fetch(url, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'obtenerAgendaSupervisor',
+                sessionToken: sesion.token,
+                mes,
+                anio
+            })
+        })
+            .then(r => r.json())
+            .then(resp => {
+                if (resp && resp.status === 'success' && resp.data) {
+                    setCachedAgenda(mes, anio, resp.data);
+                    return resp.data;
+                }
+                return null;
+            })
+            .catch(() => null)
+            .finally(() => { prefetchPromise = null; });
+
+        return prefetchPromise;
+    }
+
     function saveSession(data) {
         try {
+            clearAgendaCache();
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
                 token: data.token,
                 role: data.role,
@@ -55,6 +158,7 @@ window.SUPERVISION_AUTH = (function () {
     function clearSession() {
         try {
             sessionStorage.removeItem(STORAGE_KEY);
+            clearAgendaCache();
         } catch (e) {}
     }
 
@@ -79,6 +183,7 @@ window.SUPERVISION_AUTH = (function () {
             throw new Error(resp.data.message || 'Credenciales incorrectas.');
         }
         saveSession(resp.data);
+        prefetchAgendaMesActual();
         return getSession();
     }
 
@@ -275,6 +380,12 @@ window.SUPERVISION_AUTH = (function () {
         getSession,
         saveSession,
         clearSession,
+        getCachedAgenda,
+        setCachedAgenda,
+        clearAgendaCache,
+        getCachedProyectos,
+        setCachedProyectos,
+        prefetchAgendaMesActual,
         iniciarSesionAPI,
         cambiarPasswordAPI,
         abrirModalLogin,

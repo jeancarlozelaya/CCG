@@ -19,7 +19,11 @@
 
         const sessionPasswords = {};
         let proyectoActivo = null;
-        let modoAdmin = sessionStorage.getItem('modoAdmin') === 'true';
+        function getAdminSessionToken() {
+            const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+            return (ses && ses.role === 'admin' && ses.token) ? ses.token : '';
+        }
+        let modoAdmin = sessionStorage.getItem('modoAdmin') === 'true' || Boolean(getAdminSessionToken());
 
         function getAdminPasswordSession() {
             return modoAdmin ? (sessionStorage.getItem('adminPasswordSession') || '') : '';
@@ -28,7 +32,8 @@
         function getAuthPayload(proyecto) {
             return {
                 password: sessionPasswords[proyecto] || '',
-                adminPassword: getAdminPasswordSession()
+                adminPassword: getAdminPasswordSession(),
+                sessionToken: getAdminSessionToken()
             };
         }
 
@@ -324,34 +329,56 @@
         // =========================================================
         // CARGA DE PROYECTOS
         // =========================================================
+        function poblarSelectProyectosDashboard(lista) {
+            const select = document.getElementById('filtroProyecto');
+            if (!select) return;
+            const prev = select.value;
+            select.innerHTML = '';
+            if (Array.isArray(lista) && lista.length > 0) {
+                lista.forEach(p => {
+                    let opt = document.createElement('option');
+                    opt.value = p; opt.text = p;
+                    if (prev && prev === p) opt.selected = true;
+                    select.appendChild(opt);
+                });
+            } else {
+                let opt = document.createElement('option');
+                opt.value = ""; opt.text = "Sin proyectos";
+                select.appendChild(opt);
+            }
+        }
+
         function cargarProyectos() {
-            showLoading();
+            const iniciales = window.SUPERVISION_AUTH
+                ? window.SUPERVISION_AUTH.getCachedProyectos()
+                : [];
+            if (iniciales.length > 0) {
+                poblarSelectProyectosDashboard(iniciales);
+            } else {
+                showLoading();
+            }
+
             fetch(URL_SCRIPT_GOOGLE, {
                 method: 'POST',
                 body: JSON.stringify({ action: "obtenerProyectos" })
             })
             .then(res => res.json())
             .then(data => {
-                hideLoading();
-                const select = document.getElementById('filtroProyecto');
-                select.innerHTML = '';
-                if (data.status === "success" && data.data.proyectos.length > 0) {
-                    data.data.proyectos.forEach(p => {
-                        let opt = document.createElement('option');
-                        opt.value = p; opt.text = p;
-                        select.appendChild(opt);
-                    });
-                } else {
-                    let opt = document.createElement('option');
-                    opt.value = ""; opt.text = "Sin proyectos";
-                    select.appendChild(opt);
+                if (iniciales.length === 0) hideLoading();
+                if (data.status === "success" && data.data && Array.isArray(data.data.proyectos) && data.data.proyectos.length > 0) {
+                    if (window.SUPERVISION_AUTH) window.SUPERVISION_AUTH.setCachedProyectos(data.data.proyectos);
+                    poblarSelectProyectosDashboard(data.data.proyectos);
+                } else if (iniciales.length === 0) {
+                    poblarSelectProyectosDashboard([]);
                     Swal.fire('Atención', data.message || 'No se encontraron proyectos con hojas de cálculo.', 'info');
                 }
             })
             .catch(err => {
-                hideLoading();
-                console.error(err);
-                Swal.fire("Error", "Problema de conexión al cargar proyectos.", "error");
+                if (iniciales.length === 0) {
+                    hideLoading();
+                    console.error(err);
+                    Swal.fire("Error", "Problema de conexión al cargar proyectos.", "error");
+                }
             });
         }
 
@@ -363,7 +390,7 @@
         // =========================================================
         async function asegurarPasswordProyecto(proyecto) {
             if (modoAdmin) {
-                if (getAdminPasswordSession()) {
+                if (getAdminPasswordSession() || getAdminSessionToken()) {
                     proyectoActivo = proyecto;
                     document.getElementById('indicadorAcceso').classList.add('active');
                     document.getElementById('btnVerPapelera').style.display = 'flex';
@@ -475,7 +502,48 @@
         // =========================================================
         // CONSULTA DE DATOS
         // =========================================================
-        async function consultarDatos() {
+        const DATOS_CACHE_PREFIX = 'pibrisa_datos_sup_v1:';
+        let consultaDatosSeq = 0;
+
+        function getDatosCacheKey(proyecto, mesVal, anio) {
+            return `${DATOS_CACHE_PREFIX}${proyecto}:${anio}-${mesVal}`;
+        }
+
+        function leerDatosCache(proyecto, mesVal, anio) {
+            try {
+                const raw = sessionStorage.getItem(getDatosCacheKey(proyecto, mesVal, anio));
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || !parsed.info) return null;
+                if (Date.now() - Number(parsed.ts || 0) > 10 * 60 * 1000) return null;
+                return parsed.info;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function guardarDatosCache(proyecto, mesVal, anio, info) {
+            try {
+                sessionStorage.setItem(getDatosCacheKey(proyecto, mesVal, anio), JSON.stringify({
+                    ts: Date.now(),
+                    info
+                }));
+            } catch (e) {}
+        }
+
+        function invalidarDatosCacheProyecto(proyecto) {
+            try {
+                const pref = `${DATOS_CACHE_PREFIX}${proyecto}:`;
+                const toRemove = [];
+                for (let i = 0; i < sessionStorage.length; i++) {
+                    const k = sessionStorage.key(i);
+                    if (k && k.startsWith(pref)) toRemove.push(k);
+                }
+                toRemove.forEach(k => sessionStorage.removeItem(k));
+            } catch (e) {}
+        }
+
+        async function consultarDatos(forzarOverlay = false) {
             const proyecto = document.getElementById('filtroProyecto').value;
             const mesVal = document.getElementById('filtroMes').value;
             const anio = document.getElementById('filtroAnio').value;
@@ -488,9 +556,20 @@
             const autorizado = await asegurarPasswordProyecto(proyecto);
             if (!autorizado) return;
 
-            showLoading();
-            document.getElementById('dashboardContent').style.display = 'none';
-            document.getElementById('alertNoData').style.display = 'none';
+            const seq = ++consultaDatosSeq;
+            const cachedInfo = !forzarOverlay ? leerDatosCache(proyecto, mesVal, anio) : null;
+
+            if (cachedInfo) {
+                document.getElementById('alertNoData').style.display = 'none';
+                renderizarDashboard(cachedInfo, mesVal, anio);
+                if (!cachedInfo.existeHoja || cachedInfo.totalSupervisiones === 0) {
+                    document.getElementById('alertNoData').style.display = 'block';
+                }
+            } else {
+                showLoading();
+                document.getElementById('dashboardContent').style.display = 'none';
+                document.getElementById('alertNoData').style.display = 'none';
+            }
 
             fetch(URL_SCRIPT_GOOGLE, {
                 method: 'POST',
@@ -504,12 +583,15 @@
             })
             .then(res => res.json())
             .then(data => {
-                hideLoading();
+                if (!cachedInfo) hideLoading();
+                if (seq !== consultaDatosSeq) return;
                 if (data.status === "error") {
-                    Swal.fire("Error", data.message, "error");
+                    if (!cachedInfo) Swal.fire("Error", data.message, "error");
                     return;
                 }
                 const info = data.data;
+                guardarDatosCache(proyecto, mesVal, anio, info);
+                document.getElementById('alertNoData').style.display = 'none';
                 renderizarDashboard(info, mesVal, anio);
                 
                 if (!info.existeHoja || info.totalSupervisiones === 0) {
@@ -517,9 +599,11 @@
                 }
             })
             .catch(err => {
-                hideLoading();
-                console.error("Error:", err);
-                Swal.fire("Error", "Problema de conexión con el servidor.", "error");
+                if (!cachedInfo) {
+                    hideLoading();
+                    console.error("Error:", err);
+                    Swal.fire("Error", "Problema de conexión con el servidor.", "error");
+                }
             });
         }
 
@@ -879,7 +963,8 @@
             .then(data => {
                 hideLoading();
                 if (data.status === "success") {
-                    Swal.fire("Eliminado", data.data.message, "success").then(() => consultarDatos());
+                    invalidarDatosCacheProyecto(proyecto);
+                    Swal.fire("Eliminado", data.data.message, "success").then(() => consultarDatos(true));
                 } else {
                     Swal.fire("Error", data.message, "error");
                 }
@@ -1051,6 +1136,7 @@
                 hideLoading();
 
                 if (resp.status === "success") {
+                    invalidarDatosCacheProyecto(proyecto);
                     Swal.fire("Restaurado", resp.data.message, "success")
                         .then(() => abrirPapelera());
                 } else {

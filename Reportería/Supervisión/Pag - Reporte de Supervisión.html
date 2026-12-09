@@ -6,6 +6,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -32,16 +34,67 @@
         <div class="menu-sup-spacer" aria-hidden="true"></div>
         <div class="menu-sup-title">Menú de Supervisión</div>
         <div class="menu-sup-session-wrap">
-            <button type="button" class="btn-sup-session" id="btnSupSession" onclick="manejarClickSesionMenu()">
+            <button type="button" class="btn-sup-session" id="btnSupSession" onclick="manejarClickSesionMenu()" style="display:none;">
                 <i class="fas fa-user-circle"></i>
                 <span id="btnSupSessionLabel">Iniciar sesión</span>
             </button>
         </div>
     </div>
-    
+
     <div class="app-container">
-        <div class="menu-container">
-            
+
+        <!-- ==================== PANTALLA DE INICIO DE SESIÓN (ANTES DE MOSTRAR MENÚ) ==================== -->
+        <div id="menuLoginGate" class="sup-gate-wrap" style="display:none;">
+            <div class="sup-gate-card">
+                <div class="sup-gate-icon">
+                    <i class="fas fa-user-lock"></i>
+                </div>
+                <h2 class="sup-gate-title">Iniciar sesión</h2>
+                <p class="sup-gate-sub">Ingresa con tu usuario de supervisor o administrador para acceder al módulo de supervisión.</p>
+
+                <div class="sup-gate-tabs" role="tablist" aria-label="Tipo de acceso">
+                    <button type="button" class="sup-gate-tab active" id="gateTabSup" onclick="seleccionarTipoLoginGate('supervisor')">
+                        <i class="fas fa-user"></i>Supervisor
+                    </button>
+                    <button type="button" class="sup-gate-tab" id="gateTabAdmin" onclick="seleccionarTipoLoginGate('admin')">
+                        <i class="fas fa-user-shield"></i>Administrador
+                    </button>
+                </div>
+
+                <form id="formGateLogin" onsubmit="enviarLoginGate(event)">
+                    <div class="sup-gate-field" id="gateWrapSupervisor">
+                        <label for="gateSelectSupervisor">Supervisor</label>
+                        <select id="gateSelectSupervisor" required>
+                            <option value="">Seleccionar supervisor...</option>
+                        </select>
+                    </div>
+                    <div class="sup-gate-field">
+                        <label for="gateInputPassword">Contraseña</label>
+                        <input type="password" id="gateInputPassword" placeholder="Ingresa tu contraseña" autocomplete="current-password" required>
+                    </div>
+                    <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
+                    <button type="submit" class="sup-gate-submit" id="gateBtnSubmit">
+                        <i class="fas fa-sign-in-alt"></i>
+                        <span>Ingresar</span>
+                    </button>
+                </form>
+            </div>
+
+            <div class="sup-gate-nav">
+                <div class="nav-button" onclick="window.location.href='../Pag - Reportería.html';">
+                    <span><i class="fas fa-arrow-left"></i></span>
+                    <p>Volver Atrás</p>
+                </div>
+                <div class="nav-button" onclick="window.location.href='../../index.html';">
+                    <span><i class="fas fa-home"></i></span>
+                    <p>Menú Principal</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== CONTENIDO DEL MENÚ (SOLO CON SESIÓN ACTIVA) ==================== -->
+        <div class="menu-container" id="menuSupervisionContenido" style="display:none;">
+
             <div class="menu-item" onclick="window.location.href='Reporte de Supervisión.html';">
                 <span><i class="fa-solid fa-clipboard-check"></i></span>
                 <p>Reporte de Supervisión</p>
@@ -58,7 +111,7 @@
                 <span><i class="fa-solid fa-calendar-check"></i></span>
                 <p>Programación de Supervisiones</p>
             </div>
-            
+
             <div class="menu-item" onclick="window.location.href='Datos de Supervisiones.html';">
                 <span><i class="fa-solid fa-cloud"></i></span>
                 <p>Revisión de Supervisiones</p>
@@ -84,22 +137,118 @@
         e.preventDefault();
     });
 
-    function actualizarBotonSesionMenu() {
+    let modoLoginGate = 'supervisor';
+
+    function poblarSupervisoresGate() {
+        const sel = document.getElementById('gateSelectSupervisor');
+        if (!sel) return;
+        const lista = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+            ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+            : [];
+        sel.innerHTML = '<option value="">Seleccionar supervisor...</option>';
+        lista.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s;
+            opt.textContent = s;
+            sel.appendChild(opt);
+        });
+    }
+
+    function seleccionarTipoLoginGate(tipo) {
+        modoLoginGate = tipo === 'admin' ? 'admin' : 'supervisor';
+        document.getElementById('gateTabSup')?.classList.toggle('active', modoLoginGate === 'supervisor');
+        document.getElementById('gateTabAdmin')?.classList.toggle('active', modoLoginGate === 'admin');
+        const wrap = document.getElementById('gateWrapSupervisor');
+        const sel = document.getElementById('gateSelectSupervisor');
+        if (wrap) wrap.style.display = modoLoginGate === 'admin' ? 'none' : 'block';
+        if (sel) sel.required = modoLoginGate !== 'admin';
+        ocultarErrorGate();
+        document.getElementById('gateInputPassword')?.focus();
+    }
+
+    function mostrarErrorGate(msg) {
+        const el = document.getElementById('gateErrorMsg');
+        if (!el) return;
+        el.textContent = msg;
+        el.style.display = 'block';
+    }
+
+    function ocultarErrorGate() {
+        const el = document.getElementById('gateErrorMsg');
+        if (el) {
+            el.textContent = '';
+            el.style.display = 'none';
+        }
+    }
+
+    function sincronizarEstadoSesionMenu() {
         const btn = document.getElementById('btnSupSession');
         const lbl = document.getElementById('btnSupSessionLabel');
-        if (!btn || !lbl || !window.SUPERVISION_AUTH) return;
+        const gate = document.getElementById('menuLoginGate');
+        const contenido = document.getElementById('menuSupervisionContenido');
+        if (!window.SUPERVISION_AUTH) return;
+
         const sesion = window.SUPERVISION_AUTH.getSession();
-        const icon = btn.querySelector('i');
+        const icon = btn ? btn.querySelector('i') : null;
+
         if (sesion) {
-            btn.classList.add('logged-in');
-            lbl.textContent = sesion.role === 'admin' ? 'Admin' : sesion.supervisor.split(' ')[0];
-            btn.title = sesion.role === 'admin' ? 'Sesión activa: Administrador' : 'Sesión activa: ' + sesion.supervisor;
-            if (icon) icon.className = sesion.role === 'admin' ? 'fas fa-user-shield' : 'fas fa-user-check';
+            if (gate) gate.style.display = 'none';
+            if (contenido) contenido.style.display = 'grid';
+            if (btn && lbl) {
+                btn.style.display = 'inline-flex';
+                btn.classList.add('logged-in');
+                lbl.textContent = sesion.role === 'admin' ? 'Admin' : sesion.supervisor.split(' ')[0];
+                btn.title = sesion.role === 'admin' ? 'Sesión activa: Administrador' : 'Sesión activa: ' + sesion.supervisor;
+                if (icon) icon.className = sesion.role === 'admin' ? 'fas fa-user-shield' : 'fas fa-user-check';
+            }
+            window.SUPERVISION_AUTH.prefetchAgendaMesActual();
         } else {
-            btn.classList.remove('logged-in');
-            lbl.textContent = 'Iniciar sesión';
-            btn.title = 'Iniciar sesión de supervisor';
-            if (icon) icon.className = 'fas fa-user-circle';
+            if (contenido) contenido.style.display = 'none';
+            if (gate) gate.style.display = 'flex';
+            if (btn) btn.style.display = 'none';
+        }
+    }
+
+    async function enviarLoginGate(ev) {
+        ev.preventDefault();
+        ocultarErrorGate();
+        const esAdmin = modoLoginGate === 'admin';
+        const supervisor = document.getElementById('gateSelectSupervisor')?.value || '';
+        const password = document.getElementById('gateInputPassword')?.value || '';
+        const btnSubmit = document.getElementById('gateBtnSubmit');
+
+        if (!esAdmin && !supervisor) {
+            mostrarErrorGate('Selecciona tu nombre de supervisor.');
+            return;
+        }
+        if (!password) {
+            mostrarErrorGate('Ingresa tu contraseña.');
+            return;
+        }
+
+        if (btnSubmit) {
+            btnSubmit.disabled = true;
+            btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Verificando...</span>';
+        }
+
+        try {
+            const nueva = await window.SUPERVISION_AUTH.iniciarSesionAPI({ supervisor, password, esAdmin });
+            document.getElementById('gateInputPassword').value = '';
+            sincronizarEstadoSesionMenu();
+            if (window.Swal) {
+                Swal.fire({
+                    icon: 'success',
+                    title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            }
+        } catch (err) {
+            mostrarErrorGate(err.message || 'Credenciales incorrectas.');
+        } finally {
+            if (btnSubmit) {
+                btnSubmit.disabled = false;
+                btnSubmit.innerHTML = '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
+            }
         }
     }
 
@@ -107,23 +256,14 @@
         if (!window.SUPERVISION_AUTH) return;
         const sesion = window.SUPERVISION_AUTH.getSession();
         if (!sesion) {
-            await window.SUPERVISION_AUTH.abrirModalLogin({
-                onSuccess: (nueva) => {
-                    actualizarBotonSesionMenu();
-                    Swal.fire({
-                        icon: 'success',
-                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
-                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
-                    });
-                }
-            });
+            sincronizarEstadoSesionMenu();
             return;
         }
 
         const res = await Swal.fire({
             title: sesion.role === 'admin' ? 'Administrador' : sesion.supervisor,
             text: sesion.role === 'admin'
-                ? 'Tienes acceso completo al panel de programación y equipo.'
+                ? 'Tienes acceso completo a programación, reportes, equipo y revisión.'
                 : 'Tu usuario se cargará automáticamente en el Reporte y en tu Programación.',
             icon: 'info',
             showDenyButton: sesion.role === 'supervisor',
@@ -139,7 +279,7 @@
         if (res.isConfirmed) {
             await window.SUPERVISION_AUTH.abrirModalLogin({
                 onSuccess: (nueva) => {
-                    actualizarBotonSesionMenu();
+                    sincronizarEstadoSesionMenu();
                     Swal.fire({
                         icon: 'success',
                         title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Sesión cambiada a ' + nueva.supervisor,
@@ -151,7 +291,7 @@
             await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
         } else if (res.dismiss === Swal.DismissReason.cancel) {
             window.SUPERVISION_AUTH.clearSession();
-            actualizarBotonSesionMenu();
+            sincronizarEstadoSesionMenu();
             Swal.fire({
                 icon: 'info',
                 title: 'Sesión cerrada',
@@ -160,8 +300,11 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', actualizarBotonSesionMenu);
+    document.addEventListener('DOMContentLoaded', () => {
+        poblarSupervisoresGate();
+        sincronizarEstadoSesionMenu();
+    });
 </script>
-    
+
 </body>
 </html>

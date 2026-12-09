@@ -2066,6 +2066,13 @@ document.addEventListener('DOMContentLoaded', async function() {
         $selectSubUbicacion = $('#select-sub-ubicacion');
         $fechaInput = $('#fecha-supervision');
         $btnPag1Siguiente = $('#btn-pag1-siguiente');
+        if (window.SUPERVISION_AUTH && !window.SUPERVISION_AUTH.getSession()) {
+            const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+            if (!nuevaSesion) {
+                window.location.href = 'Pag - Reporte de Supervisión.html';
+                return;
+            }
+        }
         inicializarProyectosUbicaciones();
         paginasDisponibles = [...PAGES_CONFIG];
         await generateAllPages();
@@ -2336,6 +2343,7 @@ async function loadSession() {
         $('#select-ubicacion').val(data.ubicacion);
         actualizarSubUbicaciones();
         $('#select-sub-ubicacion').val(data.subUbicacion || '');
+        aplicarSupervisorDesdeSesion();
         validarPagina1();
         if (data.reporteId) reporteIdSesion = data.reporteId;
         else reporteIdSesion = generarReporteId();
@@ -2645,14 +2653,26 @@ function aplicarSupervisorDesdeSesion() {
     try {
         if (!window.SUPERVISION_AUTH || !$selectSupervisor || !$selectSupervisor.length) return;
         const sesion = window.SUPERVISION_AUTH.getSession();
-        if (!sesion || sesion.role !== 'supervisor' || !sesion.supervisor) return;
-        if ($selectSupervisor.val()) return;
-        const sup = sesion.supervisor;
-        if ($selectSupervisor.find(`option[value="${sup.replace(/"/g, '\\"')}"]`).length === 0) {
-            $selectSupervisor.append(`<option value="${sup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}">${sup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</option>`);
+        if (!sesion) return;
+
+        if (sesion.role === 'supervisor' && sesion.supervisor) {
+            const sup = sesion.supervisor;
+            const supEsc = sup.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            if ($selectSupervisor.find(`option[value="${sup.replace(/"/g, '\\"')}"]`).length === 0) {
+                $selectSupervisor.append(`<option value="${supEsc}">${supEsc}</option>`);
+            }
+            $selectSupervisor.val(sup);
+            $selectSupervisor
+                .prop('disabled', true)
+                .addClass('campo-bloqueado-sesion')
+                .attr('title', 'Supervisor de la sesión activa (no editable)');
+            validarPagina1();
+        } else {
+            $selectSupervisor
+                .prop('disabled', false)
+                .removeClass('campo-bloqueado-sesion')
+                .removeAttr('title');
         }
-        $selectSupervisor.val(sup);
-        validarPagina1();
     } catch (e) {
         console.warn('No se pudo preseleccionar supervisor desde sesión:', e);
     }

@@ -99,35 +99,6 @@
         </div>
     </div>
 
-    <!-- MODAL CONFIGURACIÓN MANUAL (NO es bootstrap.Modal) -->
-    <div class="cfg-modal-backdrop" id="cfgModalBackdrop"></div>
-    <div class="cfg-modal-wrapper" id="cfgModalWrapper">
-        <div class="cfg-modal-content">
-            <div class="cfg-modal-header">
-                <h5><i class="fas fa-cog me-2"></i>Configuraciones</h5>
-                <button type="button" class="btn-close" onclick="cerrarConfig()" aria-label="Close"></button>
-            </div>
-            <div class="cfg-modal-body">
-                <div class="config-section-title">Modo de Revisión</div>
-
-                <div class="setting-item">
-                    <div class="setting-info">
-                        <div class="setting-title">
-                            <i class="fas fa-user-shield"></i>
-                            <span>Modo Administrador</span>
-                        </div>
-                        <p class="setting-description">
-                            Al activarlo se habilitan funciones avanzadas: papelera de reciclaje, botón de eliminar y acciones sin pedir contraseña. Requiere contraseña general para activarse.
-                        </p>
-                    </div>
-                    <div class="form-check form-switch">
-                        <input class="form-check-input" type="checkbox" id="toggle-modo-admin">
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- HEADER -->
     <div class="header">
         <div class="header-spacer"></div>
@@ -136,44 +107,49 @@
             <button class="header-btn" id="btnVerPapelera" onclick="abrirPapelera()" title="Papelera de reciclaje" style="display: none;">
                 <i class="fas fa-trash-restore"></i>
             </button>
-            <button class="header-btn" id="btnConfig" onclick="abrirConfig()" title="Configuraciones">
-                <i class="fas fa-cog"></i>
-            </button>
         </div>
     </div>
 
     <div class="container-custom">
         
         <div class="card-custom">
-            <h5 class="mb-3 text-secondary border-bottom pb-2">
-                <i class="fas fa-sliders-h me-2"></i>Panel de Control - Revisión de Supervisiones
-            </h5>
+            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center border-bottom pb-2 mb-3 gap-2">
+                <div>
+                    <h5 class="mb-1 text-secondary">
+                        <i class="fas fa-sliders-h me-2"></i>Revisión de Supervisiones
+                    </h5>
+                    <div class="small text-muted" id="perfilSubtitulo">Cargando perfil...</div>
+                </div>
+                <span class="admin-indicator" id="indicadorAdmin">
+                    <i class="fas fa-user-shield"></i> Modo Administrador
+                </span>
+            </div>
             <div class="row g-3 align-items-end">
                 <div class="col-md-3">
-                    <label class="form-label fw-bold">Proyecto</label>
-                    <select id="filtroProyecto" class="form-select"></select>
+                    <label class="form-label fw-bold" for="filtroProyecto">Proyecto</label>
+                    <select id="filtroProyecto" class="form-select">
+                        <option value="TODOS">Todos los proyectos</option>
+                    </select>
                 </div>
-                <div class="col-md-2">
-                    <label class="form-label fw-bold">Mes</label>
+                <div class="col-md-3" id="wrapFiltroSupervisor" style="display: none;">
+                    <label class="form-label fw-bold" for="filtroSupervisor">Supervisor</label>
+                    <select id="filtroSupervisor" class="form-select">
+                        <option value="TODOS">Todos los supervisores</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label fw-bold" for="filtroMes">Mes</label>
                     <select id="filtroMes" class="form-select"></select>
                 </div>
-                <div class="col-md-2">
-                    <label class="form-label fw-bold">Año</label>
+                <div class="col-6 col-md-2">
+                    <label class="form-label fw-bold" for="filtroAnio">Año</label>
                     <select id="filtroAnio" class="form-select"></select>
                 </div>
-                <div class="col-md-5">
-                    <button class="btn-custom" onclick="consultarDatos()">
-                        <i class="fas fa-search me-1"></i> Consultar
+                <div class="col-md-2">
+                    <button class="btn-custom" id="btnConsultarDatos" onclick="consultarDatos(true)">
+                        <i class="fas fa-sync-alt me-1" id="iconConsultarDatos"></i> Actualizar
                     </button>
                 </div>
-            </div>
-            <div class="mt-2">
-                <span class="password-indicator" id="indicadorAcceso">
-                    <i class="fas fa-unlock-alt"></i> Acceso verificado
-                </span>
-                <span class="admin-indicator" id="indicadorAdmin">
-                    <i class="fas fa-user-shield"></i> Modo Administrador activo
-                </span>
             </div>
         </div>
 
@@ -239,7 +215,34 @@
                         <div class="card-custom">
                             <div class="chart-box"><canvas id="chartUbicaciones"></canvas></div>
                             <div class="text-center mt-2">
-                                <small class="text-muted"><i class="fas fa-info-circle me-1"></i>Supervisiones por ubicación</small>
+                                <small class="text-muted" id="tituloGraficoUbicacion"><i class="fas fa-info-circle me-1"></i>Supervisiones por ubicación</small>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RESUMEN CONSOLIDADO POR SUPERVISOR (SOLO ADMINISTRADOR) -->
+                <div class="row mb-4" id="seccionResumenSupervisores" style="display: none;">
+                    <div class="col-12">
+                        <div class="card-custom">
+                            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3 border-bottom pb-2 gap-2">
+                                <h5 class="text-secondary mb-0"><i class="fas fa-users me-2"></i>Desempeño por Supervisor</h5>
+                                <small class="text-muted">Haz clic en un supervisor para filtrar el tablero</small>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-hover align-middle mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th>Supervisor</th>
+                                            <th class="text-center" style="width: 130px;">Supervisiones</th>
+                                            <th class="text-center" style="width: 150px;">Calificación Prom.</th>
+                                            <th class="text-center" style="width: 140px;">Hallazgos Activos</th>
+                                            <th class="text-center" style="width: 120px;">Cerrados</th>
+                                            <th class="text-center" style="width: 110px;">Detalle</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="tablaResumenSupervisores"></tbody>
+                                </table>
                             </div>
                         </div>
                     </div>
@@ -254,7 +257,7 @@
                                     <span class="input-group-text bg-light border-end-0">
                                         <i class="fas fa-filter text-muted"></i>
                                     </span>
-                                    <input type="text" id="filtroTabla" class="form-control border-start-0" placeholder="Buscar supervisor, ubicación...">
+                                    <input type="text" id="filtroTabla" class="form-control border-start-0" placeholder="Buscar proyecto, supervisor, ubicación...">
                                 </div>
                             </div>
 
@@ -264,7 +267,7 @@
                                         <tr>
                                             <th style="width: 100px;">Fecha</th>
                                             <th>Supervisor</th>
-                                            <th>Ubicación</th>
+                                            <th>Proyecto / Ubicación</th>
                                             <th>Sub Ubicación</th>
                                             <th class="text-center" style="width: 95px;">Puntaje</th>
                                             <th class="text-center" style="width: 95px;">Hallazgos</th>

@@ -13,27 +13,23 @@
 
         let tabDashboardActual = 'resumen';
         let datosHallazgosGlobal = [];
-        let hallazgosCargadosPara = '';
         let filtroEstadoHallazgo = 'TODOS';
         let ultimoDashboardData = null;
 
-        const sessionPasswords = {};
-        let proyectoActivo = null;
-        function getAdminSessionToken() {
-            const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-            return (ses && ses.role === 'admin' && ses.token) ? ses.token : '';
-        }
-        let modoAdmin = sessionStorage.getItem('modoAdmin') === 'true' || Boolean(getAdminSessionToken());
+        let sesionActual = null;
+        let modoAdmin = false;
+        let rawDatasetMes = null;
+        let proyectoPapeleraActual = '';
+        let listaProyectosDisponibles = [];
 
-        function getAdminPasswordSession() {
-            return modoAdmin ? (sessionStorage.getItem('adminPasswordSession') || '') : '';
+        function getSessionToken() {
+            const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : sesionActual;
+            return (ses && ses.token) ? ses.token : '';
         }
 
-        function getAuthPayload(proyecto) {
+        function getAuthPayload() {
             return {
-                password: sessionPasswords[proyecto] || '',
-                adminPassword: getAdminPasswordSession(),
-                sessionToken: getAdminSessionToken()
+                sessionToken: getSessionToken()
             };
         }
 
@@ -41,6 +37,7 @@
         let bodyStateBackup = null;
 
         const mesesNombres = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+        const mesesCortos = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
 
         // =========================================================
         // FIX FOCUS SWEETALERT
@@ -60,7 +57,7 @@
                 if (swalContainers.length > 0) {
                     const activeEl = document.activeElement;
                     const inputSwal = document.querySelector('.swal2-container .swal2-input, .swal2-container .swal2-textarea');
-                    if (inputSwal && activeEl !== inputSwal && 
+                    if (inputSwal && activeEl !== inputSwal &&
                         !swalContainers[swalContainers.length - 1].contains(activeEl)) {
                         setTimeout(() => { try { inputSwal.focus(); } catch(e) {} }, 50);
                     }
@@ -72,7 +69,6 @@
             });
         }
 
-        // Guarda el estado del body para restaurarlo después
         function guardarEstadoBody() {
             bodyStateBackup = {
                 overflow: document.body.style.overflow,
@@ -81,10 +77,8 @@
             };
         }
 
-        // Restaura el estado del body y limpia cualquier backdrop huérfano
         function restaurarEstadoBody() {
             setTimeout(() => {
-                // Solo limpia si NO hay ningún modal de Bootstrap realmente abierto
                 const bootstrapModalesAbiertos = document.querySelectorAll('.modal.show').length;
                 if (bootstrapModalesAbiertos === 0) {
                     document.querySelectorAll('.modal-backdrop').forEach(bd => bd.remove());
@@ -92,7 +86,6 @@
                     document.body.style.overflow = '';
                     document.body.style.paddingRight = '';
                 } else if (bodyStateBackup) {
-                    // Si hay un modal Bootstrap abierto, restaurar el estado guardado
                     document.body.classList.add('modal-open');
                     if (bodyStateBackup.paddingRight) {
                         document.body.style.paddingRight = bodyStateBackup.paddingRight;
@@ -102,7 +95,6 @@
         }
 
         function swalConInput(config) {
-            // No hacemos nada especial más que forzar foco. El observer ya limpia aria-hidden.
             return Swal.fire(config);
         }
 
@@ -115,9 +107,9 @@
         }
 
         // =========================================================
-        // INICIALIZACIÓN
+        // INICIALIZACIÓN POR PERFIL DE SESIÓN
         // =========================================================
-        window.onload = function() {
+        window.onload = async function() {
             fixSwalFocus();
 
             modalPDF = new bootstrap.Modal(document.getElementById('modalPDF'));
@@ -148,370 +140,140 @@
 
             document.getElementById('buscarHallazgo')?.addEventListener('input', renderizarHallazgos);
 
-            document.getElementById('toggle-modo-admin').checked = modoAdmin;
-            aplicarEstadoAdminUI();
-
             // Inicializar selects de mes/año
             const selectMes = document.getElementById('filtroMes');
             mesesNombres.forEach((m, i) => {
-                let opt = document.createElement('option');
+                const opt = document.createElement('option');
                 opt.value = (i + 1).toString().padStart(2, '0');
                 opt.text = m;
-                if(i === new Date().getMonth()) opt.selected = true;
+                if (i === new Date().getMonth()) opt.selected = true;
                 selectMes.appendChild(opt);
             });
 
             const selectAnio = document.getElementById('filtroAnio');
             const currentYear = new Date().getFullYear();
-            const prevYear = currentYear - 1;
-
-            let optPrev = document.createElement('option');
-            optPrev.value = prevYear; optPrev.text = prevYear;
-            selectAnio.appendChild(optPrev);
-
-            let optCurr = document.createElement('option');
-            optCurr.value = currentYear; optCurr.text = currentYear; optCurr.selected = true;
-            selectAnio.appendChild(optCurr);
-
-            document.getElementById('filtroTabla').addEventListener('keyup', filtrarTablaLocal);
-
-            document.getElementById('filtroProyecto').addEventListener('change', function() {
-                const nuevo = this.value;
-                if (proyectoActivo !== nuevo) {
-                    proyectoActivo = null;
-                    document.getElementById('indicadorAcceso').classList.remove('active');
-                    if (!modoAdmin) {
-                        document.getElementById('btnVerPapelera').style.display = 'none';
-                    }
-                }
+            [currentYear - 1, currentYear].forEach(y => {
+                const opt = document.createElement('option');
+                opt.value = y;
+                opt.text = y;
+                if (y === currentYear) opt.selected = true;
+                selectAnio.appendChild(opt);
             });
 
-            // Toggle del modo admin
-            document.getElementById('toggle-modo-admin').addEventListener('change', function() {
-                manejarToggleAdmin(this.checked);
-            });
-
-            cargarProyectos();
-        };
-
-        // =========================================================
-        // MODAL CONFIG MANUAL (NO bootstrap.Modal)
-        // =========================================================
-        function abrirConfig() {
-            document.getElementById('toggle-modo-admin').checked = modoAdmin;
-            document.getElementById('cfgModalBackdrop').classList.add('show');
-            document.getElementById('cfgModalWrapper').classList.add('show');
-            document.body.style.overflow = 'hidden';
-        }
-
-        function cerrarConfig() {
-            document.getElementById('cfgModalBackdrop').classList.remove('show');
-            document.getElementById('cfgModalWrapper').classList.remove('show');
-            document.body.style.overflow = '';
-        }
-
-        // Cerrar al hacer clic en el backdrop
-        document.getElementById('cfgModalBackdrop').addEventListener('click', cerrarConfig);
-
-        async function manejarToggleAdmin(activar) {
-            const $toggle = document.getElementById('toggle-modo-admin');
-            // Resetear visualmente el toggle al estado anterior
-            $toggle.checked = !activar;
-
-            // Cerrar el modal manual de configuración
-            cerrarConfig();
-            await new Promise(resolve => setTimeout(resolve, 250));
-
-            if (activar) {
-                const result = await swalConInput({
-                    title: 'Activar Modo Administrador',
-                    html: `<p>Ingresa la contraseña general para activar las funciones avanzadas.</p>`,
-                    input: 'password',
-                    inputPlaceholder: 'Contraseña general',
-                    inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
-                    icon: 'question',
-                    showCancelButton: true,
-                    confirmButtonText: 'Activar',
-                    confirmButtonColor: '#2ecc71',
-                    cancelButtonText: 'Cancelar',
-                    allowOutsideClick: false,
-                    didOpen: () => {
-                        setTimeout(() => {
-                            const inp = document.querySelector('.swal2-container .swal2-input');
-                            if (inp) inp.focus();
-                        }, 100);
-                    }
-                });
-
-                restaurarEstadoBody();
-
-                if (!result.isConfirmed) {
-                    setTimeout(abrirConfig, 200);
-                    return;
-                }
-
-                const passwordIngresada = result.value;
-                if (!passwordIngresada) {
-                    Swal.fire('Atención', 'Debes ingresar la contraseña.', 'warning');
-                    setTimeout(abrirConfig, 200);
-                    return;
-                }
-
-                showLoading();
-                try {
-                    const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                        method: 'POST',
-                        body: JSON.stringify({ action: "validarAdminPassword", password: passwordIngresada })
-                    }).then(r => r.json());
-                    hideLoading();
-
-                    if (resp.status === "success" && resp.data.valida) {
-                        modoAdmin = true;
-                        sessionStorage.setItem('modoAdmin', 'true');
-                        sessionStorage.setItem('adminPasswordSession', passwordIngresada);
-                        aplicarEstadoAdminUI();
-                        Swal.fire({
-                            icon: 'success',
-                            title: 'Modo Administrador activado',
-                            toast: true, position: 'top-end',
-                            showConfirmButton: false, timer: 2000
-                        });
-                    } else {
-                        Swal.fire('Contraseña incorrecta', 'No se pudo activar el modo administrador.', 'error');
-                        setTimeout(abrirConfig, 200);
-                    }
-                } catch (e) {
-                    hideLoading();
-                    Swal.fire('Error', 'No se pudo validar la contraseña.', 'error');
-                    setTimeout(abrirConfig, 200);
-                }
-            } else {
-                modoAdmin = false;
-                sessionStorage.removeItem('modoAdmin');
-                sessionStorage.removeItem('adminPasswordSession');
-                aplicarEstadoAdminUI();
-                Swal.fire({
-                    icon: 'info',
-                    title: 'Modo Administrador desactivado',
-                    toast: true, position: 'top-end',
-                    showConfirmButton: false, timer: 2000
-                });
+            // Requerir sesión activa de Supervisor o Administrador
+            sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+            if (!sesionActual && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
+                sesionActual = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
             }
-        }
+            if (!sesionActual) {
+                window.location.href = 'Pag - Reporte de Supervisión.html';
+                return;
+            }
 
-        function aplicarEstadoAdminUI() {
-            const $btnPapelera = document.getElementById('btnVerPapelera');
-            const $indicadorAdmin = document.getElementById('indicadorAdmin');
-            const $btnConfig = document.getElementById('btnConfig');
-            const $toggle = document.getElementById('toggle-modo-admin');
+            modoAdmin = sesionActual.role === 'admin';
+            aplicarEstadoPerfilUI();
 
-            $toggle.checked = modoAdmin;
+            // Poblar selectores iniciales sin esperar red
+            const proyectosIniciales = window.SUPERVISION_AUTH
+                ? window.SUPERVISION_AUTH.getCachedProyectos()
+                : [];
+            poblarSelectProyectosDashboard(proyectosIniciales);
 
             if (modoAdmin) {
-                $indicadorAdmin.classList.add('active');
-                $btnConfig.classList.add('admin-active');
-                const proyecto = document.getElementById('filtroProyecto').value;
-                if (proyecto) $btnPapelera.style.display = 'flex';
-            } else {
-                $indicadorAdmin.classList.remove('active');
-                $btnConfig.classList.remove('admin-active');
-                $btnPapelera.style.display = 'none';
+                const supsIniciales = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                    ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                    : [];
+                poblarSelectSupervisoresDashboard(supsIniciales);
             }
 
-            if (datosTablaGlobal.length > 0) {
-                renderizarTabla(datosTablaGlobal);
-            }
-            if (datosHallazgosGlobal.length > 0) {
-                renderizarHallazgos();
+            document.getElementById('filtroTabla').addEventListener('keyup', filtrarTablaLocal);
+            document.getElementById('filtroProyecto').addEventListener('change', aplicarFiltrosLocalesYRenderizar);
+            document.getElementById('filtroSupervisor')?.addEventListener('change', aplicarFiltrosLocalesYRenderizar);
+            document.getElementById('filtroMes').addEventListener('change', () => consultarDatos(false));
+            document.getElementById('filtroAnio').addEventListener('change', () => consultarDatos(false));
+
+            consultarDatos(false);
+        };
+
+        function aplicarEstadoPerfilUI() {
+            const $btnPapelera = document.getElementById('btnVerPapelera');
+            const $indicadorAdmin = document.getElementById('indicadorAdmin');
+            const $wrapSup = document.getElementById('wrapFiltroSupervisor');
+            const $subtitulo = document.getElementById('perfilSubtitulo');
+
+            if (modoAdmin) {
+                if ($indicadorAdmin) $indicadorAdmin.classList.add('active');
+                if ($btnPapelera) $btnPapelera.style.display = 'flex';
+                if ($wrapSup) $wrapSup.style.display = '';
+                if ($subtitulo) {
+                    $subtitulo.textContent = 'Vista consolidada de todos los proyectos y supervisores';
+                }
+            } else {
+                if ($indicadorAdmin) $indicadorAdmin.classList.remove('active');
+                if ($btnPapelera) $btnPapelera.style.display = 'none';
+                if ($wrapSup) $wrapSup.style.display = 'none';
+                if ($subtitulo) {
+                    $subtitulo.textContent = `Perfil de ${sesionActual ? sesionActual.supervisor : 'Supervisor'} · Tus supervisiones y hallazgos`;
+                }
             }
         }
 
-        // =========================================================
-        // CARGA DE PROYECTOS
-        // =========================================================
         function poblarSelectProyectosDashboard(lista) {
             const select = document.getElementById('filtroProyecto');
             if (!select) return;
-            const prev = select.value;
-            select.innerHTML = '';
-            if (Array.isArray(lista) && lista.length > 0) {
-                lista.forEach(p => {
-                    let opt = document.createElement('option');
-                    opt.value = p; opt.text = p;
-                    if (prev && prev === p) opt.selected = true;
-                    select.appendChild(opt);
-                });
-            } else {
-                let opt = document.createElement('option');
-                opt.value = ""; opt.text = "Sin proyectos";
+            const prev = select.value || 'TODOS';
+            const unicos = Array.from(new Set((lista || []).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+            listaProyectosDisponibles = unicos;
+
+            select.innerHTML = '<option value="TODOS">Todos los proyectos</option>';
+            unicos.forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p;
+                opt.text = p;
+                if (prev === p) opt.selected = true;
                 select.appendChild(opt);
-            }
+            });
         }
 
-        function cargarProyectos() {
-            const iniciales = window.SUPERVISION_AUTH
-                ? window.SUPERVISION_AUTH.getCachedProyectos()
-                : [];
-            if (iniciales.length > 0) {
-                poblarSelectProyectosDashboard(iniciales);
-            } else {
-                showLoading();
-            }
+        function poblarSelectSupervisoresDashboard(lista) {
+            const select = document.getElementById('filtroSupervisor');
+            if (!select) return;
+            const prev = select.value || 'TODOS';
+            const unicos = Array.from(new Set((lista || []).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
 
-            fetch(URL_SCRIPT_GOOGLE, {
-                method: 'POST',
-                body: JSON.stringify({ action: "obtenerProyectos" })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (iniciales.length === 0) hideLoading();
-                if (data.status === "success" && data.data && Array.isArray(data.data.proyectos) && data.data.proyectos.length > 0) {
-                    if (window.SUPERVISION_AUTH) window.SUPERVISION_AUTH.setCachedProyectos(data.data.proyectos);
-                    poblarSelectProyectosDashboard(data.data.proyectos);
-                } else if (iniciales.length === 0) {
-                    poblarSelectProyectosDashboard([]);
-                    Swal.fire('Atención', data.message || 'No se encontraron proyectos con hojas de cálculo.', 'info');
-                }
-            })
-            .catch(err => {
-                if (iniciales.length === 0) {
-                    hideLoading();
-                    console.error(err);
-                    Swal.fire("Error", "Problema de conexión al cargar proyectos.", "error");
-                }
+            select.innerHTML = '<option value="TODOS">Todos los supervisores</option>';
+            unicos.forEach(s => {
+                const opt = document.createElement('option');
+                opt.value = s;
+                opt.text = s;
+                if (prev === s) opt.selected = true;
+                select.appendChild(opt);
             });
         }
 
         function showLoading() { document.getElementById('overlay').style.display = 'flex'; }
         function hideLoading() { document.getElementById('overlay').style.display = 'none'; }
 
-        // =========================================================
-        // VALIDACIÓN DE PASSWORD DEL PROYECTO
-        // =========================================================
-        async function asegurarPasswordProyecto(proyecto) {
-            if (modoAdmin) {
-                if (getAdminPasswordSession() || getAdminSessionToken()) {
-                    proyectoActivo = proyecto;
-                    document.getElementById('indicadorAcceso').classList.add('active');
-                    document.getElementById('btnVerPapelera').style.display = 'flex';
-                    return true;
-                }
-                // Si el modo admin venía guardado de una sesión previa sin clave en memoria, pedirla una sola vez
-                const resAdmin = await swalConInput({
-                    title: 'Confirmar Modo Administrador',
-                    html: `<p>Ingresa la contraseña general una vez para consultar cualquier proyecto sin volver a pedir clave.</p>`,
-                    input: 'password',
-                    inputPlaceholder: 'Contraseña general',
-                    inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
-                    icon: 'question',
-                    showCancelButton: true,
-                    confirmButtonText: 'Confirmar',
-                    cancelButtonText: 'Cancelar',
-                    confirmButtonColor: '#2ecc71',
-                    allowOutsideClick: false
-                });
-                restaurarEstadoBody();
-                if (!resAdmin.isConfirmed || !resAdmin.value) return false;
-                showLoading();
-                try {
-                    const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                        method: 'POST',
-                        body: JSON.stringify({ action: "validarAdminPassword", password: resAdmin.value })
-                    }).then(r => r.json());
-                    hideLoading();
-                    if (resp.status === "success" && resp.data.valida) {
-                        sessionStorage.setItem('adminPasswordSession', resAdmin.value);
-                        proyectoActivo = proyecto;
-                        document.getElementById('indicadorAcceso').classList.add('active');
-                        document.getElementById('btnVerPapelera').style.display = 'flex';
-                        return true;
-                    } else {
-                        Swal.fire('Contraseña incorrecta', 'La contraseña general no es válida.', 'error');
-                        return false;
-                    }
-                } catch (e) {
-                    hideLoading();
-                    Swal.fire('Error', 'No se pudo validar la contraseña.', 'error');
-                    return false;
-                }
-            }
-
-            if (sessionPasswords[proyecto]) return true;
-
-            const result = await swalConInput({
-                title: 'Acceso restringido',
-                html: `
-                    <div class="text-start">
-                        <p>Ingresa la contraseña del proyecto <strong>${proyecto}</strong> para visualizar su información.</p>
-                    </div>
-                `,
-                input: 'password',
-                inputPlaceholder: 'Contraseña',
-                inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonText: 'Acceder',
-                cancelButtonText: 'Cancelar',
-                confirmButtonColor: '#3498db',
-                allowOutsideClick: false,
-                didOpen: () => {
-                    setTimeout(() => {
-                        const inp = document.querySelector('.swal2-container .swal2-input');
-                        if (inp) inp.focus();
-                    }, 100);
-                }
-            });
-
-            restaurarEstadoBody();
-
-            if (!result.isConfirmed) return false;
-
-            const passwordIngresada = result.value;
-            if (!passwordIngresada) {
-                Swal.fire('Atención', 'Debes ingresar la contraseña.', 'warning');
-                return false;
-            }
-
-            showLoading();
-            try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({ action: "validarPassword", proyecto: proyecto, password: passwordIngresada })
-                }).then(r => r.json());
-                hideLoading();
-
-                if (resp.status === "success" && resp.data.valida) {
-                    sessionPasswords[proyecto] = passwordIngresada;
-                    proyectoActivo = proyecto;
-                    document.getElementById('indicadorAcceso').classList.add('active');
-                    if (modoAdmin) {
-                        document.getElementById('btnVerPapelera').style.display = 'flex';
-                    }
-                    return true;
-                } else {
-                    Swal.fire('Acceso denegado', 'La contraseña es incorrecta.', 'error');
-                    return false;
-                }
-            } catch (e) {
-                hideLoading();
-                Swal.fire('Error', 'No se pudo validar la contraseña. Intenta de nuevo.', 'error');
-                return false;
-            }
+        function setRefreshSpin(spinning) {
+            const icon = document.getElementById('iconConsultarDatos');
+            if (icon) icon.classList.toggle('fa-spin', Boolean(spinning));
         }
 
         // =========================================================
-        // CONSULTA DE DATOS
+        // CONSULTA DE DATOS POR SESIÓN (CACHÉ INSTANTÁNEO + SWR)
         // =========================================================
-        const DATOS_CACHE_PREFIX = 'pibrisa_datos_sup_v1:';
+        const DATOS_CACHE_PREFIX = 'pibrisa_datos_ses_v1:';
         let consultaDatosSeq = 0;
 
-        function getDatosCacheKey(proyecto, mesVal, anio) {
-            return `${DATOS_CACHE_PREFIX}${proyecto}:${anio}-${mesVal}`;
+        function getDatosCacheKey(mesVal, anio) {
+            const role = sesionActual ? sesionActual.role : 'guest';
+            const sup = sesionActual ? sesionActual.supervisor : '';
+            return `${DATOS_CACHE_PREFIX}${role}:${sup}:${anio}-${mesVal}`;
         }
 
-        function leerDatosCache(proyecto, mesVal, anio) {
+        function leerDatosCache(mesVal, anio) {
             try {
-                const raw = sessionStorage.getItem(getDatosCacheKey(proyecto, mesVal, anio));
+                const raw = sessionStorage.getItem(getDatosCacheKey(mesVal, anio));
                 if (!raw) return null;
                 const parsed = JSON.parse(raw);
                 if (!parsed || !parsed.info) return null;
@@ -522,114 +284,336 @@
             }
         }
 
-        function guardarDatosCache(proyecto, mesVal, anio, info) {
+        function guardarDatosCache(mesVal, anio, info) {
             try {
-                sessionStorage.setItem(getDatosCacheKey(proyecto, mesVal, anio), JSON.stringify({
+                sessionStorage.setItem(getDatosCacheKey(mesVal, anio), JSON.stringify({
                     ts: Date.now(),
                     info
                 }));
             } catch (e) {}
         }
 
-        function invalidarDatosCacheProyecto(proyecto) {
+        function invalidarDatosCacheSesion() {
             try {
-                const pref = `${DATOS_CACHE_PREFIX}${proyecto}:`;
                 const toRemove = [];
                 for (let i = 0; i < sessionStorage.length; i++) {
                     const k = sessionStorage.key(i);
-                    if (k && k.startsWith(pref)) toRemove.push(k);
+                    if (k && k.startsWith(DATOS_CACHE_PREFIX)) toRemove.push(k);
                 }
                 toRemove.forEach(k => sessionStorage.removeItem(k));
             } catch (e) {}
         }
 
         async function consultarDatos(forzarOverlay = false) {
-            const proyecto = document.getElementById('filtroProyecto').value;
             const mesVal = document.getElementById('filtroMes').value;
             const anio = document.getElementById('filtroAnio').value;
 
-            if (!proyecto) {
-                Swal.fire("Atención", "Selecciona un proyecto.", "warning");
+            const seq = ++consultaDatosSeq;
+            const cachedInfo = !forzarOverlay ? leerDatosCache(mesVal, anio) : null;
+
+            if (cachedInfo) {
+                rawDatasetMes = cachedInfo;
+                sincronizarSelectoresDesdeDataset(cachedInfo);
+                aplicarFiltrosLocalesYRenderizar();
+                setRefreshSpin(true);
+            } else {
+                showLoading();
+                if (!rawDatasetMes) {
+                    document.getElementById('dashboardContent').style.display = 'none';
+                }
+                document.getElementById('alertNoData').style.display = 'none';
+            }
+
+            try {
+                const data = await fetch(URL_SCRIPT_GOOGLE, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'obtenerDatosPorSesion',
+                        mes: mesVal,
+                        anio: anio,
+                        sessionToken: getSessionToken()
+                    })
+                }).then(r => r.json());
+
+                if (!cachedInfo) hideLoading();
+                setRefreshSpin(false);
+                if (seq !== consultaDatosSeq) return;
+
+                if (data.status === 'error') {
+                    const msg = String(data.message || '');
+                    if (/sesi[oó]n expirada|no autorizada/i.test(msg) && window.SUPERVISION_AUTH) {
+                        window.SUPERVISION_AUTH.clearSession();
+                        const nuevaSes = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                        if (nuevaSes) {
+                            sesionActual = nuevaSes;
+                            modoAdmin = nuevaSes.role === 'admin';
+                            aplicarEstadoPerfilUI();
+                            consultarDatos(true);
+                        } else {
+                            window.location.href = 'Pag - Reporte de Supervisión.html';
+                        }
+                        return;
+                    }
+                    if (!cachedInfo) Swal.fire('Error', msg || 'No se pudieron cargar los datos.', 'error');
+                    return;
+                }
+
+                const info = data.data || {};
+                rawDatasetMes = info;
+                guardarDatosCache(mesVal, anio, info);
+                sincronizarSelectoresDesdeDataset(info);
+                aplicarFiltrosLocalesYRenderizar();
+            } catch (err) {
+                setRefreshSpin(false);
+                if (!cachedInfo) {
+                    hideLoading();
+                    console.error('Error:', err);
+                    Swal.fire('Error', 'Problema de conexión con el servidor.', 'error');
+                }
+            }
+        }
+
+        function sincronizarSelectoresDesdeDataset(info) {
+            if (!info) return;
+            const proySet = new Set(listaProyectosDisponibles);
+            (info.proyectos || []).forEach(p => { if (p) proySet.add(p); });
+            (info.listaReportes || []).forEach(r => { if (r && r.proyecto) proySet.add(r.proyecto); });
+            (info.hallazgosLista || []).forEach(h => { if (h && h.proyecto) proySet.add(h.proyecto); });
+            const proyArr = Array.from(proySet);
+            if (proyArr.length > 0) {
+                if (window.SUPERVISION_AUTH && Array.isArray(info.proyectos) && info.proyectos.length > 0) {
+                    window.SUPERVISION_AUTH.setCachedProyectos(info.proyectos);
+                }
+                poblarSelectProyectosDashboard(proyArr);
+            }
+
+            if (modoAdmin) {
+                const supSet = new Set(info.supervisores || []);
+                (info.listaReportes || []).forEach(r => { if (r && r.supervisor) supSet.add(r.supervisor); });
+                (info.hallazgosLista || []).forEach(h => { if (h && h.supervisor) supSet.add(h.supervisor); });
+                poblarSelectSupervisoresDashboard(Array.from(supSet));
+            }
+        }
+
+        function resumirHallazgosLocal(lista) {
+            let abiertos = 0, enProceso = 0, cerrados = 0, vencidos = 0;
+            let sumaHoras = 0, conteoHoras = 0;
+            const conteoAreas = {};
+
+            (lista || []).forEach(h => {
+                if (h.estado === 'Cerrado') cerrados++;
+                else if (h.estado === 'En Proceso') enProceso++;
+                else abiertos++;
+                if (h.vencido) vencidos++;
+                if (h.estado === 'Cerrado' && h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                    sumaHoras += Number(h.horasResolucion);
+                    conteoHoras++;
+                }
+                const area = h.area || 'General';
+                conteoAreas[area] = (conteoAreas[area] || 0) + 1;
+            });
+
+            const areasRecurrentes = Object.keys(conteoAreas)
+                .map(k => ({ area: k, cantidad: conteoAreas[k] }))
+                .sort((a, b) => b.cantidad - a.cantidad)
+                .slice(0, 6);
+
+            return {
+                total: (lista || []).length,
+                abiertos,
+                enProceso,
+                cerrados,
+                vencidos,
+                promedioHorasCierre: conteoHoras > 0 ? Number((sumaHoras / conteoHoras).toFixed(1)) : null,
+                areasRecurrentes
+            };
+        }
+
+        function filtrarPorSupervisorDesdeResumen(nombre) {
+            const sel = document.getElementById('filtroSupervisor');
+            if (!sel) return;
+            sel.value = nombre;
+            aplicarFiltrosLocalesYRenderizar();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function renderizarResumenSupervisores(reportesFiltradosProy, hallazgosFiltradosProy) {
+            const seccion = document.getElementById('seccionResumenSupervisores');
+            const tbody = document.getElementById('tablaResumenSupervisores');
+            if (!seccion || !tbody) return;
+
+            const supFiltro = document.getElementById('filtroSupervisor')?.value || 'TODOS';
+            if (!modoAdmin || supFiltro !== 'TODOS') {
+                seccion.style.display = 'none';
                 return;
             }
 
-            const autorizado = await asegurarPasswordProyecto(proyecto);
-            if (!autorizado) return;
-
-            const seq = ++consultaDatosSeq;
-            const cachedInfo = !forzarOverlay ? leerDatosCache(proyecto, mesVal, anio) : null;
-
-            if (cachedInfo) {
-                document.getElementById('alertNoData').style.display = 'none';
-                renderizarDashboard(cachedInfo, mesVal, anio);
-                if (!cachedInfo.existeHoja || cachedInfo.totalSupervisiones === 0) {
-                    document.getElementById('alertNoData').style.display = 'block';
+            const mapa = {};
+            const asegurar = (nombre) => {
+                const key = String(nombre || 'Sin asignar').trim() || 'Sin asignar';
+                if (!mapa[key]) {
+                    mapa[key] = { supervisor: key, total: 0, sumaPuntaje: 0, conteoPuntaje: 0, activos: 0, vencidos: 0, cerrados: 0 };
                 }
-            } else {
-                showLoading();
-                document.getElementById('dashboardContent').style.display = 'none';
-                document.getElementById('alertNoData').style.display = 'none';
-            }
+                return mapa[key];
+            };
 
-            fetch(URL_SCRIPT_GOOGLE, {
-                method: 'POST',
-                body: JSON.stringify({ 
-                    action: "obtenerDatos", 
-                    proyecto: proyecto, 
-                    mes: mesVal, 
-                    anio: anio,
-                    ...getAuthPayload(proyecto)
-                })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (!cachedInfo) hideLoading();
-                if (seq !== consultaDatosSeq) return;
-                if (data.status === "error") {
-                    if (!cachedInfo) Swal.fire("Error", data.message, "error");
-                    return;
-                }
-                const info = data.data;
-                guardarDatosCache(proyecto, mesVal, anio, info);
-                document.getElementById('alertNoData').style.display = 'none';
-                renderizarDashboard(info, mesVal, anio);
-                
-                if (!info.existeHoja || info.totalSupervisiones === 0) {
-                     document.getElementById('alertNoData').style.display = 'block';
-                }
-            })
-            .catch(err => {
-                if (!cachedInfo) {
-                    hideLoading();
-                    console.error("Error:", err);
-                    Swal.fire("Error", "Problema de conexión con el servidor.", "error");
+            (rawDatasetMes?.supervisores || []).forEach(s => asegurar(s));
+            (reportesFiltradosProy || []).forEach(r => {
+                const row = asegurar(r.supervisor);
+                row.total++;
+                if (r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje))) {
+                    row.sumaPuntaje += Number(r.puntaje);
+                    row.conteoPuntaje++;
                 }
             });
+            (hallazgosFiltradosProy || []).forEach(h => {
+                const row = asegurar(h.supervisor);
+                if (h.estado === 'Cerrado') row.cerrados++;
+                else {
+                    row.activos++;
+                    if (h.vencido) row.vencidos++;
+                }
+            });
+
+            const lista = Object.values(mapa).sort((a, b) => b.total - a.total || a.supervisor.localeCompare(b.supervisor, 'es'));
+            if (lista.length === 0) {
+                seccion.style.display = 'none';
+                return;
+            }
+
+            tbody.innerHTML = lista.map(s => {
+                const prom = s.conteoPuntaje > 0 ? (s.sumaPuntaje / s.conteoPuntaje) : null;
+                let promHtml = '<span class="text-muted small">—</span>';
+                if (prom !== null) {
+                    const cls = prom >= 90 ? 'high' : (prom >= 75 ? 'mid' : 'low');
+                    promHtml = `<span class="score-text ${cls}">${prom.toFixed(1)}%</span>`;
+                }
+                const activosHtml = s.activos > 0
+                    ? `<span class="fw-bold ${s.vencidos > 0 ? 'text-danger' : 'text-warning'} num-tabular">${s.activos}</span>${s.vencidos > 0 ? ` <small class="text-danger">(${s.vencidos} venc.)</small>` : ''}`
+                    : '<span class="text-success fw-semibold num-tabular">0</span>';
+                const supEsc = escapeHtml(s.supervisor);
+                const supJs = escapeHtml(s.supervisor).replace(/'/g, '&#39;');
+                return `
+                    <tr>
+                        <td><span class="badge badge-supervisor">${supEsc}</span></td>
+                        <td class="text-center fw-bold num-tabular">${s.total}</td>
+                        <td class="text-center">${promHtml}</td>
+                        <td class="text-center">${activosHtml}</td>
+                        <td class="text-center text-success fw-semibold num-tabular">${s.cerrados}</td>
+                        <td class="text-center">
+                            <button type="button" class="btn-filtrar-sup" onclick="filtrarPorSupervisorDesdeResumen('${supJs}')">
+                                <i class="fas fa-filter me-1"></i>Ver
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            seccion.style.display = 'flex';
+        }
+
+        function aplicarFiltrosLocalesYRenderizar() {
+            if (!rawDatasetMes) return;
+            const mesVal = document.getElementById('filtroMes').value;
+            const anio = document.getElementById('filtroAnio').value;
+            const mesNum = parseInt(mesVal, 10) || (new Date().getMonth() + 1);
+            const anioNum = parseInt(anio, 10) || new Date().getFullYear();
+
+            const proyFiltro = document.getElementById('filtroProyecto')?.value || 'TODOS';
+            const supFiltro = modoAdmin ? (document.getElementById('filtroSupervisor')?.value || 'TODOS') : 'TODOS';
+            const norm = v => String(v || '').trim().toLowerCase();
+
+            const reportesPorProy = (rawDatasetMes.listaReportes || []).filter(r =>
+                proyFiltro === 'TODOS' || norm(r.proyecto) === norm(proyFiltro)
+            );
+            const hallazgosPorProy = (rawDatasetMes.hallazgosLista || []).filter(h =>
+                proyFiltro === 'TODOS' || norm(h.proyecto) === norm(proyFiltro)
+            );
+
+            renderizarResumenSupervisores(reportesPorProy, hallazgosPorProy);
+
+            const listaReportes = reportesPorProy.filter(r =>
+                supFiltro === 'TODOS' || norm(r.supervisor) === norm(supFiltro)
+            );
+            const hallazgosLista = hallazgosPorProy.filter(h =>
+                supFiltro === 'TODOS' || norm(h.supervisor) === norm(supFiltro)
+            );
+
+            // Puntaje promedio
+            let sumaPuntaje = 0, conteoPuntaje = 0;
+            listaReportes.forEach(r => {
+                if (r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje))) {
+                    sumaPuntaje += Number(r.puntaje);
+                    conteoPuntaje++;
+                }
+            });
+            const puntajePromedio = conteoPuntaje > 0 ? Number((sumaPuntaje / conteoPuntaje).toFixed(1)) : null;
+
+            // Gráfico por día del mes
+            const diasEnMes = new Date(anioNum, mesNum, 0).getDate();
+            const labelsDia = [];
+            const dataDia = new Array(diasEnMes).fill(0);
+            for (let d = 1; d <= diasEnMes; d++) labelsDia.push(String(d));
+            listaReportes.forEach(r => {
+                const diaNum = Number(r.dia) || parseInt(String(r.fecha || '').split('/')[0], 10);
+                if (diaNum >= 1 && diaNum <= diasEnMes) dataDia[diaNum - 1]++;
+            });
+
+            // Gráfico anual por mes
+            const dataAnual = new Array(12).fill(0);
+            (rawDatasetMes.anualRegistros || []).forEach(a => {
+                if (proyFiltro !== 'TODOS' && norm(a.p) !== norm(proyFiltro)) return;
+                if (supFiltro !== 'TODOS' && norm(a.s) !== norm(supFiltro)) return;
+                const m = Number(a.m);
+                if (m >= 1 && m <= 12) dataAnual[m - 1] += Number(a.c || 0);
+            });
+
+            // Tercer gráfico: por Proyecto si TODOS, por Ubicación si proyecto específico
+            const agrupaPorProyecto = (proyFiltro === 'TODOS');
+            const mapaGrupo = {};
+            listaReportes.forEach(r => {
+                const clave = agrupaPorProyecto
+                    ? (r.proyecto || 'Sin proyecto')
+                    : (r.ubicacion || 'Sin ubicación');
+                mapaGrupo[clave] = (mapaGrupo[clave] || 0) + 1;
+            });
+            const gruposOrdenados = Object.entries(mapaGrupo).sort((a, b) => b[1] - a[1]);
+
+            const dataCompuesta = {
+                totalSupervisiones: listaReportes.length,
+                puntajePromedio,
+                listaReportes,
+                hallazgosLista,
+                hallazgosResumen: resumirHallazgosLocal(hallazgosLista),
+                datosGraficoDia: { labels: labelsDia, data: dataDia },
+                datosGraficoAnual: { labels: mesesCortos, data: dataAnual },
+                supervisionesPorUbicacion: {
+                    modo: agrupaPorProyecto ? 'proyecto' : 'ubicacion',
+                    labels: gruposOrdenados.map(x => x[0]),
+                    data: gruposOrdenados.map(x => x[1])
+                }
+            };
+
+            const alertNoData = document.getElementById('alertNoData');
+            if (alertNoData) {
+                alertNoData.style.display = listaReportes.length === 0 ? 'block' : 'none';
+            }
+
+            renderizarDashboard(dataCompuesta, mesVal, anio);
         }
 
         function renderizarDashboard(data, mesVal, anio) {
             document.getElementById('dashboardContent').style.display = 'block';
             ultimoDashboardData = data;
-            datosTablaGlobal = data.listaReportes || [];
+            datosTablaGlobal = (data.listaReportes || []).slice();
             ordenarDatosPorFecha(datosTablaGlobal, 'desc');
 
-            const proyecto = document.getElementById('filtroProyecto').value;
-            if (Array.isArray(data.hallazgosLista)) {
-                datosHallazgosGlobal = data.hallazgosLista;
-                hallazgosCargadosPara = proyecto;
-            } else {
-                datosHallazgosGlobal = [];
-                hallazgosCargadosPara = '';
-            }
+            datosHallazgosGlobal = Array.isArray(data.hallazgosLista) ? data.hallazgosLista.slice() : [];
 
             renderizarKPIsDashboard(data, mesVal, anio);
+            renderizarHallazgos();
 
-            if (tabDashboardActual === 'hallazgos') {
-                if (hallazgosCargadosPara === proyecto) renderizarHallazgos();
-                else cargarHallazgos(true);
-            }
-
-            const nombreMes = mesesNombres[parseInt(mesVal) - 1];
+            const nombreMes = mesesNombres[parseInt(mesVal, 10) - 1];
 
             const commonOpts = (titulo) => ({
                 responsive: true, maintainAspectRatio: false,
@@ -690,6 +674,13 @@
             const seccion = document.getElementById('seccionUbicaciones');
             const labelsUbi = data.supervisionesPorUbicacion?.labels || [];
             const dataUbi = data.supervisionesPorUbicacion?.data || [];
+            const esPorProyecto = data.supervisionesPorUbicacion?.modo === 'proyecto';
+            const tituloUbiEl = document.getElementById('tituloGraficoUbicacion');
+            if (tituloUbiEl) {
+                tituloUbiEl.innerHTML = esPorProyecto
+                    ? '<i class="fas fa-info-circle me-1"></i>Supervisiones por proyecto'
+                    : '<i class="fas fa-info-circle me-1"></i>Supervisiones por ubicación';
+            }
 
             if (labelsUbi.length > 0) {
                 seccion.style.display = 'block';
@@ -700,7 +691,8 @@
                     data: {
                         labels: labelsUbi,
                         datasets: [{
-                            label: 'Supervisiones por Ubicación', data: dataUbi,
+                            label: esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación',
+                            data: dataUbi,
                             backgroundColor: ['#3498db','#2ecc71','#e74c3c','#f39c12','#9b59b6','#1abc9c','#e67e22','#34495e','#16a085','#c0392b','#8e44ad','#27ae60','#d35400','#2980b9','#7f8c8d'],
                             borderRadius: 5
                         }]
@@ -708,12 +700,16 @@
                     options: {
                         responsive: true, maintainAspectRatio: false,
                         plugins: {
-                            title: { display: true, text: `Supervisiones por Ubicación - ${nombreMes} ${anio}`, font: {size: 12} },
+                            title: {
+                                display: true,
+                                text: `${esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación'} - ${nombreMes} ${anio}`,
+                                font: { size: 12 }
+                            },
                             legend: { display: false },
                             tooltip: { callbacks: { label: ctx => `Supervisiones: ${ctx.raw}` } }
                         },
                         scales: {
-                            x: { title: { display: true, text: 'Ubicación', font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
+                            x: { title: { display: true, text: esPorProyecto ? 'Proyecto' : 'Ubicación', font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
                             y: { title: { display: true, text: 'N° Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
                         }
                     }
@@ -723,24 +719,29 @@
                 if (chartUbicaciones) { chartUbicaciones.destroy(); chartUbicaciones = null; }
             }
 
-            renderizarTabla(datosTablaGlobal);
+            filtrarTablaLocal();
         }
 
         function ordenarDatosPorFecha(datos, direccion = 'desc') {
             return datos.sort((a, b) => {
-                const fechaA = a.fecha.split('/').reverse().join('-');
-                const fechaB = b.fecha.split('/').reverse().join('-');
-                return direccion === 'desc' ? new Date(fechaB) - new Date(fechaA) : new Date(fechaA) - new Date(fechaB);
+                const fechaA = a.fechaIso || String(a.fecha || '').split('/').reverse().join('-');
+                const fechaB = b.fechaIso || String(b.fecha || '').split('/').reverse().join('-');
+                return direccion === 'desc' ? fechaB.localeCompare(fechaA) : fechaA.localeCompare(fechaB);
             });
         }
 
         function filtrarTablaLocal() {
-            const texto = document.getElementById('filtroTabla').value.toLowerCase();
-            const filas = datosTablaGlobal.filter(item => 
+            const texto = (document.getElementById('filtroTabla')?.value || '').trim().toLowerCase();
+            if (!texto) {
+                renderizarTabla(datosTablaGlobal);
+                return;
+            }
+            const filas = datosTablaGlobal.filter(item =>
+                (item.proyecto || '').toLowerCase().includes(texto) ||
                 (item.supervisor || '').toLowerCase().includes(texto) ||
                 (item.ubicacion || '').toLowerCase().includes(texto) ||
                 (item.subUbicacion || '').toLowerCase().includes(texto) ||
-                item.fecha.includes(texto)
+                (item.fecha || '').includes(texto)
             );
             renderizarTabla(filas);
         }
@@ -843,8 +844,10 @@
                     }
                 }
 
-                const supervisor = item.supervisor || '<span class="text-muted small">-</span>';
-                const ubicacion = item.ubicacion ? `<span class="badge badge-ubicacion">${escapeHtml(item.ubicacion)}</span>` : '<span class="text-muted small">-</span>';
+                const supervisor = item.supervisor || '-';
+                const proyectoBadge = item.proyecto ? `<span class="badge badge-proyecto me-1 mb-1">${escapeHtml(item.proyecto)}</span>` : '';
+                const ubicacion = item.ubicacion ? `<span class="badge badge-ubicacion">${escapeHtml(item.ubicacion)}</span>` : '';
+                const ubicacionCompuesta = (proyectoBadge || ubicacion) ? `${proyectoBadge}${ubicacion}` : '<span class="text-muted small">-</span>';
                 const subUbicacion = item.subUbicacion ? `<span class="badge badge-sub">${escapeHtml(item.subUbicacion)}</span>` : '<span class="text-muted small">-</span>';
 
                 let puntajeHtml = '<span class="text-muted small">—</span>';
@@ -868,7 +871,7 @@
                 tr.innerHTML = `
                     <td class="fw-bold num-tabular">${escapeHtml(item.fecha)}</td>
                     <td><span class="badge badge-supervisor">${escapeHtml(supervisor)}</span></td>
-                    <td>${ubicacion}</td>
+                    <td>${ubicacionCompuesta}</td>
                     <td>${subUbicacion}</td>
                     <td class="text-center">${puntajeHtml}</td>
                     <td class="text-center">${hallazgosHtml}</td>
@@ -879,66 +882,39 @@
         }
 
         // =========================================================
-        // ELIMINAR (a la papelera)
+        // ELIMINAR (SOLO ADMINISTRADOR, SIN CONTRASEÑA DE PROYECTO)
         // =========================================================
         async function confirmarEliminar(index) {
+            if (!modoAdmin) return;
             const item = datosTablaGlobal[index];
             if (!item) return;
 
-            const proyecto = document.getElementById('filtroProyecto').value;
-            
-            const ok = await asegurarPasswordProyecto(proyecto);
-            if (!ok) return;
-
-            const passwordProyecto = sessionPasswords[proyecto] || '';
-
-            if (modoAdmin) {
-                const result = await swalConInput({
-                    title: 'Eliminar Reporte de Supervisión',
-                    html: `
-                        <p>El reporte se moverá a la papelera de reciclaje del proyecto <strong>${proyecto}</strong>.</p>
-                        <div class="alert alert-info small mt-2 mb-0">
-                            <strong>Modo Administrador activo.</strong><br>
-                            ¿Deseas proceder con la eliminación?
-                        </div>
-                    `,
-                    icon: 'warning',
-                    showCancelButton: true,
-                    confirmButtonText: 'Sí, eliminar',
-                    confirmButtonColor: '#e74c3c',
-                    cancelButtonText: 'Cancelar',
-                    allowOutsideClick: false
-                });
-                restaurarEstadoBody();
-                if (!result.isConfirmed) return;
-                ejecutarEliminacion(item, proyecto, passwordProyecto);
-                return;
-            }
+            const proyecto = item.proyecto || document.getElementById('filtroProyecto').value;
+            if (!proyecto || proyecto === 'TODOS') return;
 
             const result = await swalConInput({
                 title: 'Eliminar Reporte de Supervisión',
-                html: `<p>El reporte se moverá a la papelera de reciclaje del proyecto <strong>${proyecto}</strong>.</p>`,
-                input: 'password',
-                inputPlaceholder: 'Contraseña del proyecto',
-                inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
+                html: `
+                    <p>El reporte se moverá a la papelera de reciclaje del proyecto <strong>${escapeHtml(proyecto)}</strong>.</p>
+                    <div class="alert alert-info small mt-2 mb-0">
+                        <strong>Fecha:</strong> ${escapeHtml(item.fecha || '-')}<br>
+                        <strong>Supervisor:</strong> ${escapeHtml(item.supervisor || '-')}<br>
+                        <strong>Ubicación:</strong> ${escapeHtml(item.ubicacion || '-')}
+                    </div>
+                `,
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: 'Eliminar',
+                confirmButtonText: 'Sí, eliminar',
                 confirmButtonColor: '#e74c3c',
                 cancelButtonText: 'Cancelar',
-                allowOutsideClick: false,
-                preConfirm: (pass) => {
-                    if (!pass) { Swal.showValidationMessage('Debes ingresar la contraseña'); return false; }
-                    if (pass !== passwordProyecto) { Swal.showValidationMessage('Contraseña incorrecta'); return false; }
-                    return pass;
-                }
+                allowOutsideClick: false
             });
             restaurarEstadoBody();
             if (!result.isConfirmed) return;
-            ejecutarEliminacion(item, proyecto, passwordProyecto);
+            ejecutarEliminacion(item, proyecto);
         }
 
-        function ejecutarEliminacion(item, proyecto, passwordProyecto) {
+        function ejecutarEliminacion(item, proyecto) {
             const mesVal = document.getElementById('filtroMes').value;
             const anio = document.getElementById('filtroAnio').value;
 
@@ -946,11 +922,12 @@
 
             fetch(URL_SCRIPT_GOOGLE, {
                 method: 'POST',
-                body: JSON.stringify({ 
-                    action: "eliminarReporte", 
+                body: JSON.stringify({
+                    action: 'eliminarReporte',
                     proyecto: proyecto,
-                    mes: mesVal, anio: anio,
-                    ...getAuthPayload(proyecto),
+                    mes: mesVal,
+                    anio: anio,
+                    ...getAuthPayload(),
                     rowNumber: item.rowNumber,
                     fileUrl: item.url,
                     supervisor: item.supervisor,
@@ -962,48 +939,63 @@
             .then(res => res.json())
             .then(data => {
                 hideLoading();
-                if (data.status === "success") {
-                    invalidarDatosCacheProyecto(proyecto);
-                    Swal.fire("Eliminado", data.data.message, "success").then(() => consultarDatos(true));
+                if (data.status === 'success') {
+                    invalidarDatosCacheSesion();
+                    Swal.fire('Eliminado', data.data.message, 'success').then(() => consultarDatos(true));
                 } else {
-                    Swal.fire("Error", data.message, "error");
+                    Swal.fire('Error', data.message, 'error');
                 }
             })
-            .catch(err => {
+            .catch(() => {
                 hideLoading();
-                Swal.fire("Error", "No se pudo conectar con el servidor.", "error");
+                Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
             });
         }
 
         // =========================================================
-        // PAPELERA
+        // PAPELERA (SOLO ADMINISTRADOR, SIN CONTRASEÑA DE PROYECTO)
         // =========================================================
-        async function abrirPapelera() {
-            const proyecto = document.getElementById('filtroProyecto').value;
-            
-            if (!proyecto) {
-                Swal.fire('Atención', 'Selecciona un proyecto primero.', 'warning');
-                return;
-            }
-
+        async function abrirPapelera(proyectoForzado = '') {
             if (!modoAdmin) {
-                Swal.fire('Acceso restringido', 'Activa el Modo Administrador para acceder a la papelera.', 'warning');
+                Swal.fire('Acceso restringido', 'Solo el Modo Administrador puede acceder a la papelera.', 'warning');
                 return;
             }
 
-            const ok = await asegurarPasswordProyecto(proyecto);
-            if (!ok) return;
+            let proyecto = proyectoForzado || document.getElementById('filtroProyecto').value;
+            if (!proyecto || proyecto === 'TODOS') {
+                if (listaProyectosDisponibles.length === 0) {
+                    Swal.fire('Atención', 'No hay proyectos disponibles.', 'warning');
+                    return;
+                }
+                const opciones = {};
+                listaProyectosDisponibles.forEach(p => { opciones[p] = p; });
+                const sel = await Swal.fire({
+                    title: 'Papelera de Reciclaje',
+                    text: 'Selecciona el proyecto cuya papelera deseas revisar:',
+                    input: 'select',
+                    inputOptions: opciones,
+                    inputPlaceholder: 'Seleccionar proyecto...',
+                    showCancelButton: true,
+                    confirmButtonText: 'Abrir papelera',
+                    cancelButtonText: 'Cancelar'
+                });
+                restaurarEstadoBody();
+                if (!sel.isConfirmed || !sel.value) return;
+                proyecto = sel.value;
+            }
+
+            proyectoPapeleraActual = proyecto;
 
             showLoading();
             try {
                 const resp = await fetch(URL_SCRIPT_GOOGLE, {
                     method: 'POST',
-                    body: JSON.stringify({ action: "obtenerPapelera", proyecto: proyecto, ...getAuthPayload(proyecto) })
+                    body: JSON.stringify({ action: 'obtenerPapelera', proyecto: proyecto, ...getAuthPayload() })
                 }).then(r => r.json());
 
                 hideLoading();
 
-                if (resp.status !== "success") {
+                if (resp.status !== 'success') {
                     Swal.fire('Error', resp.message, 'error');
                     return;
                 }
@@ -1038,11 +1030,11 @@
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
-                    <td class="fw-bold">${it.fechaReporte || '-'}</td>
-                    <td>${it.supervisor || '-'}</td>
-                    <td>${ubic !== '-' ? `<span class="badge badge-ubicacion">${ubic}</span>` : '-'}</td>
-                    <td>${sub !== '-' ? `<span class="badge badge-sub">${sub}</span>` : '-'}</td>
-                    <td class="small text-muted">${fechaElim}${horaElim}</td>
+                    <td class="fw-bold">${escapeHtml(it.fechaReporte || '-')}</td>
+                    <td>${escapeHtml(it.supervisor || '-')}</td>
+                    <td>${ubic !== '-' ? `<span class="badge badge-ubicacion">${escapeHtml(ubic)}</span>` : '-'}</td>
+                    <td>${sub !== '-' ? `<span class="badge badge-sub">${escapeHtml(sub)}</span>` : '-'}</td>
+                    <td class="small text-muted">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</td>
                     <td class="text-center">
                         ${it.url ? `<button class="btn btn-action btn-pdf" onclick="verPDF('${it.url}')" title="Ver PDF"><i class="fas fa-eye"></i></button>` : ''}
                         <button class="btn btn-action btn-restore" onclick="confirmarRestaurar(${idx})" title="Restaurar"><i class="fas fa-undo"></i></button>
@@ -1054,93 +1046,58 @@
         }
 
         async function confirmarRestaurar(index) {
+            if (!modoAdmin) return;
             const item = datosPapeleraGlobal[index];
             if (!item) return;
 
-            const proyecto = document.getElementById('filtroProyecto').value;
-            
-            const ok = await asegurarPasswordProyecto(proyecto);
-            if (!ok) return;
-            const passwordProyecto = sessionPasswords[proyecto] || '';
+            const proyecto = proyectoPapeleraActual || document.getElementById('filtroProyecto').value;
+            if (!proyecto || proyecto === 'TODOS') return;
 
-            if (modoAdmin) {
-                const result = await swalConInput({
-                    title: 'Restaurar Reporte',
-                    html: `
-                        <div class="text-start">
-                            <p>El reporte se restaurará a su hoja original del mes.</p>
-                            <div class="alert alert-info small mt-2 mb-2">
-                                <strong>Fecha:</strong> ${item.fechaReporte}<br>
-                                <strong>Supervisor:</strong> ${item.supervisor}<br>
-                                <strong>Ubicación:</strong> ${item.ubicacion || '-'}
-                            </div>
-                            <div class="alert alert-success small mt-2 mb-0">
-                                <strong>Modo Administrador activo.</strong> ¿Deseas proceder?
-                            </div>
+            const result = await swalConInput({
+                title: 'Restaurar Reporte',
+                html: `
+                    <div class="text-start">
+                        <p>El reporte se restaurará a su hoja original del mes en <strong>${escapeHtml(proyecto)}</strong>.</p>
+                        <div class="alert alert-info small mt-2 mb-0">
+                            <strong>Fecha:</strong> ${escapeHtml(item.fechaReporte || '-')}<br>
+                            <strong>Supervisor:</strong> ${escapeHtml(item.supervisor || '-')}<br>
+                            <strong>Ubicación:</strong> ${escapeHtml(item.ubicacion || '-')}
                         </div>
-                    `,
-                    icon: 'question',
-                    showCancelButton: true,
-                    confirmButtonText: 'Sí, restaurar',
-                    confirmButtonColor: '#3498db',
-                    cancelButtonText: 'Cancelar',
-                    allowOutsideClick: false
-                });
-                restaurarEstadoBody();
-                if (!result.isConfirmed) return;
-            } else {
-                const result = await swalConInput({
-                    title: 'Restaurar Reporte',
-                    html: `
-                        <div class="text-start">
-                            <p>El reporte se restaurará a su hoja original del mes.</p>
-                            <div class="alert alert-info small mt-2 mb-2">
-                                <strong>Fecha:</strong> ${item.fechaReporte}<br>
-                                <strong>Supervisor:</strong> ${item.supervisor}<br>
-                                <strong>Ubicación:</strong> ${item.ubicacion || '-'}
-                            </div>
-                            <p class="small">Para confirmar, ingresa la contraseña del proyecto:</p>
-                        </div>
-                    `,
-                    input: 'password',
-                    inputPlaceholder: 'Contraseña del proyecto',
-                    inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
-                    icon: 'question',
-                    showCancelButton: true,
-                    confirmButtonText: 'Restaurar',
-                    confirmButtonColor: '#3498db',
-                    cancelButtonText: 'Cancelar',
-                    allowOutsideClick: false,
-                    preConfirm: (pass) => {
-                        if (!pass) { Swal.showValidationMessage('Debes ingresar la contraseña'); return false; }
-                        if (pass !== passwordProyecto) { Swal.showValidationMessage('Contraseña incorrecta'); return false; }
-                        return pass;
-                    }
-                });
-                restaurarEstadoBody();
-                if (!result.isConfirmed) return;
-            }
+                    </div>
+                `,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, restaurar',
+                confirmButtonColor: '#3498db',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
 
             showLoading();
             try {
                 const resp = await fetch(URL_SCRIPT_GOOGLE, {
                     method: 'POST',
                     body: JSON.stringify({
-                        action: "restaurarReporte",
+                        action: 'restaurarReporte',
                         proyecto: proyecto,
-                        ...getAuthPayload(proyecto),
+                        ...getAuthPayload(),
                         papeleraRow: item.rowNumber
                     })
                 }).then(r => r.json());
 
                 hideLoading();
 
-                if (resp.status === "success") {
-                    invalidarDatosCacheProyecto(proyecto);
-                    Swal.fire("Restaurado", resp.data.message, "success")
-                        .then(() => abrirPapelera());
+                if (resp.status === 'success') {
+                    invalidarDatosCacheSesion();
+                    Swal.fire('Restaurado', resp.data.message, 'success')
+                        .then(() => {
+                            abrirPapelera(proyecto);
+                            consultarDatos(false);
+                        });
                 } else {
-                    Swal.fire("Error", resp.message, "error");
+                    Swal.fire('Error', resp.message, 'error');
                 }
             } catch (e) {
                 hideLoading();
@@ -1150,105 +1107,41 @@
         }
 
         async function confirmarEliminarDefinitivo(index) {
+            if (!modoAdmin) return;
             const item = datosPapeleraGlobal[index];
             if (!item) return;
 
-            const proyecto = document.getElementById('filtroProyecto').value;
-            
-            const ok = await asegurarPasswordProyecto(proyecto);
-            if (!ok) return;
-
-            if (modoAdmin) {
-                const result = await swalConInput({
-                    title: 'Eliminar DEFINITIVAMENTE',
-                    html: `
-                        <div class="text-start">
-                            <p>El registro se eliminará de la papelera y el PDF se moverá a la carpeta basurero de Drive.</p>
-                            <div class="alert alert-danger small mt-2 mb-0">
-                                <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
-                            </div>
-                            <div class="alert alert-success small mt-2 mb-0">
-                                <strong>Modo Administrador activo.</strong> ¿Deseas proceder?
-                            </div>
-                        </div>
-                    `,
-                    icon: 'warning',
-                    showCancelButton: true,
-                    confirmButtonText: 'Sí, borrar definitivamente',
-                    confirmButtonColor: '#c0392b',
-                    cancelButtonText: 'Cancelar',
-                    allowOutsideClick: false
-                });
-                restaurarEstadoBody();
-                if (!result.isConfirmed) return;
-
-                showLoading();
-                try {
-                    const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                        method: 'POST',
-                        body: JSON.stringify({
-                            action: "eliminarDefinitivo",
-                            proyecto: proyecto,
-                            ...getAuthPayload(proyecto),
-                            papeleraRow: item.rowNumber,
-                            fileUrl: item.url
-                        })
-                    }).then(r => r.json());
-
-                    hideLoading();
-
-                    if (resp.status === "success") {
-                        Swal.fire("Eliminado definitivamente", resp.data.message, "success")
-                            .then(() => abrirPapelera());
-                    } else {
-                        Swal.fire("Error", resp.message, "error");
-                    }
-                } catch (e) {
-                    hideLoading();
-                    console.error(e);
-                    Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
-                }
-                return;
-            }
+            const proyecto = proyectoPapeleraActual || document.getElementById('filtroProyecto').value;
+            if (!proyecto || proyecto === 'TODOS') return;
 
             const result = await swalConInput({
                 title: 'Eliminar DEFINITIVAMENTE',
                 html: `
                     <div class="text-start">
-                        <p>El registro se eliminará de la papelera y el PDF se moverá a la carpeta basurero de Drive.</p>
+                        <p>El registro se eliminará de la papelera de <strong>${escapeHtml(proyecto)}</strong> y el PDF se moverá a la carpeta basurero de Drive.</p>
                         <div class="alert alert-danger small mt-2 mb-0">
                             <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
                         </div>
-                        <p class="small mt-2">Ingresa la contraseña general para confirmar:</p>
                     </div>
                 `,
-                input: 'password',
-                inputPlaceholder: 'Contraseña general',
-                inputAttributes: { autocapitalize: 'off', autocomplete: 'off' },
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: 'Borrar definitivamente',
+                confirmButtonText: 'Sí, borrar definitivamente',
                 confirmButtonColor: '#c0392b',
                 cancelButtonText: 'Cancelar',
-                allowOutsideClick: false,
-                preConfirm: (pass) => {
-                    if (!pass) { Swal.showValidationMessage('Debes ingresar la contraseña'); return false; }
-                    return pass;
-                }
+                allowOutsideClick: false
             });
             restaurarEstadoBody();
             if (!result.isConfirmed) return;
-            const passwordGeneral = result.value;
 
             showLoading();
             try {
                 const resp = await fetch(URL_SCRIPT_GOOGLE, {
                     method: 'POST',
                     body: JSON.stringify({
-                        action: "eliminarDefinitivo",
+                        action: 'eliminarDefinitivo',
                         proyecto: proyecto,
-                        ...getAuthPayload(proyecto),
-                        passwordGeneral: passwordGeneral,
+                        ...getAuthPayload(),
                         papeleraRow: item.rowNumber,
                         fileUrl: item.url
                     })
@@ -1256,11 +1149,11 @@
 
                 hideLoading();
 
-                if (resp.status === "success") {
-                    Swal.fire("Eliminado definitivamente", resp.data.message, "success")
-                        .then(() => abrirPapelera());
+                if (resp.status === 'success') {
+                    Swal.fire('Eliminado definitivamente', resp.data.message, 'success')
+                        .then(() => abrirPapelera(proyecto));
                 } else {
-                    Swal.fire("Error", resp.message, "error");
+                    Swal.fire('Error', resp.message, 'error');
                 }
             } catch (e) {
                 hideLoading();
@@ -1268,16 +1161,6 @@
                 Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
             }
         }
-
-        // Cerrar config con tecla ESC
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape') {
-                const cfgWrapper = document.getElementById('cfgModalWrapper');
-                if (cfgWrapper.classList.contains('show')) {
-                    cerrarConfig();
-                }
-            }
-        });
 
         // =========================================================
         // HELPERS GENERALES, KPIs Y PESTAÑAS DEL WORKSPACE
@@ -1399,7 +1282,7 @@
                 panel.style.display = panel.id === `panel-${tab}` ? 'block' : 'none';
             });
 
-            if (tab === 'hallazgos') cargarHallazgos(false);
+            if (tab === 'hallazgos') renderizarHallazgos();
         }
 
         // =========================================================
@@ -1410,12 +1293,6 @@
             const reporte = datosTablaGlobal[index];
             if (!reporte) return;
             reporteModalActual = reporte;
-
-            const proyecto = document.getElementById('filtroProyecto').value;
-            if (hallazgosCargadosPara !== proyecto) {
-                await cargarHallazgos(true);
-            }
-
             renderizarModalHallazgosDeReporte(reporte);
             modalHallazgosReporte.show();
         }
@@ -1429,10 +1306,12 @@
             }
             const fechaRef = normalizarFechaClave(reporte.fecha);
             const ubicRef = String(reporte.ubicacion || '').trim().toLowerCase();
+            const proyRef = String(reporte.proyecto || '').trim().toLowerCase();
             return datosHallazgosGlobal.filter(h => {
+                const mismoProy = !proyRef || !h.proyecto || String(h.proyecto).trim().toLowerCase() === proyRef;
                 const mismaFecha = normalizarFechaClave(h.fechaCreacion) === fechaRef;
                 const mismaUbic = !ubicRef || String(h.ubicacion || '').trim().toLowerCase() === ubicRef;
-                return mismaFecha && mismaUbic;
+                return mismoProy && mismaFecha && mismaUbic;
             });
         }
 
@@ -1448,7 +1327,7 @@
         }
 
         function renderizarModalHallazgosDeReporte(reporte) {
-            const proyecto = document.getElementById('filtroProyecto').value || '';
+            const proyecto = reporte.proyecto || (document.getElementById('filtroProyecto').value !== 'TODOS' ? document.getElementById('filtroProyecto').value : '');
             const lista = obtenerHallazgosDeReporte(reporte);
 
             document.getElementById('mhrTitulo').innerHTML = `<i class="fas fa-clipboard-list me-2 text-primary"></i>Hallazgos del Reporte (${lista.length})`;
@@ -1512,50 +1391,14 @@
         }
 
         // =========================================================
-        // MÓDULO SEGUIMIENTO DE HALLAZGOS (SOLO LECTURA)
+        // MÓDULO SEGUIMIENTO DE HALLAZGOS
         // =========================================================
 
         async function cargarHallazgos(force = false) {
-            const proyecto = document.getElementById('filtroProyecto').value;
-            if (!proyecto) return;
-            const ok = await asegurarPasswordProyecto(proyecto);
-            if (!ok) return;
-
-            if (!force && hallazgosCargadosPara === proyecto) {
+            if (force) {
+                await consultarDatos(true);
+            } else {
                 renderizarHallazgos();
-                return;
-            }
-
-            const loading = document.getElementById('hallazgosLoading');
-            if (loading) loading.style.display = 'block';
-
-            try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'obtenerHallazgos',
-                        proyecto: proyecto,
-                        ...getAuthPayload(proyecto)
-                    })
-                }).then(r => r.json());
-
-                if (loading) loading.style.display = 'none';
-                if (resp.status !== 'success') {
-                    Swal.fire('Error', resp.message || 'No se pudieron cargar los hallazgos.', 'error');
-                    return;
-                }
-
-                datosHallazgosGlobal = resp.data.hallazgos || [];
-                hallazgosCargadosPara = proyecto;
-                actualizarKPIsHallazgos(resp.data.resumen);
-                renderizarHallazgos();
-                if (reporteModalActual) {
-                    renderizarModalHallazgosDeReporte(reporteModalActual);
-                }
-            } catch (e) {
-                if (loading) loading.style.display = 'none';
-                console.error(e);
-                Swal.fire('Error', 'Error de conexión al consultar hallazgos.', 'error');
             }
         }
 
@@ -1572,13 +1415,14 @@
             const vacio = document.getElementById('hallazgosVacio');
             if (!tbody) return;
 
+            const mostrandoTodosProy = (document.getElementById('filtroProyecto')?.value || 'TODOS') === 'TODOS';
             const q = (document.getElementById('buscarHallazgo')?.value || '').trim().toLowerCase();
             const filtrados = datosHallazgosGlobal.filter(h => {
                 if (filtroEstadoHallazgo === 'VENCIDOS' && !h.vencido) return false;
                 else if (filtroEstadoHallazgo !== 'TODOS' && filtroEstadoHallazgo !== 'VENCIDOS' && h.estado !== filtroEstadoHallazgo) return false;
 
                 if (q) {
-                    const blob = `${h.idHallazgo} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.supervisor}`.toLowerCase();
+                    const blob = `${h.idHallazgo} ${h.proyecto} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.supervisor}`.toLowerCase();
                     if (!blob.includes(q)) return false;
                 }
                 return true;
@@ -1596,6 +1440,9 @@
                 const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
                 const idEsc = escapeHtml(h.idHallazgo);
                 const fotosBadge = `${h.fotoAntesUrl ? `<button type="button" class="btn btn-link p-0 me-1 align-baseline text-danger" onclick="verFotosHallazgoPorId('${idEsc}', 'antes')" title="Ver foto Antes"><i class="fas fa-camera"></i></button>` : ''}${h.fotoDespuesUrl ? `<button type="button" class="btn btn-link p-0 align-baseline text-success" onclick="verFotosHallazgoPorId('${idEsc}', 'despues')" title="Ver foto Después"><i class="fas fa-check-circle"></i></button>` : ''}`;
+                const proyLine = (mostrandoTodosProy && h.proyecto)
+                    ? `<div class="mb-1"><span class="badge badge-proyecto">${escapeHtml(h.proyecto)}</span></div>`
+                    : '';
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
@@ -1604,6 +1451,7 @@
                         <div class="small text-muted num-tabular">${escapeHtml(h.fechaCreacion || '')}</div>
                     </td>
                     <td>
+                        ${proyLine}
                         <div class="fw-semibold">${escapeHtml(h.ubicacion || 'General')}</div>
                         <div class="small text-muted">${escapeHtml(h.area || '')}${h.subUbicacion ? ' · ' + escapeHtml(h.subUbicacion) : ''}</div>
                     </td>
@@ -1655,6 +1503,11 @@
         }
 
         async function eliminarHallazgoConfirm(idHallazgo) {
+            if (!modoAdmin) return;
+            const h = datosHallazgosGlobal.find(x => x.idHallazgo === idHallazgo);
+            const proyecto = (h && h.proyecto) || document.getElementById('filtroProyecto').value;
+            if (!proyecto || proyecto === 'TODOS') return;
+
             const res = await Swal.fire({
                 title: `¿Eliminar hallazgo ${idHallazgo}?`,
                 text: 'Esta acción eliminará el ticket de seguimiento de la hoja de hallazgos.',
@@ -1666,7 +1519,6 @@
             });
             if (!res.isConfirmed) return;
 
-            const proyecto = document.getElementById('filtroProyecto').value;
             showLoading();
             try {
                 const resp = await fetch(URL_SCRIPT_GOOGLE, {
@@ -1674,13 +1526,20 @@
                     body: JSON.stringify({
                         action: 'eliminarHallazgo',
                         proyecto: proyecto,
-                        ...getAuthPayload(proyecto),
+                        ...getAuthPayload(),
                         idHallazgo: idHallazgo
                     })
                 }).then(r => r.json());
                 hideLoading();
                 if (resp.status === 'success') {
-                    await cargarHallazgos(true);
+                    if (rawDatasetMes && Array.isArray(rawDatasetMes.hallazgosLista)) {
+                        rawDatasetMes.hallazgosLista = rawDatasetMes.hallazgosLista.filter(x => x.idHallazgo !== idHallazgo);
+                        guardarDatosCache(document.getElementById('filtroMes').value, document.getElementById('filtroAnio').value, rawDatasetMes);
+                        aplicarFiltrosLocalesYRenderizar();
+                    }
+                    if (reporteModalActual) {
+                        renderizarModalHallazgosDeReporte(reporteModalActual);
+                    }
                     Swal.fire({ icon: 'success', title: 'Hallazgo eliminado', toast: true, position: 'top-end', showConfirmButton: false, timer: 2000 });
                 } else {
                     Swal.fire('Error', resp.message || 'No se pudo eliminar.', 'error');
@@ -1704,7 +1563,7 @@
                     body: JSON.stringify({
                         action: 'obtenerFotosBase64',
                         proyecto: proyecto,
-                        ...getAuthPayload(proyecto),
+                        ...getAuthPayload(),
                         urls: limpias
                     })
                 }).then(r => r.json());
@@ -1876,7 +1735,8 @@
         async function compartirImagenHallazgoPorId(idHallazgo) {
             const h = datosHallazgosGlobal.find(x => x.idHallazgo === idHallazgo);
             if (!h) return;
-            const proyecto = document.getElementById('filtroProyecto').value || 'Proyecto';
+            const proyFiltro = document.getElementById('filtroProyecto').value;
+            const proyecto = h.proyecto || (proyFiltro && proyFiltro !== 'TODOS' ? proyFiltro : 'Proyecto');
 
             showLoading();
             try {
@@ -1991,7 +1851,8 @@
                 Swal.fire('Cargando librería', 'Espera un momento mientras termina de cargar el generador de PDF.', 'info');
                 return;
             }
-            const proyecto = document.getElementById('filtroProyecto').value || 'Proyecto';
+            const proyFiltro = document.getElementById('filtroProyecto').value;
+            const proyecto = h.proyecto || (proyFiltro && proyFiltro !== 'TODOS' ? proyFiltro : 'Proyecto');
             showLoading();
 
             try {

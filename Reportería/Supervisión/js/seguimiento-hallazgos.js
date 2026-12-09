@@ -62,6 +62,45 @@ function limpiarConfigLocal() {
     try { localStorage.removeItem(STORAGE_CFG_KEY); } catch (e) {}
 }
 
+let sesionSupervision = null;
+let proyectoFiltroSesion = 'TODOS';
+
+function esModoSesion() {
+    return Boolean(sesionSupervision && sesionSupervision.token);
+}
+
+function getSessionTokenActual() {
+    return (sesionSupervision && sesionSupervision.token) ? sesionSupervision.token : '';
+}
+
+function getProyectoOperativo(h = null) {
+    if (h && h.proyecto) return h.proyecto;
+    if (esModoSesion()) {
+        return proyectoFiltroSesion !== 'TODOS' ? proyectoFiltroSesion : '';
+    }
+    return configProyecto ? configProyecto.proyecto : '';
+}
+
+function poblarSelectWorkspaceSesion() {
+    const sel = document.getElementById('workspaceProyectoSelect');
+    if (!sel) return;
+    const prev = proyectoFiltroSesion || 'TODOS';
+    sel.innerHTML = '';
+    const optTodos = document.createElement('option');
+    optTodos.value = 'TODOS';
+    optTodos.textContent = 'Todos los proyectos';
+    sel.appendChild(optTodos);
+
+    proyectosDisponibles.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p;
+        opt.textContent = p;
+        sel.appendChild(opt);
+    });
+    sel.value = (prev && (prev === 'TODOS' || proyectosDisponibles.includes(prev))) ? prev : 'TODOS';
+    proyectoFiltroSesion = sel.value;
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
     modalAtender = new bootstrap.Modal(document.getElementById('modalAtender'));
     modalAtender._element.addEventListener('hidden.bs.modal', () => {
@@ -83,6 +122,22 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('buscarHallazgoInput')?.addEventListener('input', renderizarHallazgos);
 
+    document.getElementById('workspaceProyectoSelect')?.addEventListener('change', function () {
+        proyectoFiltroSesion = this.value || 'TODOS';
+        actualizarEncabezadoWorkspace();
+        if (sesionSupervision && sesionSupervision.role === 'admin' && proyectoFiltroSesion !== 'TODOS') {
+            cargarHallazgosProyecto(false);
+        } else {
+            // Filtrado instantáneo en memoria sobre los hallazgos ya cargados
+            const filtradosProy = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(filtradosProy));
+            renderizarHallazgos();
+            if (sesionSupervision && sesionSupervision.role === 'admin' && proyectoFiltroSesion === 'TODOS') {
+                cargarHallazgosProyecto(false);
+            }
+        }
+    });
+
     document.getElementById('maFotoDespuesInput')?.addEventListener('change', async function () {
         const file = this.files && this.files[0];
         if (!file) return;
@@ -101,6 +156,7 @@ window.addEventListener('DOMContentLoaded', async () => {
         }
     });
 
+    sesionSupervision = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
     configProyecto = leerConfigLocal();
 
     // Poblar proyectos al instante desde catálogo/caché sin bloquear la carga inicial
@@ -111,11 +167,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
     poblarSelectProyectos('setupProyectoSelect', configProyecto?.proyecto || '');
     poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
+    poblarSelectWorkspaceSesion();
 
     // Actualizar catálogo de proyectos en segundo plano sin bloquear la UI
     cargarListaProyectos();
 
-    if (configProyecto && configProyecto.proyecto) {
+    if (esModoSesion()) {
+        mostrarWorkspace();
+        await cargarHallazgosProyecto(false);
+    } else if (configProyecto && configProyecto.proyecto) {
         mostrarWorkspace();
         await cargarHallazgosProyecto(false);
     } else {
@@ -137,6 +197,7 @@ async function cargarListaProyectos() {
             const selCfgVal = document.getElementById('cfgProyectoSelect')?.value || configProyecto?.proyecto || '';
             poblarSelectProyectos('setupProyectoSelect', selSetupVal);
             poblarSelectProyectos('cfgProyectoSelect', selCfgVal);
+            poblarSelectWorkspaceSesion();
         }
     } catch (e) {
         console.warn('Error cargando lista de proyectos:', e);
@@ -165,10 +226,37 @@ function poblarSelectProyectos(selectId, seleccionado) {
     });
 }
 
+function actualizarEncabezadoWorkspace() {
+    const metaEl = document.getElementById('workspaceProyectoMeta');
+    const selWrap = document.getElementById('workspaceSelectorProyectoWrap');
+    const btnCfg = document.getElementById('btnConfigProyecto');
+
+    if (esModoSesion()) {
+        if (selWrap) selWrap.style.display = 'block';
+        if (btnCfg) btnCfg.style.display = 'none';
+        if (metaEl) {
+            const labelProy = proyectoFiltroSesion === 'TODOS' ? 'Todos los proyectos' : proyectoFiltroSesion;
+            if (sesionSupervision.role === 'admin') {
+                metaEl.innerHTML = `Administrador · <strong>${escapeHtml(labelProy)}</strong>`;
+            } else {
+                metaEl.innerHTML = `Supervisor: <strong>${escapeHtml(sesionSupervision.supervisor)}</strong> · ${escapeHtml(labelProy)}`;
+            }
+        }
+    } else {
+        if (selWrap) selWrap.style.display = 'none';
+        if (btnCfg) btnCfg.style.display = 'inline-flex';
+        if (metaEl) {
+            metaEl.innerHTML = `Proyecto: <strong id="workspaceProyectoNombre">${escapeHtml(configProyecto ? configProyecto.proyecto : '—')}</strong>`;
+        }
+    }
+}
+
 function mostrarSetup() {
     document.getElementById('vistaSetup').style.display = 'flex';
     document.getElementById('vistaWorkspace').style.display = 'none';
     document.getElementById('btnRefrescar').style.display = 'none';
+    const btnCfg = document.getElementById('btnConfigProyecto');
+    if (btnCfg) btnCfg.style.display = 'inline-flex';
     const elProy = document.getElementById('workspaceProyectoNombre');
     if (elProy) elProy.textContent = '—';
 }
@@ -177,8 +265,7 @@ function mostrarWorkspace() {
     document.getElementById('vistaSetup').style.display = 'none';
     document.getElementById('vistaWorkspace').style.display = 'block';
     document.getElementById('btnRefrescar').style.display = 'inline-flex';
-    const elProy = document.getElementById('workspaceProyectoNombre');
-    if (elProy) elProy.textContent = configProyecto ? configProyecto.proyecto : '—';
+    actualizarEncabezadoWorkspace();
 }
 
 async function validarYConfigurarProyecto(proyecto, password) {
@@ -318,45 +405,71 @@ function marcarRefrescoHallazgos(activo) {
 }
 
 function getSessionTokenAdmin() {
-    const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-    return (ses && ses.role === 'admin' && ses.token) ? ses.token : '';
+    return getSessionTokenActual();
+}
+
+function getHallazgosScopeProyecto() {
+    if (!esModoSesion() || proyectoFiltroSesion === 'TODOS') return datosHallazgos;
+    return datosHallazgos.filter(h => String(h.proyecto || '') === proyectoFiltroSesion);
+}
+
+function getCacheKeyActual() {
+    if (esModoSesion()) {
+        const scope = sesionSupervision.role === 'admin' ? proyectoFiltroSesion : 'TODOS';
+        return `ses:${sesionSupervision.role}:${sesionSupervision.supervisor}:${scope}`;
+    }
+    return `proy:${configProyecto ? configProyecto.proyecto : ''}`;
 }
 
 async function cargarHallazgosProyecto(mostrarToast = false) {
-    if (!configProyecto || !configProyecto.proyecto) {
+    if (!esModoSesion() && (!configProyecto || !configProyecto.proyecto)) {
         mostrarSetup();
         return;
     }
 
-    const proyecto = configProyecto.proyecto;
-    const cached = leerCacheHallazgos(proyecto);
+    const cacheKey = getCacheKeyActual();
+    const cached = leerCacheHallazgos(cacheKey);
     if (cached) {
         datosHallazgos = cached.hallazgos;
-        actualizarKPIs(cached.resumen || calcularResumenHallazgosLocal(datosHallazgos));
+        const visibles = getHallazgosScopeProyecto();
+        actualizarKPIs(calcularResumenHallazgosLocal(visibles));
         renderizarHallazgos();
     }
 
     const usarOverlay = !cached && !mostrarToast;
-    if (usarOverlay) showLoading('Cargando hallazgos...', `Proyecto ${proyecto}`);
-    else marcarRefrescoHallazgos(true);
+    if (usarOverlay) {
+        const sub = esModoSesion()
+            ? (proyectoFiltroSesion === 'TODOS' ? 'Todos los proyectos' : `Proyecto ${proyectoFiltroSesion}`)
+            : `Proyecto ${configProyecto.proyecto}`;
+        showLoading('Cargando hallazgos...', sub);
+    } else {
+        marcarRefrescoHallazgos(true);
+    }
 
     try {
+        const payload = esModoSesion()
+            ? {
+                action: 'obtenerHallazgosPorSesion',
+                sessionToken: sesionSupervision.token,
+                proyecto: sesionSupervision.role === 'admin' ? proyectoFiltroSesion : 'TODOS'
+            }
+            : {
+                action: 'obtenerHallazgos',
+                proyecto: configProyecto.proyecto,
+                password: configProyecto.password,
+                adminPassword: configProyecto.password
+            };
+
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerHallazgos',
-                proyecto: proyecto,
-                password: configProyecto.password,
-                adminPassword: configProyecto.password,
-                sessionToken: getSessionTokenAdmin()
-            })
+            body: JSON.stringify(payload)
         }).then(r => r.json());
 
         if (usarOverlay) hideLoading();
         else marcarRefrescoHallazgos(false);
 
         if (resp.status !== 'success') {
-            if ((resp.message || '').toLowerCase().includes('contraseña')) {
+            if (!esModoSesion() && (resp.message || '').toLowerCase().includes('contraseña')) {
                 Swal.fire('Acceso expirado', 'La contraseña guardada para este proyecto cambió. Configúralo nuevamente.', 'warning');
                 limpiarConfigLocal();
                 mostrarSetup();
@@ -369,8 +482,9 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         }
 
         datosHallazgos = (resp.data && Array.isArray(resp.data.hallazgos)) ? resp.data.hallazgos : [];
-        const resumen = resp.data?.resumen || calcularResumenHallazgosLocal(datosHallazgos);
-        guardarCacheHallazgos(proyecto, datosHallazgos, resumen);
+        const visibles = getHallazgosScopeProyecto();
+        const resumen = calcularResumenHallazgosLocal(visibles);
+        guardarCacheHallazgos(cacheKey, datosHallazgos, resp.data?.resumen || resumen);
         actualizarKPIs(resumen);
         renderizarHallazgos();
 
@@ -429,13 +543,14 @@ function renderizarHallazgos() {
     if (!grid) return;
 
     const q = (document.getElementById('buscarHallazgoInput')?.value || '').trim().toLowerCase();
-    const filtrados = datosHallazgos.filter(h => {
+    const baseLista = getHallazgosScopeProyecto();
+    const filtrados = baseLista.filter(h => {
         if (filtroEstado === 'PENDIENTES' && h.estado === 'Cerrado') return false;
         else if (filtroEstado === 'VENCIDOS' && !h.vencido) return false;
         else if (filtroEstado !== 'PENDIENTES' && filtroEstado !== 'VENCIDOS' && h.estado !== filtroEstado) return false;
 
         if (q) {
-            const blob = `${h.idHallazgo} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.cerradoPor}`.toLowerCase();
+            const blob = `${h.idHallazgo} ${h.proyecto || ''} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.cerradoPor} ${h.supervisor || ''}`.toLowerCase();
             if (!blob.includes(q)) return false;
         }
         return true;
@@ -449,18 +564,20 @@ function renderizarHallazgos() {
             const desc = document.getElementById('estadoVacioDesc');
             if (tit) tit.textContent = filtroEstado === 'PENDIENTES' ? '¡Sin hallazgos pendientes!' : 'No hay hallazgos en este filtro';
             if (desc) desc.textContent = filtroEstado === 'PENDIENTES'
-                ? 'Todas las áreas reportadas en este proyecto han sido corregidas.'
+                ? 'Todas las áreas reportadas están al día.'
                 : 'Prueba cambiando el filtro superior o limpia la búsqueda.';
         }
         return;
     }
     if (vacio) vacio.style.display = 'none';
 
+    const mostrarProyectoEnCard = esModoSesion() && proyectoFiltroSesion === 'TODOS';
+
     filtrados.forEach(h => {
         const idEsc = escapeHtml(h.idHallazgo);
         const prioCls = h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
         const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
-        const ubicLine = [h.ubicacion || 'General', h.subUbicacion, h.area].filter(Boolean).join(' · ');
+        const ubicLine = [mostrarProyectoEnCard ? h.proyecto : '', h.ubicacion || 'General', h.subUbicacion, h.area].filter(Boolean).join(' · ');
 
         const btnPrincipal = h.estado === 'Cerrado'
             ? `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="abrirModalAtender('${idEsc}')"><i class="fas fa-edit me-1"></i>Ver / Actualizar</button>`
@@ -539,7 +656,7 @@ function abrirModalAtender(idHallazgo) {
 
     document.getElementById('maId').value = h.idHallazgo;
     document.getElementById('maTitulo').textContent = `${h.idHallazgo} — ${h.area || 'Hallazgo'}`;
-    document.getElementById('maSubtitulo').textContent = [configProyecto?.proyecto, h.ubicacion, h.subUbicacion].filter(Boolean).join(' · ');
+    document.getElementById('maSubtitulo').textContent = [getProyectoOperativo(h), h.ubicacion, h.subUbicacion].filter(Boolean).join(' · ');
     document.getElementById('maDescripcion').textContent = h.hallazgo || '';
     document.getElementById('maObservacion').textContent = h.observacion || 'Sin observación adicional.';
     document.getElementById('maFechaCreacion').textContent = `${h.fechaCreacion || ''} ${h.hora || ''}`.trim();
@@ -576,7 +693,9 @@ function abrirModalAtender(idHallazgo) {
 }
 
 async function guardarAtencionHallazgo() {
-    if (!configProyecto || !hallazgoEditando) return;
+    if (!hallazgoEditando) return;
+    const proyectoObj = getProyectoOperativo(hallazgoEditando);
+    if (!proyectoObj) return;
     const idHallazgo = document.getElementById('maId').value;
     const estado = document.getElementById('maEstado').value;
     const cerradoPor = document.getElementById('maCerradoPor').value.trim();
@@ -597,10 +716,10 @@ async function guardarAtencionHallazgo() {
             method: 'POST',
             body: JSON.stringify({
                 action: 'actualizarHallazgo',
-                proyecto: configProyecto.proyecto,
-                password: configProyecto.password,
-                adminPassword: configProyecto.password,
-                sessionToken: getSessionTokenAdmin(),
+                proyecto: proyectoObj,
+                password: configProyecto ? configProyecto.password : '',
+                adminPassword: configProyecto ? configProyecto.password : '',
+                sessionToken: getSessionTokenActual(),
                 idHallazgo: idHallazgo,
                 estado: estado,
                 responsable: hallazgoEditando.responsable || cerradoPor,
@@ -617,7 +736,7 @@ async function guardarAtencionHallazgo() {
         }
 
         // Actualización instantánea en memoria (sin recargar todo el servidor)
-        const idx = datosHallazgos.findIndex(h => h.id === idHallazgo);
+        const idx = datosHallazgos.findIndex(h => h.idHallazgo === idHallazgo);
         if (idx >= 0) {
             const d = resp.data || {};
             datosHallazgos[idx] = {
@@ -631,8 +750,9 @@ async function guardarAtencionHallazgo() {
                 horasResolucion: d.horasResolucion !== undefined ? d.horasResolucion : datosHallazgos[idx].horasResolucion
             };
         }
-        const resumenLocal = calcularResumenHallazgosLocal(datosHallazgos);
-        guardarCacheHallazgos(configProyecto.proyecto, datosHallazgos, resumenLocal);
+        const visibles = getHallazgosScopeProyecto();
+        const resumenLocal = calcularResumenHallazgosLocal(visibles);
+        guardarCacheHallazgos(getCacheKeyActual(), datosHallazgos, resumenLocal);
         actualizarKPIs(resumenLocal);
         renderizarHallazgos();
 
@@ -730,17 +850,19 @@ function verFotosHallazgo(idHallazgo, cual = 'antes') {
     verFotoAmpliada(lista[idxInicial], titulos[idxInicial]);
 }
 
-async function obtenerFotosDriveBase64(urls) {
+async function obtenerFotosDriveBase64(urls, proyectoOpt = '') {
     const limpias = (urls || []).filter(Boolean);
-    if (!limpias.length || !configProyecto) return {};
+    const proy = proyectoOpt || getProyectoOperativo();
+    if (!limpias.length || (!esModoSesion() && !configProyecto)) return {};
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'obtenerFotosBase64',
-                proyecto: configProyecto.proyecto,
-                password: configProyecto.password,
-                adminPassword: configProyecto.password,
+                proyecto: proy,
+                password: configProyecto ? configProyecto.password : '',
+                adminPassword: configProyecto ? configProyecto.password : '',
+                sessionToken: getSessionTokenActual(),
                 urls: limpias
             })
         }).then(r => r.json());
@@ -910,18 +1032,19 @@ async function construirArchivoImagenHallazgo(h, proyecto, fotoAntesB64, fotoDes
 
 async function compartirImagenHallazgo(idHallazgo) {
     const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
-    if (!h || !configProyecto) return;
+    const proy = getProyectoOperativo(h);
+    if (!h || (!esModoSesion() && !configProyecto)) return;
 
     showLoading('Preparando imagen...', 'Generando archivo de evidencia');
     try {
         const urls = [];
         if (h.fotoAntesUrl) urls.push(h.fotoAntesUrl);
         if (h.fotoDespuesUrl) urls.push(h.fotoDespuesUrl);
-        const map = await obtenerFotosDriveBase64(urls);
+        const map = await obtenerFotosDriveBase64(urls, proy);
 
         const file = await construirArchivoImagenHallazgo(
             h,
-            configProyecto.proyecto,
+            proy || 'Pisos Brillantes',
             h.fotoAntesUrl ? (map[h.fotoAntesUrl] || '') : '',
             h.fotoDespuesUrl ? (map[h.fotoDespuesUrl] || '') : ''
         );
@@ -930,7 +1053,7 @@ async function compartirImagenHallazgo(idHallazgo) {
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
             await navigator.share({
                 files: [file],
-                title: `Evidencia ${h.idHallazgo || ''} — ${configProyecto.proyecto}`
+                title: `Evidencia ${h.idHallazgo || ''} — ${proy || 'Pisos Brillantes'}`
             });
         } else {
             const url = URL.createObjectURL(file);
@@ -1012,18 +1135,18 @@ async function renderizarPdfEnVisor(doc, titulo, nombreArchivo) {
 }
 
 async function generarPDFHallazgo(h, modo = 'preview') {
-    if (!window.jspdf || !window.jspdf.jsPDF || !configProyecto) {
+    if (!window.jspdf || !window.jspdf.jsPDF || (!esModoSesion() && !configProyecto)) {
         Swal.fire('Cargando librería', 'Espera un momento mientras termina de cargar el visor de PDF.', 'info');
         return;
     }
-    const proyecto = configProyecto.proyecto;
+    const proyecto = getProyectoOperativo(h) || 'Pisos Brillantes';
     showLoading('Generando PDF...', 'Preparando comprobante Antes vs. Después');
 
     try {
         const urls = [];
         if (h.fotoAntesUrl) urls.push(h.fotoAntesUrl);
         if (h.fotoDespuesUrl) urls.push(h.fotoDespuesUrl);
-        const map = await obtenerFotosDriveBase64(urls);
+        const map = await obtenerFotosDriveBase64(urls, proyecto);
 
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF('p', 'pt', 'letter');

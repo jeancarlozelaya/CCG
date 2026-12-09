@@ -15,6 +15,8 @@ let modoLoginInline = 'supervisor';
 let vistaActual = 'calendario';
 let programacionMes = [];
 let resumenEquipoMes = [];
+let hallazgosMes = [];
+let filtroEstadoHalProg = 'TODOS';
 let mesActivo = new Date().getMonth() + 1;
 let anioActivo = new Date().getFullYear();
 let fechaSeleccionada = obtenerFechaHoyISO();
@@ -256,6 +258,7 @@ function cerrarSesionDesdeConfig() {
     sesionActual = null;
     programacionMes = [];
     resumenEquipoMes = [];
+    hallazgosMes = [];
     mostrarVistaLogin();
 }
 
@@ -426,6 +429,7 @@ function marcarRefrescoAgenda(activo) {
 function aplicarDatosAgenda(data) {
     programacionMes = Array.isArray(data.programacion) ? data.programacion : [];
     resumenEquipoMes = Array.isArray(data.resumenPorSupervisor) ? data.resumenPorSupervisor : [];
+    hallazgosMes = Array.isArray(data.hallazgosDetalle) ? data.hallazgosDetalle : [];
 
     const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
     const hoyIso = obtenerFechaHoyISO();
@@ -468,7 +472,8 @@ function guardarSnapshotLocalEnCache() {
         role: sesionActual?.role || 'supervisor',
         supervisorActivo: sesionActual?.supervisor || '',
         programacion: programacionMes,
-        resumenPorSupervisor: resumenEquipoMes
+        resumenPorSupervisor: resumenEquipoMes,
+        hallazgosDetalle: hallazgosMes
     });
 }
 
@@ -568,6 +573,7 @@ function renderizarTodo() {
     renderizarCalendario();
     renderizarDetalleDia();
     renderizarPlanSemanal();
+    renderizarHallazgosProg();
     if (sesionActual && sesionActual.role === 'admin') {
         renderizarTablaEquipo();
     }
@@ -613,6 +619,16 @@ function renderizarKPIs() {
     elHal.textContent = String(halTotal);
     elHal.className = 'kpi-value ' + (halAbiertos > 0 ? 'kpi-warn' : 'kpi-ok');
     document.getElementById('kpiHallazgosSub').textContent = `${halAbiertos} abierto${halAbiertos === 1 ? '' : 's'} · ${halCerrados} cerrado${halCerrados === 1 ? '' : 's'}`;
+
+    const badgeHal = document.getElementById('badgeHallazgosProg');
+    if (badgeHal) {
+        if (halAbiertos > 0) {
+            badgeHal.textContent = String(halAbiertos);
+            badgeHal.style.display = 'inline-flex';
+        } else {
+            badgeHal.style.display = 'none';
+        }
+    }
 }
 
 function cambiarVista(vista) {
@@ -624,11 +640,19 @@ function cambiarVista(vista) {
 function sincronizarBotonesVista() {
     document.getElementById('btnVistaCalendario')?.classList.toggle('active', vistaActual === 'calendario');
     document.getElementById('btnVistaSemanal')?.classList.toggle('active', vistaActual === 'semanal');
+    document.getElementById('btnVistaHallazgos')?.classList.toggle('active', vistaActual === 'hallazgos');
     document.getElementById('btnVistaEquipo')?.classList.toggle('active', vistaActual === 'equipo');
 
     document.getElementById('panelCalendario').style.display = vistaActual === 'calendario' ? 'grid' : 'none';
     document.getElementById('panelSemanal').style.display = vistaActual === 'semanal' ? 'block' : 'none';
+    const panelHal = document.getElementById('panelHallazgos');
+    if (panelHal) panelHal.style.display = vistaActual === 'hallazgos' ? 'block' : 'none';
     document.getElementById('panelEquipo').style.display = vistaActual === 'equipo' ? 'block' : 'none';
+
+    const leyenda = document.getElementById('leyendaCalendario');
+    if (leyenda) {
+        leyenda.style.display = (vistaActual === 'calendario' || vistaActual === 'semanal') ? 'flex' : 'none';
+    }
 }
 
 // =========================================================
@@ -976,6 +1000,135 @@ function verTodosEnCalendario() {
 }
 
 // =========================================================
+// VISTA 4: SEGUIMIENTO DE HALLAZGOS (PROPIOS O DEL EQUIPO)
+// =========================================================
+
+function filtrarHallazgosProgEstado(estado) {
+    filtroEstadoHalProg = estado;
+    document.querySelectorAll('.hal-filter-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-estado') === estado);
+    });
+    renderizarHallazgosProg();
+}
+
+function getHallazgosProgFiltrados() {
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : '';
+    const norm = v => String(v || '').trim().toLowerCase();
+    const q = (document.getElementById('buscarHallazgoProg')?.value || '').trim().toLowerCase();
+
+    return hallazgosMes.filter(h => {
+        if (supFiltro && norm(h.supervisor) !== norm(supFiltro)) return false;
+        if (filtroEstadoHalProg === 'VENCIDOS' && !h.vencido) return false;
+        if (filtroEstadoHalProg !== 'TODOS' && filtroEstadoHalProg !== 'VENCIDOS' && h.estado !== filtroEstadoHalProg) return false;
+        if (q) {
+            const blob = `${h.idHallazgo} ${h.proyecto} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.supervisor}`.toLowerCase();
+            if (!blob.includes(q)) return false;
+        }
+        return true;
+    });
+}
+
+function renderizarHallazgosProg() {
+    const tbody = document.getElementById('hallazgosProgCuerpo');
+    const vacio = document.getElementById('hallazgosProgVacio');
+    const subEl = document.getElementById('subtituloHallazgosProg');
+    if (!tbody) return;
+
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : '';
+    if (subEl) {
+        if (esAdmin) {
+            subEl.textContent = supFiltro
+                ? `Hallazgos registrados por ${supFiltro} en todos los proyectos.`
+                : 'Vista consolidada de hallazgos de todos los supervisores.';
+        } else {
+            subEl.textContent = `Hallazgos registrados por ${sesionActual ? sesionActual.supervisor : 'tu perfil'} en todos los proyectos.`;
+        }
+    }
+
+    const lista = getHallazgosProgFiltrados();
+    if (lista.length === 0) {
+        tbody.innerHTML = '';
+        if (vacio) vacio.style.display = 'block';
+        return;
+    }
+    if (vacio) vacio.style.display = 'none';
+
+    tbody.innerHTML = lista.map(h => {
+        const idEsc = escapeHtml(h.idHallazgo || h.id || '');
+        const prioCls = h.prioridad === 'Crítica' ? 'hal-prio-critica' : (h.prioridad === 'Baja' ? 'hal-prio-baja' : 'hal-prio-media');
+        const estCls = h.estado === 'Cerrado' ? 'hal-est-cerrado' : (h.estado === 'En Proceso' ? 'hal-est-proceso' : 'hal-est-abierto');
+        const btnAntes = h.fotoAntesUrl
+            ? `<button type="button" class="btn btn-action hal-foto-btn hal-foto-antes" onclick="verFotosHallazgoProg('${idEsc}', 'antes')" title="Ver foto Antes"><i class="fas fa-camera"></i></button>`
+            : '';
+        const btnDespues = h.fotoDespuesUrl
+            ? `<button type="button" class="btn btn-action hal-foto-btn hal-foto-despues" onclick="verFotosHallazgoProg('${idEsc}', 'despues')" title="Ver foto Después"><i class="fas fa-check-circle"></i></button>`
+            : '';
+        const fotosHtml = (btnAntes || btnDespues)
+            ? `<div class="d-inline-flex gap-1">${btnAntes}${btnDespues}</div>`
+            : '<span class="text-muted small">—</span>';
+
+        return `
+            <tr>
+                <td>
+                    <div class="hal-ticket-code">${idEsc}</div>
+                    <div class="small text-muted num-tabular">${escapeHtml(h.fechaCreacion || '')}</div>
+                </td>
+                <td>
+                    <div class="fw-semibold">${escapeHtml(h.proyecto || '')}</div>
+                    <div class="small text-muted">${escapeHtml(h.ubicacion || 'General')}${h.subUbicacion ? ' · ' + escapeHtml(h.subUbicacion) : ''}</div>
+                    ${esAdmin && h.supervisor ? `<div class="small text-muted"><i class="far fa-user me-1"></i>${escapeHtml(h.supervisor)}</div>` : ''}
+                </td>
+                <td>
+                    <div class="fw-semibold">${escapeHtml(h.hallazgo || '')}</div>
+                    ${h.area ? `<div class="small text-muted">Área: ${escapeHtml(h.area)}</div>` : ''}
+                    ${h.observacion ? `<div class="small text-muted">${escapeHtml(h.observacion)}</div>` : ''}
+                    ${h.accionCorrectiva ? `<div class="small text-success mt-1"><i class="fas fa-check me-1"></i>${escapeHtml(h.accionCorrectiva)}</div>` : ''}
+                </td>
+                <td><span class="hal-prio ${prioCls}">${escapeHtml(h.prioridad || 'Media')}</span></td>
+                <td>
+                    <div class="small fw-semibold">${escapeHtml(h.responsable || 'Sin asignar')}</div>
+                    <div class="small text-muted num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
+                    ${h.vencido ? '<div class="hal-vencido-tag"><i class="fas fa-clock me-1"></i>Vencido</div>' : ''}
+                </td>
+                <td>
+                    <span class="hal-estado ${estCls}"><span class="hal-dot"></span>${escapeHtml(h.estado || 'Abierto')}</span>
+                    ${h.estado === 'Cerrado' && h.horasResolucion !== null && h.horasResolucion !== undefined ? `<div class="small text-muted num-tabular mt-1">${h.horasResolucion} h</div>` : ''}
+                </td>
+                <td class="text-center">${fotosHtml}</td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function verFotosHallazgoProg(idHallazgo, cual = 'antes') {
+    const h = hallazgosMes.find(x => (x.idHallazgo || x.id) === idHallazgo);
+    if (!h) return;
+    const lista = [];
+    const titulos = [];
+    let idxInicial = 0;
+
+    if (h.fotoAntesUrl) {
+        lista.push(h.fotoAntesUrl);
+        titulos.push(`Evidencia ANTES — ${h.idHallazgo || h.id}`);
+    }
+    if (h.fotoDespuesUrl) {
+        if (cual === 'despues') idxInicial = lista.length;
+        lista.push(h.fotoDespuesUrl);
+        titulos.push(`Evidencia DESPUÉS — ${h.idHallazgo || h.id}`);
+    }
+    if (!lista.length) return;
+
+    if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+        window.PibrisaUI.openPhotoViewer(lista, idxInicial, titulos[idxInicial] || `Evidencia — ${idHallazgo}`, {
+            icon: 'fas fa-images',
+            titles: titulos
+        });
+    }
+}
+
+// =========================================================
 // MODAL CREAR / EDITAR + VALIDACIÓN DE CHOQUES EN VIVO
 // =========================================================
 
@@ -1292,6 +1445,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('cfgModalBackdrop')?.addEventListener('click', cerrarConfig);
     document.getElementById('filtroSupervisor')?.addEventListener('change', renderizarTodo);
+    document.getElementById('buscarHallazgoProg')?.addEventListener('input', renderizarHallazgosProg);
     document.getElementById('filtroMes')?.addEventListener('change', () => cargarAgendaMes());
     document.getElementById('filtroAnio')?.addEventListener('change', () => cargarAgendaMes());
 

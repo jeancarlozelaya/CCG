@@ -7,7 +7,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const ROOT_DIR = __dirname;
 
-const BLOCKED_PREFIXES = ['/node_modules', '/.git', '/.github', '/.env', '/scripts', '/public', '/.aistudio'];
+const BLOCKED_PREFIXES = ['/node_modules', '/.git', '/.github', '/.env', '/scripts', '/scripts-google-privados', '/public', '/.aistudio'];
 const BLOCKED_FILES = new Set([
   '/server.js',
   '/package.json',
@@ -65,7 +65,7 @@ const staticOptions = {
     const base = path.basename(filePath).toLowerCase();
     const ext = path.extname(filePath).toLowerCase();
 
-    if (base === 'sw-index.js' || base === 'manifest.json' || base === 'auth-config.js' || ext === '.html') {
+    if (base === 'sw-index.js' || base === 'manifest.json' || base === 'auth-config.js' || base === 'endpoints.js' || ext === '.html') {
       // Revalidate via ETag/Last-Modified so updates appear immediately
       res.setHeader('Cache-Control', 'no-cache');
     } else if (LONG_CACHE_EXTS.has(ext)) {

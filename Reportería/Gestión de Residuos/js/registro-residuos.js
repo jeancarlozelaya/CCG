@@ -1390,6 +1390,7 @@ function cargarRegistroEnFormulario(registro) {
                     data: {
                         registros: JSON.stringify(datosParaEnviar),
                         tipo: pestañaActiva,
+                        modulo: pestañaActiva,
                         ids: JSON.stringify(idsBackup)
                     },
                     timeout: timeoutDuration,

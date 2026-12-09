@@ -62,7 +62,7 @@
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
                         credentials: 'omit', redirect: 'follow', cache: 'no-store'
                     });
                     const data = await resp.json();

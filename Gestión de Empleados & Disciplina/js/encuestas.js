@@ -49,7 +49,7 @@
 
             if (navigator.onLine && (forzarRed || !cached)) {
                 try {
-                    const response = await fetch(ENCUESTAS_SCRIPT_URL + "?t=" + Date.now());
+                    const response = await fetch(ENCUESTAS_SCRIPT_URL + "?accion=listar_encuestas&t=" + Date.now());
                     if (!response.ok) throw new Error('Error HTTP: ' + response.status);
                     const data = await response.json();
                     if (data.error) throw new Error(data.error);
@@ -511,7 +511,7 @@
                     seg = 5;
                     if (navigator.onLine) {
                         try {
-                            const res = await fetch(ENCUESTAS_SCRIPT_URL + "?t=" + Date.now());
+                            const res = await fetch(ENCUESTAS_SCRIPT_URL + "?accion=listar_encuestas&t=" + Date.now());
                             const data = await res.json();
                             if (!data.error) {
                                 encuestas = data.encuestas || [];

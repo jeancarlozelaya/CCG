@@ -57,49 +57,27 @@ const PB_SYNC = {
 
             await PB_DB.guardarCache('principal', datosNormalizados);
 
-            // También intentar refrescar permisos silenciosamente
+            // Refrescar permisos, buzón y carnets en una sola llamada unificada
             try {
-                const respPerm = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                const respResumen = await fetch(PERMISOS_GESTION_URL + '?accion=resumen_pendientes&t=' + Date.now(), {
                     credentials: 'omit',
                     redirect: 'follow',
                     cache: 'no-store'
                 });
-                const dataPerm = await respPerm.json();
-                if (dataPerm && dataPerm.success) {
-                    await PB_DB.guardarCache('permisos', dataPerm.solicitudes || []);
+                const dataResumen = await respResumen.json();
+                if (dataResumen && dataResumen.success) {
+                    if (Array.isArray(dataResumen.permisos)) {
+                        await PB_DB.guardarCache('permisos', dataResumen.permisos);
+                    }
+                    if (Array.isArray(dataResumen.sugerencias)) {
+                        await PB_DB.guardarCache('sugerencias', dataResumen.sugerencias);
+                    }
+                    if (Array.isArray(dataResumen.carnets)) {
+                        await PB_DB.guardarCache('carnets', dataResumen.carnets);
+                    }
                 }
-            } catch (ePerm) {
-                console.warn('No se pudieron refrescar permisos:', ePerm.message);
-            }
-
-            // También intentar refrescar sugerencias del buzón silenciosamente
-            try {
-                const respSug = await fetch(BUZON_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
-                    credentials: 'omit',
-                    redirect: 'follow',
-                    cache: 'no-store'
-                });
-                const dataSug = await respSug.json();
-                if (dataSug && dataSug.success) {
-                    await PB_DB.guardarCache('sugerencias', dataSug.sugerencias || []);
-                }
-            } catch (eSug) {
-                console.warn('No se pudieron refrescar sugerencias del buzón:', eSug.message);
-            }
-
-            // También intentar refrescar solicitudes de carnet silenciosamente
-            try {
-                const respCarnet = await fetch(CARNETS_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
-                    credentials: 'omit',
-                    redirect: 'follow',
-                    cache: 'no-store'
-                });
-                const dataCarnet = await respCarnet.json();
-                if (dataCarnet && dataCarnet.success) {
-                    await PB_DB.guardarCache('carnets', dataCarnet.solicitudes || []);
-                }
-            } catch (eCarnet) {
-                console.warn('No se pudieron refrescar solicitudes de carnet:', eCarnet.message);
+            } catch (eResumen) {
+                console.warn('No se pudo refrescar el resumen de bienestar:', eResumen.message);
             }
 
             PB_DB.notificarCambio('servidor_descargado');
@@ -173,7 +151,8 @@ const PB_SYNC = {
 
         if (item.destino === 'buzon') {
             const body = new URLSearchParams();
-            body.append('accion', item.accion || 'marcar_vista');
+            const accionBuzon = (!item.accion || item.accion === 'marcar_vista') ? 'marcar_vista_buzon' : item.accion;
+            body.append('accion', accionBuzon);
             body.append('items', JSON.stringify(item.payload.items || []));
 
             const res = await fetch(BUZON_SCRIPT_URL, {
@@ -191,7 +170,8 @@ const PB_SYNC = {
 
         if (item.destino === 'carnets') {
             const body = new URLSearchParams();
-            body.append('accion', item.accion || 'marcar_vista');
+            const accionCarnet = (!item.accion || item.accion === 'marcar_vista') ? 'marcar_vista_carnet' : item.accion;
+            body.append('accion', accionCarnet);
             body.append('items', JSON.stringify(item.payload.items || []));
 
             const res = await fetch(CARNETS_SCRIPT_URL, {

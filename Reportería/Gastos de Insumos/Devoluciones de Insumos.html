@@ -6,6 +6,7 @@
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -15,7 +16,7 @@
     <script src="../../js/pibrisa-core.js"></script>
     <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
   <title>Pisos Brillantes - Devoluciones</title>
-  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
   <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
@@ -1077,7 +1078,39 @@ async function actualizarBannerPendientes() {
 // CARGA
 // =========================================================================
 function cargarDevolucionesPendientes(esRecargaOnline) {
+  const aplicarRespuesta = (data) => {
+    if (!data || data.error) {
+      mostrarError((data && data.mensaje) || 'Error al cargar devoluciones');
+      return false;
+    }
+    if (!data.devoluciones) {
+      mostrarError('Formato de respuesta inválido');
+      return false;
+    }
+    devoluciones = data.devoluciones;
+    mostrarDevolucionesEnUI();
+    return true;
+  };
+
   if (!isOnline) {
+    if (window.PibrisaCache && typeof window.PibrisaCache.fetchJSON === 'function') {
+      window.PibrisaCache.fetchJSON(SCRIPT_URL_GET + '?action=obtenerDevoluciones', {
+        cacheKey: 'devoluciones_pendientes_v1',
+        ttlMs: 90 * 1000,
+        maxStaleMs: 24 * 60 * 60 * 1000
+      }).then((data) => {
+        if (!aplicarRespuesta(data)) {
+          document.getElementById('devoluciones-body').innerHTML =
+            '<tr><td colspan="7" class="no-results">Sin conexión. Las devoluciones pendientes requieren conexión para cargarse.</td></tr>';
+          document.getElementById('btn-enviar').disabled = true;
+        }
+      }).catch(() => {
+        document.getElementById('devoluciones-body').innerHTML =
+          '<tr><td colspan="7" class="no-results">Sin conexión. Las devoluciones pendientes requieren conexión para cargarse.</td></tr>';
+        document.getElementById('btn-enviar').disabled = true;
+      });
+      return;
+    }
     document.getElementById('devoluciones-body').innerHTML =
       '<tr><td colspan="7" class="no-results">Sin conexión. Las devoluciones pendientes requieren conexión para cargarse.</td></tr>';
     document.getElementById('btn-enviar').disabled = true;
@@ -1085,23 +1118,40 @@ function cargarDevolucionesPendientes(esRecargaOnline) {
   }
 
   showOverlay();
+  if (window.PibrisaCache && typeof window.PibrisaCache.fetchJSON === 'function') {
+    window.PibrisaCache.fetchJSON(SCRIPT_URL_GET + '?action=obtenerDevoluciones', {
+      cacheKey: 'devoluciones_pendientes_v1',
+      ttlMs: 90 * 1000,
+      maxStaleMs: 6 * 60 * 60 * 1000,
+      forceRefresh: !!esRecargaOnline,
+      onUpdate: (fresh) => {
+        if (Object.keys(editedEntries).length === 0) {
+          aplicarRespuesta(fresh);
+        }
+      }
+    }).then((data) => {
+      hideOverlay();
+      if (aplicarRespuesta(data) && esRecargaOnline) {
+        Swal.fire({
+          icon: 'success', title: 'Datos actualizados',
+          text: 'Se recargaron las devoluciones pendientes.',
+          timer: 1500, showConfirmButton: false
+        });
+      }
+    }).catch((err) => {
+      hideOverlay();
+      mostrarError((err && err.message) || 'Error al conectar con el servidor');
+    });
+    return;
+  }
+
   $.ajax({
     url: SCRIPT_URL_GET + '?action=obtenerDevoluciones',
     type: 'GET',
     dataType: 'json',
     success: function(data) {
       hideOverlay();
-      if (data.error) {
-        mostrarError(data.mensaje || 'Error al cargar devoluciones');
-        return;
-      }
-      if (!data.devoluciones) {
-        mostrarError('Formato de respuesta inválido');
-        return;
-      }
-      devoluciones = data.devoluciones;
-      mostrarDevolucionesEnUI();
-      if (esRecargaOnline) {
+      if (aplicarRespuesta(data) && esRecargaOnline) {
         Swal.fire({
           icon: 'success', title: 'Datos actualizados',
           text: 'Se recargaron las devoluciones pendientes.',
@@ -1109,7 +1159,7 @@ function cargarDevolucionesPendientes(esRecargaOnline) {
         });
       }
     },
-    error: function(xhr, status, error) {
+    error: function(xhr) {
       hideOverlay();
       let msg = 'Error al conectar con el servidor';
       try { const r = JSON.parse(xhr.responseText); msg = r.error || r.mensaje || msg; } catch (e) {}

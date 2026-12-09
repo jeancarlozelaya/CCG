@@ -6,6 +6,7 @@
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -15,7 +16,7 @@
     <script src="../../js/pibrisa-core.js"></script>
     <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
     <title>Pisos Brillantes</title>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -805,9 +806,22 @@
             return Object.values(mapa).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
         }
 
-        function fetchRequisicionesJSON(params) {
+        function fetchRequisicionesJSON(params, options) {
+            const opts = options || {};
             const baseQueryUrl = window.PIBRISA_ENDPOINTS.REQUISICIONES_CONSULTA;
             const searchParams = new URLSearchParams(params);
+            const cleanUrl = baseQueryUrl + "?" + searchParams.toString();
+
+            if (window.PibrisaCache && typeof window.PibrisaCache.fetchJSON === 'function') {
+                return window.PibrisaCache.fetchJSON(cleanUrl, {
+                    cacheKey: opts.cacheKey,
+                    ttlMs: opts.ttlMs || (5 * 60 * 1000),
+                    maxStaleMs: 12 * 60 * 60 * 1000,
+                    forceRefresh: !!opts.forceRefresh,
+                    fetchInit: { credentials: 'omit', redirect: 'follow', cache: 'no-store' }
+                });
+            }
+
             searchParams.set('_t', String(Date.now()));
             const queryUrl = baseQueryUrl + "?" + searchParams.toString();
             return fetch(queryUrl, {
@@ -825,11 +839,17 @@
             if (!forceRefresh && memoriaMes.has(key)) {
                 return memoriaMes.get(key);
             }
+            const hoy = new Date();
+            const esMesActual = (parseInt(año, 10) === hoy.getFullYear() && parseInt(mes, 10) === (hoy.getMonth() + 1));
             const response = await fetchRequisicionesJSON({
                 mes: mes,
                 año: año,
                 modoGasto: 'false',
                 conTotales: 'false'
+            }, {
+                cacheKey: 'req_consulta_' + key,
+                ttlMs: esMesActual ? (3 * 60 * 1000) : (30 * 60 * 1000),
+                forceRefresh: !!forceRefresh
             });
 
             if (!response || !response.success) {

@@ -13,7 +13,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const IGNORE_DIRS = new Set(['node_modules', '.git', '.github', 'scripts', 'public', '.aistudio']);
+const IGNORE_DIRS = new Set(['node_modules', '.git', '.github', 'scripts', 'public', '.aistudio', 'scripts-google-privados']);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

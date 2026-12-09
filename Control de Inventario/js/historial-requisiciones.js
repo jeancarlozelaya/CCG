@@ -91,7 +91,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 async function cargarImagenesCatalogoSilencioso() {
     try {
-        const dataProd = await $.get(URL_OBTENER);
+        const dataProd = await $.get(URL_OBTENER + '?modulo=productos');
         if (dataProd && !dataProd.error) {
             categorias = dataProd.categorias || [];
             categoriasEPP = dataProd.categoriasEPP || [];

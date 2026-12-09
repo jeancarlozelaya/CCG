@@ -13,7 +13,6 @@
     const URL_INVENTARIO_AREAS    = window.PIBRISA_ENDPOINTS.INVENTARIO_INSUMOS + "?action=obtenerInventarioConsolidado";
     const URL_MAQUINAS_MANT       = window.PIBRISA_ENDPOINTS.MAQUINAS_MANTENIMIENTO;
 
-    const ADMIN_PASSWORD = window.PIBRISA_ADMIN_PASSWORD || "pisos2026";
     const SS_ADMIN_KEY   = "pb_inv_modoAdmin";
     const SS_UNSAVED_DRAFT_KEY = "pb_inv_unsaved_draft";
 
@@ -276,7 +275,7 @@
                 setTimeout(abrirConfig, 180);
                 return;
             }
-            if (result.value !== ADMIN_PASSWORD) {
+            if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(result.value))) {
                 Swal.fire('Contraseña incorrecta', 'No se pudo activar el modo administrador.', 'error');
                 return;
             }
@@ -617,7 +616,7 @@
         if (!silencioso) showLoading();
         try {
             const [dataProd, dataRec] = await Promise.all([
-                $.get(URL_PRODUCTOS_OBTENER),
+                $.get(URL_PRODUCTOS_OBTENER + '?modulo=productos'),
                 $.get(URL_PRODUCTOS_OBTENER + '?tipo=recepciones')
             ]);
 
@@ -2612,17 +2611,37 @@
     // MÁQUINAS
     // =========================================================================
     function cargarInventarioMaquinas() {
-        return new Promise((resolve, reject) => {
-            $.get(URL_MAQUINAS, function(data) {
-                if (data.error) { reject(data.error); return; }
-                inventarioMaquinas = data.categorias || [];
-                if (!historialMantDesdeScriptCompleto) {
-                    historialMantenimiento = data.historial || [];
-                    actualizarSelectoresMantenimiento();
+        const aplicarDatosMaquinas = (data) => {
+            if (!data || data.error) throw new Error((data && data.error) || 'Error al cargar máquinas');
+            inventarioMaquinas = data.categorias || [];
+            if (!historialMantDesdeScriptCompleto) {
+                historialMantenimiento = data.historial || [];
+                actualizarSelectoresMantenimiento();
+            }
+            document.getElementById('totalMaquinas').innerText = data.total || 0;
+            mostrarInventarioMaquinas();
+        };
+
+        const url = URL_MAQUINAS + '?modulo=inventario_maquinas';
+        if (window.PibrisaCache && typeof window.PibrisaCache.fetchJSON === 'function') {
+            return window.PibrisaCache.fetchJSON(url, {
+                cacheKey: 'inv_maquinas_v1',
+                ttlMs: 3 * 60 * 1000,
+                maxStaleMs: 12 * 60 * 60 * 1000,
+                onUpdate: (fresh) => {
+                    try { aplicarDatosMaquinas(fresh); } catch {}
                 }
-                document.getElementById('totalMaquinas').innerText = data.total || 0;
-                mostrarInventarioMaquinas();
-                resolve();
+            }).then(aplicarDatosMaquinas);
+        }
+
+        return new Promise((resolve, reject) => {
+            $.get(url, function(data) {
+                try {
+                    aplicarDatosMaquinas(data);
+                    resolve();
+                } catch (err) {
+                    reject(err);
+                }
             }).fail(reject);
         });
     }
@@ -3067,15 +3086,15 @@
         try {
             const getCached = (url, key, onUpd) => (!forzarRed && window.PibrisaCache)
                 ? window.PibrisaCache.fetchJSON(url, { cacheKey: key, ttlMs: 3 * 60 * 1000, onUpdate: onUpd })
-                : fetch(url + (forzarRed ? '?t=' + Date.now() : '')).then(r => r.json());
+                : fetch(url + (forzarRed ? ((url.includes('?') ? '&' : '?') + 't=' + Date.now()) : '')).then(r => r.json());
             const [entradas, salidas] = await Promise.all([
-                getCached(URL_QUIMICOS_ENTRADAS, 'inv_quim_entradas', (fresh) => {
+                getCached(URL_QUIMICOS_ENTRADAS + '?modulo=entradas', 'inv_quim_entradas', (fresh) => {
                     if (Array.isArray(fresh)) {
                         historialEntradas = fresh.map(e => [...e, 'entrada']);
                         actualizarSelectAnios();
                     }
                 }),
-                getCached(URL_QUIMICOS_SALIDAS, 'inv_quim_salidas', (fresh) => {
+                getCached(URL_QUIMICOS_SALIDAS + '?modulo=salidas', 'inv_quim_salidas', (fresh) => {
                     if (Array.isArray(fresh)) {
                         historialSalidas = fresh.map(s => [...s, 'salida']);
                         actualizarSelectAnios();

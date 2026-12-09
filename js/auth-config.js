@@ -32,6 +32,13 @@
             Object.freeze([821738295, 745019070])
         ]),
 
+        // Clave unificada de Modo Administrador almacenada como doble hash [h1, h2]
+        // (nunca en texto plano). Para rotarla ejecuta en consola:
+        //   window.PibrisaAuth.hashClaveAdmin('tuNuevaClave')
+        ADMIN_PASSWORD_HASHES: Object.freeze([
+            Object.freeze([3821860703, 712208756])
+        ]),
+
         // Intervalos de validación silenciosa de sesión contra Google Sheets (solo colaboradores)
         SESSION_VALIDATE_INTERVAL_MS: 10 * 60 * 1000,   // 10 minutos
         SESSION_VISIBILITY_COOLDOWN_MS: 15 * 1000,      // 15 segundos al volver a la pestaña
@@ -76,7 +83,9 @@
             'Reportería/Gestión de Exámenes/Pag - Gestión de Exámenes.html',
             'Reportería/Gestión de Exámenes/Elaboración de Exámenes.html',
             'Reportería/Liberación de Responsabilidad/Pag - Liberación de Responsabilidad.html',
-            'Reportería/Liberación de Responsabilidad/Liberación de Responsabilidad.html'
+            'Reportería/Liberación de Responsabilidad/Liberación de Responsabilidad.html',
+            'Reportería/Supervisión/Pag - Reporte de Supervisión.html',
+            'Reportería/Supervisión/Seguimiento de Hallazgos.html'
         ])
     });
 })(window);

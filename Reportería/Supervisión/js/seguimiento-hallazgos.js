@@ -1,0 +1,1002 @@
+const URL_SCRIPT_GOOGLE = window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
+const STORAGE_CFG_KEY = 'pibrisa_hallazgos_proyecto_cfg';
+
+let proyectosDisponibles = [];
+let configProyecto = null; // { proyecto, password }
+let datosHallazgos = [];
+let filtroEstado = 'PENDIENTES';
+let hallazgoEditando = null;
+let fotoDespuesBase64 = '';
+let pdfDescargaFn = null;
+
+let modalAtender = null;
+let modalConfigProyecto = null;
+let modalPDF = null;
+
+function showLoading(titulo = 'Procesando...', sub = 'Por favor espera un momento') {
+    const ov = document.getElementById('overlay');
+    const h4 = document.querySelector('#loadingMessage h4');
+    const p = document.getElementById('loadingSubtext');
+    if (h4) h4.textContent = titulo;
+    if (p) p.textContent = sub;
+    if (ov) ov.style.display = 'flex';
+}
+
+function hideLoading() {
+    const ov = document.getElementById('overlay');
+    if (ov) ov.style.display = 'none';
+}
+
+function escapeHtml(str) {
+    return String(str === null || str === undefined ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function leerConfigLocal() {
+    try {
+        const raw = localStorage.getItem(STORAGE_CFG_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.proyecto && parsed.password) return parsed;
+    } catch (e) {}
+    return null;
+}
+
+function guardarConfigLocal(proyecto, password) {
+    configProyecto = { proyecto, password };
+    try {
+        localStorage.setItem(STORAGE_CFG_KEY, JSON.stringify(configProyecto));
+    } catch (e) {}
+}
+
+function limpiarConfigLocal() {
+    configProyecto = null;
+    try { localStorage.removeItem(STORAGE_CFG_KEY); } catch (e) {}
+}
+
+window.addEventListener('DOMContentLoaded', async () => {
+    modalAtender = new bootstrap.Modal(document.getElementById('modalAtender'));
+    modalAtender._element.addEventListener('hidden.bs.modal', () => {
+        fotoDespuesBase64 = '';
+        hallazgoEditando = null;
+    });
+
+    modalConfigProyecto = new bootstrap.Modal(document.getElementById('modalConfigProyecto'));
+    modalPDF = new bootstrap.Modal(document.getElementById('modalPDF'));
+    modalPDF._element.addEventListener('hidden.bs.modal', () => {
+        const body = document.getElementById('pdfModalBody');
+        if (body) body.innerHTML = '';
+        pdfDescargaFn = null;
+    });
+
+    document.getElementById('btnDescargarPdfModal')?.addEventListener('click', () => {
+        if (typeof pdfDescargaFn === 'function') pdfDescargaFn();
+    });
+
+    document.getElementById('buscarHallazgoInput')?.addEventListener('input', renderizarHallazgos);
+
+    document.getElementById('maFotoDespuesInput')?.addEventListener('change', async function () {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        try {
+            fotoDespuesBase64 = await comprimirArchivoImagen(file, 960, 0.8);
+            const box = document.getElementById('maFotoDespuesBox');
+            if (box) {
+                box.innerHTML = `<img src="${fotoDespuesBase64}" alt="Evidencia Después" onclick="verFotoAmpliada(this.src, 'Evidencia DESPUÉS')">`;
+            }
+            const selEstado = document.getElementById('maEstado');
+            if (selEstado && selEstado.value !== 'Cerrado') {
+                selEstado.value = 'Cerrado';
+            }
+        } catch (err) {
+            Swal.fire('Error', 'No se pudo procesar la fotografía seleccionada.', 'error');
+        }
+    });
+
+    configProyecto = leerConfigLocal();
+    await cargarListaProyectos();
+
+    if (configProyecto && configProyecto.proyecto) {
+        mostrarWorkspace();
+        await cargarHallazgosProyecto(false);
+    } else {
+        mostrarSetup();
+    }
+});
+
+async function cargarListaProyectos() {
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'obtenerProyectos' })
+        }).then(r => r.json());
+
+        if (resp.status === 'success' && resp.data && Array.isArray(resp.data.proyectos)) {
+            proyectosDisponibles = resp.data.proyectos;
+        }
+    } catch (e) {
+        console.warn('Error cargando lista de proyectos:', e);
+    }
+    poblarSelectProyectos('setupProyectoSelect', configProyecto?.proyecto || '');
+    poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
+}
+
+function poblarSelectProyectos(selectId, seleccionado) {
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    sel.innerHTML = '';
+    if (!proyectosDisponibles.length) {
+        sel.innerHTML = '<option value="">No se encontraron proyectos</option>';
+        return;
+    }
+    const optPlaceholder = document.createElement('option');
+    optPlaceholder.value = '';
+    optPlaceholder.textContent = 'Selecciona un proyecto...';
+    sel.appendChild(optPlaceholder);
+
+    proyectosDisponibles.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p;
+        opt.textContent = p;
+        if (seleccionado && seleccionado === p) opt.selected = true;
+        sel.appendChild(opt);
+    });
+}
+
+function mostrarSetup() {
+    document.getElementById('vistaSetup').style.display = 'flex';
+    document.getElementById('vistaWorkspace').style.display = 'none';
+    document.getElementById('btnRefrescar').style.display = 'none';
+    document.getElementById('headerProyectoLabel').textContent = 'Configura tu proyecto asignado';
+}
+
+function mostrarWorkspace() {
+    document.getElementById('vistaSetup').style.display = 'none';
+    document.getElementById('vistaWorkspace').style.display = 'block';
+    document.getElementById('btnRefrescar').style.display = 'inline-flex';
+    document.getElementById('headerProyectoLabel').textContent = `Proyecto: ${configProyecto.proyecto}`;
+}
+
+async function validarYConfigurarProyecto(proyecto, password) {
+    showLoading('Validando acceso...', `Verificando proyecto ${proyecto}`);
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'validarPassword',
+                proyecto: proyecto,
+                password: password
+            })
+        }).then(r => r.json());
+        hideLoading();
+
+        if (resp.status === 'success' && resp.data && resp.data.valida) {
+            guardarConfigLocal(proyecto, password);
+            mostrarWorkspace();
+            await cargarHallazgosProyecto(true);
+            return true;
+        }
+        Swal.fire('Acceso denegado', 'La contraseña no es válida para este proyecto.', 'error');
+        return false;
+    } catch (e) {
+        hideLoading();
+        Swal.fire('Error', 'No se pudo conectar con el servidor para validar la contraseña.', 'error');
+        return false;
+    }
+}
+
+async function guardarConfigInicial(ev) {
+    ev.preventDefault();
+    const proyecto = document.getElementById('setupProyectoSelect').value;
+    const password = document.getElementById('setupProyectoPassword').value;
+    if (!proyecto || !password) {
+        Swal.fire('Campos requeridos', 'Selecciona un proyecto e ingresa la contraseña.', 'warning');
+        return;
+    }
+    const ok = await validarYConfigurarProyecto(proyecto, password);
+    if (ok) {
+        document.getElementById('setupProyectoPassword').value = '';
+    }
+}
+
+function abrirModalConfigProyecto() {
+    poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
+    document.getElementById('cfgProyectoPassword').value = '';
+    const btnDesv = document.getElementById('btnDesvincularProyecto');
+    if (btnDesv) btnDesv.style.display = configProyecto ? 'inline-flex' : 'none';
+    modalConfigProyecto.show();
+}
+
+async function guardarCambioProyecto(ev) {
+    ev.preventDefault();
+    const proyecto = document.getElementById('cfgProyectoSelect').value;
+    const password = document.getElementById('cfgProyectoPassword').value;
+    if (!proyecto || !password) {
+        Swal.fire('Campos requeridos', 'Selecciona un proyecto e ingresa la contraseña.', 'warning');
+        return;
+    }
+    const ok = await validarYConfigurarProyecto(proyecto, password);
+    if (ok) {
+        modalConfigProyecto.hide();
+        Swal.fire({
+            icon: 'success',
+            title: `Proyecto actualizado: ${proyecto}`,
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+        });
+    }
+}
+
+async function desvincularProyecto() {
+    const res = await Swal.fire({
+        title: '¿Desvincular proyecto?',
+        text: 'Se limpiará el proyecto guardado en este dispositivo y volverá a la pantalla de configuración.',
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, desvincular',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#dc2626'
+    });
+    if (!res.isConfirmed) return;
+    modalConfigProyecto.hide();
+    limpiarConfigLocal();
+    datosHallazgos = [];
+    mostrarSetup();
+}
+
+// =========================================================
+// CARGA Y RENDERIZADO DE HALLAZGOS
+// =========================================================
+
+async function cargarHallazgosProyecto(mostrarToast = false) {
+    if (!configProyecto || !configProyecto.proyecto) {
+        mostrarSetup();
+        return;
+    }
+
+    showLoading('Cargando hallazgos...', `Proyecto ${configProyecto.proyecto}`);
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'obtenerHallazgos',
+                proyecto: configProyecto.proyecto,
+                password: configProyecto.password,
+                adminPassword: configProyecto.password
+            })
+        }).then(r => r.json());
+        hideLoading();
+
+        if (resp.status !== 'success') {
+            if ((resp.message || '').toLowerCase().includes('contraseña')) {
+                Swal.fire('Acceso expirado', 'La contraseña guardada para este proyecto cambió. Configúralo nuevamente.', 'warning');
+                limpiarConfigLocal();
+                mostrarSetup();
+                return;
+            }
+            Swal.fire('Error', resp.message || 'No se pudieron cargar los hallazgos.', 'error');
+            return;
+        }
+
+        datosHallazgos = (resp.data && Array.isArray(resp.data.hallazgos)) ? resp.data.hallazgos : [];
+        actualizarKPIs(resp.data?.resumen);
+        renderizarHallazgos();
+
+        if (mostrarToast) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Lista actualizada',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 1600
+            });
+        }
+    } catch (e) {
+        hideLoading();
+        console.error(e);
+        Swal.fire('Error', 'Error de conexión al cargar los hallazgos.', 'error');
+    }
+}
+
+function actualizarKPIs(resumen) {
+    const r = resumen || { abiertos: 0, enProceso: 0, cerrados: 0, vencidos: 0 };
+    const pendientes = (r.abiertos || 0) + (r.enProceso || 0);
+    const elPend = document.getElementById('kpiPendientes');
+    const elPendSub = document.getElementById('kpiPendientesSub');
+    const elProc = document.getElementById('kpiEnProceso');
+    const elCerr = document.getElementById('kpiCerrados');
+
+    if (elPend) {
+        elPend.textContent = String(pendientes);
+        elPend.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+        if (pendientes === 0) elPend.classList.add('kpi-ok');
+        else if ((r.vencidos || 0) > 0) elPend.classList.add('kpi-danger');
+        else elPend.classList.add('kpi-warn');
+    }
+    if (elPendSub) {
+        elPendSub.textContent = (r.vencidos || 0) > 0
+            ? `${r.vencidos} vencido${r.vencidos > 1 ? 's' : ''}`
+            : (pendientes > 0 ? `${r.abiertos || 0} abiertos` : 'Todo al día');
+    }
+    if (elProc) elProc.textContent = String(r.enProceso || 0);
+    if (elCerr) elCerr.textContent = String(r.cerrados || 0);
+}
+
+function cambiarFiltroEstado(estado) {
+    filtroEstado = estado;
+    document.querySelectorAll('.seg-filter').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-estado') === estado);
+    });
+    renderizarHallazgos();
+}
+
+function renderizarHallazgos() {
+    const grid = document.getElementById('hallazgosGrid');
+    const vacio = document.getElementById('estadoVacio');
+    if (!grid) return;
+
+    const q = (document.getElementById('buscarHallazgoInput')?.value || '').trim().toLowerCase();
+    const filtrados = datosHallazgos.filter(h => {
+        if (filtroEstado === 'PENDIENTES' && h.estado === 'Cerrado') return false;
+        else if (filtroEstado === 'VENCIDOS' && !h.vencido) return false;
+        else if (filtroEstado !== 'PENDIENTES' && filtroEstado !== 'VENCIDOS' && h.estado !== filtroEstado) return false;
+
+        if (q) {
+            const blob = `${h.idHallazgo} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.cerradoPor}`.toLowerCase();
+            if (!blob.includes(q)) return false;
+        }
+        return true;
+    });
+
+    grid.innerHTML = '';
+    if (filtrados.length === 0) {
+        if (vacio) {
+            vacio.style.display = 'block';
+            const tit = document.getElementById('estadoVacioTitulo');
+            const desc = document.getElementById('estadoVacioDesc');
+            if (tit) tit.textContent = filtroEstado === 'PENDIENTES' ? '¡Sin hallazgos pendientes!' : 'No hay hallazgos en este filtro';
+            if (desc) desc.textContent = filtroEstado === 'PENDIENTES'
+                ? 'Todas las áreas reportadas en este proyecto han sido corregidas.'
+                : 'Prueba cambiando el filtro superior o limpia la búsqueda.';
+        }
+        return;
+    }
+    if (vacio) vacio.style.display = 'none';
+
+    filtrados.forEach(h => {
+        const idEsc = escapeHtml(h.idHallazgo);
+        const prioCls = h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
+        const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
+        const ubicLine = [h.ubicacion || 'General', h.subUbicacion, h.area].filter(Boolean).join(' · ');
+
+        const btnPrincipal = h.estado === 'Cerrado'
+            ? `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" onclick="abrirModalAtender('${idEsc}')"><i class="fas fa-edit me-1"></i>Ver / Actualizar</button>`
+            : `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalAtender('${idEsc}')"><i class="fas fa-camera me-1"></i>Atender / Cerrar</button>`;
+
+        const thumbAntes = h.fotoAntesUrl
+            ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Foto Antes" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoAntesUrl)}', 'Evidencia ANTES — ${idEsc}')">`
+            : '<span class="h-thumb-empty">Sin foto</span>';
+
+        const thumbDespues = h.fotoDespuesUrl
+            ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Foto Después" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoDespuesUrl)}', 'Evidencia DESPUÉS — ${idEsc}')">`
+            : '<span class="h-thumb-empty">Pendiente de foto</span>';
+
+        const card = document.createElement('article');
+        card.className = 'h-card';
+        card.innerHTML = `
+            <div class="h-card-head">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span class="folio-code">${idEsc}</span>
+                    <span class="prio-text ${prioCls}">${escapeHtml(h.prioridad || 'Media')}</span>
+                    ${h.vencido ? '<span class="vencido-tag"><i class="fas fa-clock"></i>Vencido</span>' : ''}
+                </div>
+                <span class="status-label ${estadoCls}"><span class="status-dot"></span>${escapeHtml(h.estado)}</span>
+            </div>
+
+            <div>
+                <div class="h-location mb-1"><i class="fas fa-map-marker-alt me-1"></i>${escapeHtml(ubicLine)}</div>
+                <div class="h-title">${escapeHtml(h.hallazgo)}</div>
+                ${h.observacion ? `<div class="h-obs mt-1">${escapeHtml(h.observacion)}</div>` : ''}
+            </div>
+
+            ${h.accionCorrectiva ? `<div class="h-correction"><i class="fas fa-check-circle me-1"></i><strong>Corrección:</strong> ${escapeHtml(h.accionCorrectiva)}${h.cerradoPor ? ` — <em>${escapeHtml(h.cerradoPor)}</em>` : ''}</div>` : ''}
+
+            <div class="h-thumbs">
+                <div class="h-thumb-box">
+                    <div class="h-thumb-cap antes">Antes</div>
+                    <div class="h-thumb-img-wrap">${thumbAntes}</div>
+                </div>
+                <div class="h-thumb-box">
+                    <div class="h-thumb-cap despues">Después</div>
+                    <div class="h-thumb-img-wrap">${thumbDespues}</div>
+                </div>
+            </div>
+
+            <div class="h-meta-row">
+                <span><i class="far fa-calendar me-1"></i>Detectado: ${escapeHtml(h.fechaCreacion || '—')}</span>
+                <span><i class="far fa-clock me-1"></i>Límite: ${escapeHtml(h.fechaLimite || 'Sin fecha')}</span>
+                ${h.responsable ? `<span><i class="far fa-user me-1"></i>Asignado: ${escapeHtml(h.responsable)}</span>` : ''}
+            </div>
+
+            <div class="h-card-footer">
+                ${btnPrincipal}
+                <div class="d-flex align-items-center">
+                    <button type="button" class="btn btn-action btn-pdf" onclick="verPDFHallazgo('${idEsc}')" title="Ver PDF Antes vs. Después"><i class="fas fa-eye"></i></button>
+                    <button type="button" class="btn btn-action btn-share" onclick="compartirImagenHallazgo('${idEsc}')" title="Compartir evidencia (imagen)"><i class="fas fa-share-alt"></i></button>
+                    <button type="button" class="btn btn-action btn-download" onclick="descargarPDFHallazgo('${idEsc}')" title="Descargar PDF"><i class="fas fa-download"></i></button>
+                </div>
+            </div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+// =========================================================
+// ATENDER / CERRAR HALLAZGO
+// =========================================================
+
+function abrirModalAtender(idHallazgo) {
+    const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
+    if (!h) return;
+    hallazgoEditando = h;
+    fotoDespuesBase64 = '';
+
+    const inputFoto = document.getElementById('maFotoDespuesInput');
+    if (inputFoto) inputFoto.value = '';
+
+    document.getElementById('maId').value = h.idHallazgo;
+    document.getElementById('maTitulo').textContent = `${h.idHallazgo} — ${h.area || 'Hallazgo'}`;
+    document.getElementById('maSubtitulo').textContent = [configProyecto?.proyecto, h.ubicacion, h.subUbicacion].filter(Boolean).join(' · ');
+    document.getElementById('maDescripcion').textContent = h.hallazgo || '';
+    document.getElementById('maObservacion').textContent = h.observacion || 'Sin observación adicional.';
+    document.getElementById('maFechaCreacion').textContent = `${h.fechaCreacion || ''} ${h.hora || ''}`.trim();
+    document.getElementById('maMeta').textContent = `Reportado por: ${h.supervisor || '—'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}${h.responsable ? '  |  Asignado: ' + h.responsable : ''}`;
+
+    const prioEl = document.getElementById('maPrioridadBadge');
+    if (prioEl) {
+        prioEl.className = 'prio-text ' + (h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media'));
+        prioEl.textContent = `Prioridad: ${h.prioridad || 'Media'}`;
+    }
+
+    const boxAntes = document.getElementById('maFotoAntesBox');
+    boxAntes.innerHTML = h.fotoAntesUrl
+        ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Evidencia Antes" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoAntesUrl)}', 'Evidencia ANTES — ${escapeHtml(h.idHallazgo)}')">`
+        : '<span class="text-muted small">Sin fotografía registrada</span>';
+
+    const boxDespues = document.getElementById('maFotoDespuesBox');
+    boxDespues.innerHTML = h.fotoDespuesUrl
+        ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Evidencia Después" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoDespuesUrl)}', 'Evidencia DESPUÉS — ${escapeHtml(h.idHallazgo)}')">`
+        : '<span class="text-muted small text-center px-3">Toma o sube la foto del área ya corregida</span>';
+
+    document.getElementById('maEstado').value = h.estado === 'Abierto' ? 'Cerrado' : (h.estado || 'Cerrado');
+    document.getElementById('maCerradoPor').value = h.cerradoPor || h.responsable || '';
+    document.getElementById('maAccionCorrectiva').value = h.accionCorrectiva || '';
+
+    const slaEl = document.getElementById('maSlaInfo');
+    if (slaEl) {
+        slaEl.textContent = h.estado === 'Cerrado' && h.fechaCierre
+            ? `Cerrado el ${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}`
+            : 'Al subir la foto del área corregida y guardar como Cerrado, se actualizará el comprobante Antes vs. Después.';
+    }
+
+    modalAtender.show();
+}
+
+async function guardarAtencionHallazgo() {
+    if (!configProyecto || !hallazgoEditando) return;
+    const idHallazgo = document.getElementById('maId').value;
+    const estado = document.getElementById('maEstado').value;
+    const cerradoPor = document.getElementById('maCerradoPor').value.trim();
+    const accionCorrectiva = document.getElementById('maAccionCorrectiva').value.trim();
+
+    if (estado === 'Cerrado' && !accionCorrectiva) {
+        Swal.fire('Detalle requerido', 'Describe brevemente qué se corrigió para poder cerrar este hallazgo.', 'warning');
+        return;
+    }
+    if (estado === 'Cerrado' && !cerradoPor) {
+        Swal.fire('Nombre requerido', 'Indica el nombre de quien realizó la corrección.', 'warning');
+        return;
+    }
+
+    showLoading('Guardando actualización...', fotoDespuesBase64 ? 'Subiendo foto de evidencia Después...' : 'Actualizando estado del ticket...');
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'actualizarHallazgo',
+                proyecto: configProyecto.proyecto,
+                password: configProyecto.password,
+                adminPassword: configProyecto.password,
+                idHallazgo: idHallazgo,
+                estado: estado,
+                responsable: hallazgoEditando.responsable || cerradoPor,
+                accionCorrectiva: accionCorrectiva,
+                cerradoPor: cerradoPor,
+                fotoDespuesBase64: fotoDespuesBase64 || ''
+            })
+        }).then(r => r.json());
+        hideLoading();
+
+        if (resp.status !== 'success') {
+            Swal.fire('Error', resp.message || 'No se pudo guardar la actualización.', 'error');
+            return;
+        }
+
+        modalAtender.hide();
+        await cargarHallazgosProyecto(false);
+        Swal.fire({
+            icon: 'success',
+            title: estado === 'Cerrado' ? '¡Hallazgo Cerrado!' : 'Estado Actualizado',
+            text: resp.data?.message || 'Cambios guardados correctamente.',
+            timer: 2200,
+            showConfirmButton: false
+        });
+    } catch (e) {
+        hideLoading();
+        console.error(e);
+        Swal.fire('Error', 'Error de conexión al guardar la actualización.', 'error');
+    }
+}
+
+// =========================================================
+// UTILIDADES DE IMAGEN, COMPARTIR Y PDF ANTES VS. DESPUÉS
+// =========================================================
+
+function comprimirArchivoImagen(file, maxWidth = 960, quality = 0.8) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+                let w = img.width;
+                let h = img.height;
+                if (w > maxWidth) {
+                    h = Math.round((h * maxWidth) / w);
+                    w = maxWidth;
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = reject;
+            img.src = ev.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
+function verFotoAmpliada(url, titulo = 'Evidencia Fotográfica') {
+    if (!url) return;
+    Swal.fire({
+        title: titulo,
+        imageUrl: url,
+        imageAlt: titulo,
+        width: 760,
+        showConfirmButton: true,
+        confirmButtonText: 'Cerrar',
+        confirmButtonColor: '#2563eb'
+    });
+}
+
+async function obtenerFotosDriveBase64(urls) {
+    const limpias = (urls || []).filter(Boolean);
+    if (!limpias.length || !configProyecto) return {};
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'obtenerFotosBase64',
+                proyecto: configProyecto.proyecto,
+                password: configProyecto.password,
+                adminPassword: configProyecto.password,
+                urls: limpias
+            })
+        }).then(r => r.json());
+        if (resp.status === 'success' && resp.data && resp.data.base64Map) {
+            return resp.data.base64Map;
+        }
+    } catch (e) {
+        console.warn('Error cargando fotos desde Drive:', e);
+    }
+    return {};
+}
+
+function cargarImagenCanvas(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+    });
+}
+
+function envolverTextoCanvas(ctx, texto, maxWidth, maxLines = 3) {
+    const palabras = String(texto || '').trim().split(/\s+/).filter(Boolean);
+    if (!palabras.length) return [];
+    const lineas = [];
+    let actual = palabras[0];
+    for (let i = 1; i < palabras.length; i++) {
+        const prueba = actual + ' ' + palabras[i];
+        if (ctx.measureText(prueba).width <= maxWidth) {
+            actual = prueba;
+        } else {
+            lineas.push(actual);
+            actual = palabras[i];
+            if (lineas.length >= maxLines - 1) break;
+        }
+    }
+    if (lineas.length < maxLines) lineas.push(actual);
+    return lineas;
+}
+
+async function construirArchivoImagenHallazgo(h, proyecto, fotoAntesB64, fotoDespuesB64) {
+    const esComparativo = Boolean(fotoAntesB64 && fotoDespuesB64);
+    let imgAntes = null;
+    let imgDespues = null;
+    if (fotoAntesB64) { try { imgAntes = await cargarImagenCanvas(fotoAntesB64); } catch (e) {} }
+    if (fotoDespuesB64) { try { imgDespues = await cargarImagenCanvas(fotoDespuesB64); } catch (e) {} }
+
+    const W = esComparativo ? 1280 : 1080;
+    const pad = 34;
+    const headerH = 88;
+    const footerH = h.accionCorrectiva ? 255 : 220;
+    const bodyH = esComparativo
+        ? 560
+        : (imgAntes || imgDespues
+            ? Math.min(880, Math.max(460, Math.round((W - pad * 2) * ((imgAntes || imgDespues).height / (imgAntes || imgDespues).width))))
+            : 240);
+    const H = headerH + bodyH + pad + footerH;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, W, headerH);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 28px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(esComparativo ? `ANTES VS. DESPUÉS · ${h.idHallazgo || ''}` : `EVIDENCIA DE HALLAZGO · ${h.idHallazgo || ''}`, pad, 42);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '21px "Segoe UI", Arial, sans-serif';
+    const ubicStr = [proyecto, h.ubicacion, h.subUbicacion].filter(Boolean).join(' · ');
+    ctx.fillText(ubicStr.slice(0, 74), pad, 72);
+
+    const badgeColor = h.estado === 'Cerrado' ? '#16a34a' : (h.prioridad === 'Crítica' ? '#dc2626' : '#d97706');
+    const badgeText = h.estado === 'Cerrado' ? 'CERRADO' : (h.prioridad || 'Media').toUpperCase();
+    ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+    const bw = ctx.measureText(badgeText).width + 32;
+    ctx.fillStyle = badgeColor;
+    ctx.fillRect(W - pad - bw, 24, bw, 40);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(badgeText, W - pad - bw + 16, 51);
+
+    const boxY = headerH + 18;
+    if (esComparativo) {
+        const gap = 20;
+        const colW = Math.floor((W - pad * 2 - gap) / 2);
+        const drawPanel = (x, label, color, img) => {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(x, boxY, colW, bodyH);
+            ctx.fillStyle = color;
+            ctx.fillRect(x, boxY, colW, 42);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, x + colW / 2, boxY + 28);
+            ctx.textAlign = 'left';
+            if (img) {
+                const availH = bodyH - 54;
+                const availW = colW - 16;
+                const scale = Math.min(availW / img.width, availH / img.height);
+                const dw = Math.round(img.width * scale);
+                const dh = Math.round(img.height * scale);
+                ctx.drawImage(img, x + 8 + Math.round((availW - dw) / 2), boxY + 48 + Math.round((availH - dh) / 2), dw, dh);
+            }
+        };
+        drawPanel(pad, 'EVIDENCIA ANTES', '#dc2626', imgAntes);
+        drawPanel(pad + colW + gap, 'EVIDENCIA DESPUÉS', '#16a34a', imgDespues);
+    } else {
+        const boxW = W - pad * 2;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(pad, boxY, boxW, bodyH);
+        const unicaImg = imgDespues || imgAntes;
+        if (unicaImg) {
+            const scale = Math.min(boxW / unicaImg.width, bodyH / unicaImg.height);
+            const dw = Math.round(unicaImg.width * scale);
+            const dh = Math.round(unicaImg.height * scale);
+            ctx.drawImage(unicaImg, pad + Math.round((boxW - dw) / 2), boxY + Math.round((bodyH - dh) / 2), dw, dh);
+        } else {
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '600 24px "Segoe UI", Arial, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Hallazgo sin fotografía adjunta', W / 2, boxY + bodyH / 2);
+            ctx.textAlign = 'left';
+        }
+    }
+
+    const footY = boxY + bodyH + 18;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, footY, W, H - footY);
+
+    ctx.fillStyle = '#60a5fa';
+    ctx.font = 'bold 22px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`ÁREA: ${(h.area || 'General').toUpperCase()}`, pad, footY + 36);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 25px "Segoe UI", Arial, sans-serif';
+    const qLines = envolverTextoCanvas(ctx, h.hallazgo || 'Hallazgo', W - pad * 2, 2);
+    qLines.forEach((l, li) => ctx.fillText(l, pad, footY + 72 + li * 32));
+
+    let ny = footY + 72 + qLines.length * 32 + 6;
+    if (h.observacion) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '20px "Segoe UI", Arial, sans-serif';
+        const oLines = envolverTextoCanvas(ctx, `Detalle: ${h.observacion}`, W - pad * 2, 2);
+        oLines.forEach((l, li) => ctx.fillText(l, pad, ny + li * 26));
+        ny += oLines.length * 26 + 6;
+    }
+    if (h.accionCorrectiva) {
+        ctx.fillStyle = '#4ade80';
+        ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+        const aLines = envolverTextoCanvas(ctx, `Corrección: ${h.accionCorrectiva}`, W - pad * 2, 2);
+        aLines.forEach((l, li) => ctx.fillText(l, pad, ny + li * 26));
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '19px "Segoe UI", Arial, sans-serif';
+    const metaLine = `Estado: ${h.estado || 'Abierto'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}${h.cerradoPor ? '  |  Corregido por: ' + h.cerradoPor : ''}`;
+    ctx.fillText(metaLine.slice(0, 96), pad, H - 22);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    const nombre = `${(h.idHallazgo || 'Hallazgo').replace(/[^a-zA-Z0-9_-]/g, '_')}_Evidencia.jpg`;
+    return new File([blob], nombre, { type: 'image/jpeg' });
+}
+
+async function compartirImagenHallazgo(idHallazgo) {
+    const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
+    if (!h || !configProyecto) return;
+
+    showLoading('Preparando imagen...', 'Generando archivo de evidencia');
+    try {
+        const urls = [];
+        if (h.fotoAntesUrl) urls.push(h.fotoAntesUrl);
+        if (h.fotoDespuesUrl) urls.push(h.fotoDespuesUrl);
+        const map = await obtenerFotosDriveBase64(urls);
+
+        const file = await construirArchivoImagenHallazgo(
+            h,
+            configProyecto.proyecto,
+            h.fotoAntesUrl ? (map[h.fotoAntesUrl] || '') : '',
+            h.fotoDespuesUrl ? (map[h.fotoDespuesUrl] || '') : ''
+        );
+        hideLoading();
+
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+                files: [file],
+                title: `Evidencia ${h.idHallazgo || ''} — ${configProyecto.proyecto}`
+            });
+        } else {
+            const url = URL.createObjectURL(file);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = file.name;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 4000);
+            Swal.fire({
+                icon: 'success',
+                title: 'Imagen descargada',
+                text: 'La imagen de evidencia está lista para compartir por WhatsApp.',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 2600
+            });
+        }
+    } catch (err) {
+        hideLoading();
+        if (err && err.name !== 'AbortError') {
+            console.error(err);
+            Swal.fire('Error', 'No se pudo generar la imagen de evidencia.', 'error');
+        }
+    }
+}
+
+function verPDFHallazgo(idHallazgo) {
+    const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
+    if (h) generarPDFHallazgo(h, 'preview');
+}
+
+function descargarPDFHallazgo(idHallazgo) {
+    const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
+    if (h) generarPDFHallazgo(h, 'download');
+}
+
+async function renderizarPdfEnVisor(doc, titulo, nombreArchivo) {
+    const body = document.getElementById('pdfModalBody');
+    const titleEl = document.getElementById('modalPdfTitle');
+    if (titleEl) titleEl.innerHTML = `<i class="fas fa-file-pdf me-2"></i>${escapeHtml(titulo)}`;
+    pdfDescargaFn = () => doc.save(nombreArchivo);
+
+    if (!body) return;
+    body.innerHTML = '<div class="pdf-canvas-scroller" id="pdfCanvasScroller"><div class="text-white small p-4"><i class="fas fa-spinner fa-spin me-2"></i>Cargando vista previa...</div></div>';
+    modalPDF.show();
+
+    if (window.pdfjsLib) {
+        try {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+            const pdfBytes = new Uint8Array(doc.output('arraybuffer'));
+            const pdfDoc = await window.pdfjsLib.getDocument({ data: pdfBytes }).promise;
+            const scroller = document.getElementById('pdfCanvasScroller');
+            if (!scroller) return;
+            scroller.innerHTML = '';
+
+            const maxW = Math.min(880, Math.max(320, window.innerWidth - 40));
+            for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+                const page = await pdfDoc.getPage(pageNum);
+                const baseVp = page.getViewport({ scale: 1 });
+                const scale = (maxW / baseVp.width) * Math.min(window.devicePixelRatio || 1, 2);
+                const viewport = page.getViewport({ scale });
+
+                const canvas = document.createElement('canvas');
+                canvas.width = viewport.width;
+                canvas.height = viewport.height;
+                canvas.style.width = `${Math.round(maxW)}px`;
+                const ctx = canvas.getContext('2d');
+                await page.render({ canvasContext: ctx, viewport }).promise;
+                scroller.appendChild(canvas);
+            }
+            return;
+        } catch (err) {
+            console.warn('Error renderizando pdf.js:', err);
+        }
+    }
+
+    const blobUrl = URL.createObjectURL(doc.output('blob'));
+    body.innerHTML = `<iframe src="${blobUrl}" style="width:100%;height:100%;border:none;"></iframe>`;
+}
+
+async function generarPDFHallazgo(h, modo = 'preview') {
+    if (!window.jspdf || !window.jspdf.jsPDF || !configProyecto) {
+        Swal.fire('Cargando librería', 'Espera un momento mientras termina de cargar el visor de PDF.', 'info');
+        return;
+    }
+    const proyecto = configProyecto.proyecto;
+    showLoading('Generando PDF...', 'Preparando comprobante Antes vs. Después');
+
+    try {
+        const urls = [];
+        if (h.fotoAntesUrl) urls.push(h.fotoAntesUrl);
+        if (h.fotoDespuesUrl) urls.push(h.fotoDespuesUrl);
+        const map = await obtenerFotosDriveBase64(urls);
+
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'pt', 'letter');
+        const pageW = doc.internal.pageSize.width;
+        const margin = 40;
+        const contentW = pageW - margin * 2;
+        let y = 40;
+
+        doc.setFillColor(30, 41, 59);
+        doc.roundedRect(margin, y, contentW, 56, 6, 6, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(15);
+        doc.text('COMPROBANTE DE SEGUIMIENTO DE HALLAZGO', margin + 16, y + 24);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.text(`Pisos Brillantes  |  Proyecto: ${proyecto}`, margin + 16, y + 42);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.text(h.idHallazgo || 'HAL', pageW - margin - 16, y + 25, { align: 'right' });
+        doc.setFontSize(10);
+        doc.text(`Estado: ${(h.estado || 'Abierto').toUpperCase()}`, pageW - margin - 16, y + 42, { align: 'right' });
+        y += 72;
+
+        doc.setTextColor(15, 23, 42);
+        doc.autoTable({
+            startY: y,
+            margin: { left: margin, right: margin },
+            theme: 'grid',
+            styles: { fontSize: 9.5, cellPadding: 6, textColor: [30, 41, 59] },
+            body: [
+                ['Ubicación', `${h.ubicacion || '—'}${h.subUbicacion ? ' / ' + h.subUbicacion : ''}`, 'Área', h.area || 'General'],
+                ['Reportado por', h.supervisor || '—', 'Fecha Detección', `${h.fechaCreacion || '—'} ${h.hora || ''}`.trim()],
+                ['Responsable', h.responsable || 'Sin asignar', 'Prioridad / Límite', `${h.prioridad || 'Media'} · ${h.fechaLimite || '—'}`],
+                ['Cerrado por', h.cerradoPor || '—', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
+            ],
+            columnStyles: {
+                0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 95 },
+                2: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 105 }
+            }
+        });
+        y = doc.lastAutoTable.finalY + 14;
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('Descripción del Hallazgo:', margin, y);
+        y += 14;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        const descLines = doc.splitTextToSize(`${h.hallazgo || '—'}${h.observacion ? '\nObservación: ' + h.observacion : ''}`, contentW);
+        doc.text(descLines, margin, y);
+        y += descLines.length * 13 + 14;
+
+        const colGap = 16;
+        const colW = (contentW - colGap) / 2;
+        const imgBoxH = 215;
+
+        const drawPanel = (x, label, colorRgb, b64) => {
+            doc.setDrawColor(203, 213, 225);
+            doc.setFillColor(248, 250, 252);
+            doc.roundedRect(x, y, colW, imgBoxH + 26, 5, 5, 'FD');
+
+            doc.setFillColor(colorRgb[0], colorRgb[1], colorRgb[2]);
+            doc.rect(x, y, colW, 24, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            doc.text(label, x + colW / 2, y + 16, { align: 'center' });
+
+            if (b64) {
+                try {
+                    const fmt = b64.includes('image/png') ? 'PNG' : 'JPEG';
+                    doc.addImage(b64, fmt, x + 8, y + 32, colW - 16, imgBoxH - 12, undefined, 'FAST');
+                } catch (e) {
+                    doc.setTextColor(100, 116, 139);
+                    doc.setFont('helvetica', 'normal');
+                    doc.text('No se pudo incrustar la imagen', x + colW / 2, y + 130, { align: 'center' });
+                }
+            } else {
+                doc.setTextColor(100, 116, 139);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(9.5);
+                doc.text('Sin fotografía registrada', x + colW / 2, y + 130, { align: 'center' });
+            }
+        };
+
+        drawPanel(margin, 'EVIDENCIA ANTES', [220, 38, 38], h.fotoAntesUrl ? (map[h.fotoAntesUrl] || '') : '');
+        drawPanel(margin + colW + colGap, 'EVIDENCIA DESPUÉS (CIERRE)', [22, 163, 74], h.fotoDespuesUrl ? (map[h.fotoDespuesUrl] || '') : '');
+        y += imgBoxH + 44;
+
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text('Acción Correctiva Realizada:', margin, y);
+        y += 14;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        const accLines = doc.splitTextToSize(h.accionCorrectiva || 'Pendiente de documentar.', contentW);
+        doc.text(accLines, margin, y);
+
+        const pageH = doc.internal.pageSize.height;
+        doc.setDrawColor(226, 232, 240);
+        doc.line(margin, pageH - 36, pageW - margin, pageH - 36);
+        doc.setFontSize(8.5);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Generado desde Sistema de Gestión Pisos Brillantes · ${new Date().toLocaleDateString('es-ES')}`, margin, pageH - 22);
+        doc.text(h.idHallazgo || '', pageW - margin, pageH - 22, { align: 'right' });
+
+        const nombreArchivo = `${h.idHallazgo || 'Hallazgo'}_Antes_Despues_${proyecto.replace(/\s+/g, '_')}.pdf`;
+        hideLoading();
+
+        if (modo === 'download') {
+            doc.save(nombreArchivo);
+        } else {
+            await renderizarPdfEnVisor(doc, `Comprobante Antes vs. Después — ${h.idHallazgo || ''}`, nombreArchivo);
+        }
+    } catch (err) {
+        hideLoading();
+        console.error(err);
+        Swal.fire('Error', 'No se pudo generar el PDF comparativo.', 'error');
+    }
+}

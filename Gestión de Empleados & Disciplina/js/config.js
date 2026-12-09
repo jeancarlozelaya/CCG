@@ -7,7 +7,7 @@ const PERMISOS_GESTION_URL = window.PIBRISA_ENDPOINTS.GESTION_PERMISOS;
 const SCRIPT_URL_EXAMENES = window.PIBRISA_ENDPOINTS.EXAMENES_ADMIN;
 const ENCUESTAS_SCRIPT_URL = window.PIBRISA_ENDPOINTS.ENCUESTAS_ADMIN;
 
-const ADMIN_PASSWORD = "pisos2026";
+function verifyAdminPassword(pwd) { return !!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(pwd)); }
 const META_ASISTENCIA = 87;
 
 function isAdminMode() {

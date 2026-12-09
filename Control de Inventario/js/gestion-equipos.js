@@ -498,7 +498,7 @@ async function toggleModoAdmin(activar) {
             setTimeout(abrirConfiguracion, 200);
             return;
         }
-        if (pwd !== 'pisos2026') {
+        if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(pwd))) {
             Swal.fire('Contraseña incorrecta', 'No se pudo activar el modo administrador.', 'error');
             setTimeout(abrirConfiguracion, 200);
             return;

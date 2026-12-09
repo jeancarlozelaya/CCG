@@ -741,7 +741,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     document.getElementById('overlay').style.display = 'flex';
 
     try {
-        const response = await fetch(GET_SCRIPT_URL, { method: "GET" });
+        const response = await fetch(GET_SCRIPT_URL + "?modulo=participacion&t=" + Date.now(), { method: "GET" });
         if (!response.ok) throw new Error("Error al obtener los datos del script");
 
         const data = await response.json();

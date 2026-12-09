@@ -159,7 +159,7 @@ async function cargarDatosDesdeServidor(silencioso) {
         return;
     }
     try {
-        const data = await $.get(SCRIPT_URL_GET_FALLAS);
+        const data = await $.get(SCRIPT_URL_GET_FALLAS + '?modulo=fallas');
         if (data.error) throw new Error(data.mensaje || 'Error del servidor');
         aplicarDatos(data);
         try {

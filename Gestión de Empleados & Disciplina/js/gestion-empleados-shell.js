@@ -551,7 +551,7 @@
             const pendPerm = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'permisos');
             if (pendPerm.length > 0) return;
             try {
-                const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
                     credentials: 'omit',
                     redirect: 'follow',
                     cache: 'no-store'
@@ -569,7 +569,7 @@
             if (!navigator.onLine || !modoAdmin) return;
             const pendBuzon = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon');
             try {
-                const resp = await fetch(BUZON_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
+                const resp = await fetch(BUZON_SCRIPT_URL + '?accion=listar_buzon&t=' + Date.now(), {
                     credentials: 'omit',
                     redirect: 'follow',
                     cache: 'no-store'
@@ -599,7 +599,7 @@
             if (!navigator.onLine || !modoAdmin) return;
             const pendCarnets = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets');
             try {
-                const resp = await fetch(CARNETS_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
+                const resp = await fetch(CARNETS_SCRIPT_URL + '?accion=listar_carnets&t=' + Date.now(), {
                     credentials: 'omit',
                     redirect: 'follow',
                     cache: 'no-store'
@@ -716,7 +716,7 @@
                     return;
                 }
 
-                if (result.value !== ADMIN_PASSWORD) {
+                if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(result.value))) {
                     Swal.fire('Contraseña incorrecta', 'No se pudo activar el modo administrador.', 'error');
                     setTimeout(abrirConfig, 200);
                     return;
@@ -1251,27 +1251,15 @@
                     });
 
                     try {
-                        const rPerm = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                        const rResumen = await fetch(PERMISOS_GESTION_URL + '?accion=resumen_pendientes&t=' + Date.now(), {
                             credentials: 'omit', redirect: 'follow', cache: 'no-store'
                         });
-                        const dPerm = await rPerm.json();
-                        if (dPerm && dPerm.success) await PB_DB.guardarCache('permisos', dPerm.solicitudes || []);
-                    } catch (e) {}
-
-                    try {
-                        const rSug = await fetch(BUZON_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
-                            credentials: 'omit', redirect: 'follow', cache: 'no-store'
-                        });
-                        const dSug = await rSug.json();
-                        if (dSug && dSug.success) await PB_DB.guardarCache('sugerencias', dSug.sugerencias || []);
-                    } catch (e) {}
-
-                    try {
-                        const rCarnet = await fetch(CARNETS_SCRIPT_URL + '?accion=listar&t=' + Date.now(), {
-                            credentials: 'omit', redirect: 'follow', cache: 'no-store'
-                        });
-                        const dCarnet = await rCarnet.json();
-                        if (dCarnet && dCarnet.success) await PB_DB.guardarCache('carnets', dCarnet.solicitudes || []);
+                        const dResumen = await rResumen.json();
+                        if (dResumen && dResumen.success) {
+                            if (Array.isArray(dResumen.permisos)) await PB_DB.guardarCache('permisos', dResumen.permisos);
+                            if (Array.isArray(dResumen.sugerencias)) await PB_DB.guardarCache('sugerencias', dResumen.sugerencias);
+                            if (Array.isArray(dResumen.carnets)) await PB_DB.guardarCache('carnets', dResumen.carnets);
+                        }
                     } catch (e) {}
 
                     await cargarVistaDesdeIndexedDB();

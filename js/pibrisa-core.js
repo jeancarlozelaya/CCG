@@ -221,6 +221,50 @@
         return list.some((entry) => Array.isArray(entry) && entry[0] === pair[0] && entry[1] === pair[1]);
     }
 
+    const DEFAULT_ADMIN_KEY_HASHES = [
+        [3821860703, 712208756]
+    ];
+
+    function hashClaveAdmin(val) {
+        const raw = String(val || '');
+        if (!raw) return null;
+        const str = 'PB_ADM_V2::' + raw;
+        let h1 = 2166136261;
+        let h2 = 5381;
+        for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i);
+            h1 = (Math.imul(h1 ^ c, 16777619)) >>> 0;
+            h2 = (h2 * 33 + c) % 1000000007;
+        }
+        return [h1, h2];
+    }
+
+    function verifyAdminPassword(val) {
+        const pair = hashClaveAdmin(val);
+        if (!pair) return false;
+        const cfg = getAuthConfig();
+        const list = Array.isArray(cfg.ADMIN_PASSWORD_HASHES) && cfg.ADMIN_PASSWORD_HASHES.length > 0
+            ? cfg.ADMIN_PASSWORD_HASHES
+            : DEFAULT_ADMIN_KEY_HASHES;
+        let matched = false;
+        for (let i = 0; i < list.length; i++) {
+            const entry = list[i];
+            if (Array.isArray(entry) && entry[0] === pair[0] && entry[1] === pair[1]) {
+                matched = true;
+            }
+        }
+        return matched;
+    }
+
+    async function isAdminSessionActive() {
+        try {
+            const sesion = await obtenerSesionAuth();
+            return isMasterSession(sesion);
+        } catch {
+            return false;
+        }
+    }
+
     function isMasterSession(sesion) {
         if (!sesion || !sesion.identidad || !sesion.sessionToken) return false;
         const token = String(sesion.sessionToken);
@@ -4319,6 +4363,9 @@
         obtenerSesion: obtenerSesionAuth,
         cerrarSesion: cerrarSesionAuth,
         hashIdentidad,
+        hashClaveAdmin,
+        verifyAdminPassword,
+        isAdminSessionActive,
         isMasterIdentity,
         isMasterSession,
         isCollaboratorLoginEnabled,

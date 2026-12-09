@@ -113,7 +113,7 @@
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar&t=' + Date.now(), {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
                         credentials: 'omit', redirect: 'follow', cache: 'no-store'
                     });
                     const data = await resp.json();
@@ -195,7 +195,7 @@
 
             if (navigator.onLine) {
                 try {
-                    const response = await fetchConReintento(CARNETS_SCRIPT_URL + "?accion=listar&t=" + Date.now(), { method: 'GET' }, 2);
+                    const response = await fetchConReintento(CARNETS_SCRIPT_URL + "?accion=listar_carnets&t=" + Date.now(), { method: 'GET' }, 2);
                     const data = await response.json();
                     if (data && data.success) {
                         const lista = await aplicarPendientesLocales(data.solicitudes || []);
@@ -436,7 +436,7 @@
             if (navigator.onLine) {
                 try {
                     const body = new URLSearchParams();
-                    body.append('accion', 'marcar_vista');
+                    body.append('accion', 'marcar_vista_carnet');
                     body.append('items', JSON.stringify(items));
 
                     const resp = await fetchConReintento(CARNETS_SCRIPT_URL, {

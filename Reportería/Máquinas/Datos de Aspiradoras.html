@@ -6,6 +6,7 @@
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -18,9 +19,9 @@
     
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 
     <style>
@@ -537,7 +538,6 @@
         // CONFIGURACIÓN Y VARIABLES GLOBALES
         // =========================================================================
         const URL_SCRIPT_GOOGLE = window.PIBRISA_ENDPOINTS.ASPIRADORAS_DATOS;
-        const CONTRASENA_ELIMINAR = "pisos2026";
         
         let chartMovimientos = null;
         let chartAspiradoras = null;
@@ -1223,7 +1223,7 @@
                 allowOutsideClick: false,
                 backdrop: 'rgba(43, 62, 80, 0.8)',
                 preConfirm: function(password) {
-                    if (password !== CONTRASENA_ELIMINAR) {
+                    if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(password))) {
                         Swal.showValidationMessage('Contraseña incorrecta');
                         return false;
                     }
@@ -1239,12 +1239,12 @@
             }).then(function(result) {
                 if (result.isConfirmed) {
                     const opcion = result.value.opcion;
-                    ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada);
+                    ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada, result.value.password);
                 }
             });
         }
         
-        function ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada) {
+        function ejecutarEliminacion(opcion, filaSalida, filaEntrada, urlSalida, urlEntrada, passwordConfirmada) {
             showLoading();
             
             const promesas = [];
@@ -1261,7 +1261,7 @@
                                 anio: anioActual,
                                 fila: parseInt(filaSalida),
                                 url: urlSalida,
-                                contrasena: CONTRASENA_ELIMINAR
+                                contrasena: passwordConfirmada
                             })
                         })
                     );
@@ -1280,7 +1280,7 @@
                                 anio: anioActual,
                                 fila: parseInt(filaEntrada),
                                 url: urlEntrada,
-                                contrasena: CONTRASENA_ELIMINAR
+                                contrasena: passwordConfirmada
                             })
                         })
                     );
@@ -1343,7 +1343,7 @@
                 allowOutsideClick: false,
                 backdrop: 'rgba(43, 62, 80, 0.8)',
                 preConfirm: function(password) {
-                    if (password !== CONTRASENA_ELIMINAR) {
+                    if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(password))) {
                         Swal.showValidationMessage('Contraseña incorrecta');
                         return false;
                     }
@@ -1351,12 +1351,12 @@
                 }
             }).then(function(result) {
                 if (result.isConfirmed) {
-                    ejecutarEliminacionDuplicados();
+                    ejecutarEliminacionDuplicados(result.value);
                 }
             });
         }
         
-        function ejecutarEliminacionDuplicados() {
+        function ejecutarEliminacionDuplicados(passwordConfirmada) {
             showLoading();
             
             const registrosAEliminar = [];
@@ -1394,7 +1394,7 @@
                         anio: anioActual,
                         fila: reg.fila,
                         url: reg.url,
-                        contrasena: CONTRASENA_ELIMINAR
+                        contrasena: passwordConfirmada
                     })
                 });
             });

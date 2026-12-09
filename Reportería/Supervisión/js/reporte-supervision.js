@@ -1101,6 +1101,7 @@ function initializeMultiplePages() {
                 renderListaMultiple(pageConfig);
                 if (parseInt($(`#${areaKey}-edit-index`).val()) === index) limpiarFormularioMultiple(pageConfig);
                 else saveSession();
+                actualizarScoreEnVivo();
             });
             $(`#lista-${areaKey}-calificadas`).on('click', `.btn-cancel-delete`, function(e) { e.stopPropagation(); e.preventDefault(); $(this).closest('.list-group-item').removeClass('is-deleting'); });
             renderListaMultiple(pageConfig);
@@ -1163,6 +1164,7 @@ function guardarItemMultiple(pageConfig) {
     else multipleData[areaKey].push(itemData);
     renderListaMultiple(pageConfig);
     limpiarFormularioMultiple(pageConfig);
+    actualizarScoreEnVivo();
     Swal.fire({ icon: 'success', title: `${nombreItem} Guardada`, toast: true, position: 'top-end', showConfirmButton: false, timer: 2000 });
 }
 
@@ -1949,6 +1951,30 @@ async function openPhotoPreview(previewId, startIndex = 0) {
             useNativeOverlay: true,
             extraButtons: [
                 {
+                    id: 'annotate',
+                    icon: 'fas fa-pen-nib',
+                    title: 'Marcar hallazgo en foto',
+                    onClick: ({ index, close }) => {
+                        const item = valid[index];
+                        if (!item) return;
+                        close();
+                        abrirAnotadorFoto(item.src, async (nuevaBase64) => {
+                            try {
+                                await updateImageInDB(item.id, nuevaBase64);
+                                await renderFotosPreview(previewId);
+                                try { await saveSession(); } catch {}
+                                Swal.fire({ icon: 'success', title: 'Foto marcada guardada', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
+                            } catch (err) {
+                                console.error('Error guardando foto marcada:', err);
+                                Swal.fire('Error', 'No se pudo guardar la foto marcada.', 'error');
+                            }
+                            openPhotoPreview(previewId, index);
+                        }, () => {
+                            openPhotoPreview(previewId, index);
+                        });
+                    }
+                },
+                {
                     id: 'download',
                     icon: 'fas fa-download',
                     title: 'Descargar foto',
@@ -2175,6 +2201,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         paginasDisponibles = [...PAGES_CONFIG];
         await generateAllPages();
         await checkForSavedSession();
+        inicializarAnotadorFoto();
+        actualizarScoreEnVivo();
         await actualizarContadorPendientes();
         if (sessionStorage.getItem('openSyncModal') === 'true') {
             sessionStorage.removeItem('openSyncModal');
@@ -2257,6 +2285,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         const $targetArea = $(targetSelector);
         if (this.value === 'si') $targetArea.slideDown(400, updateFloatingButtonVisibility);
         else $targetArea.slideUp(400, updateFloatingButtonVisibility);
+        actualizarScoreEnVivo();
     });
 
     $form.on('change', '.btn-check', function() {
@@ -2265,6 +2294,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         const $commentContainer = $(`#comentario-${name}`);
         if ($commentContainer.length) { if (val === 'NC') $commentContainer.slideDown(); else $commentContainer.slideUp(); }
         saveSession();
+        actualizarScoreEnVivo();
     });
 
     $('#btn-camara-flotante').on('click', function(e) {
@@ -2289,6 +2319,14 @@ document.addEventListener('DOMContentLoaded', async function() {
     $('#zoom-in').on('click', zoomIn);
     $('#zoom-out').on('click', zoomOut);
     $('#btn-reintentar-foto').on('click', reintentarFotoCapturada);
+    $('#btn-anotar-foto').on('click', function() {
+        if (!fotoPendientePreview || !fotoPendientePreview.base64) return;
+        abrirAnotadorFoto(fotoPendientePreview.base64, (nuevaBase64) => {
+            fotoPendientePreview.base64 = nuevaBase64;
+            const imgPreview = document.getElementById('foto-capturada-preview');
+            if (imgPreview) imgPreview.src = nuevaBase64;
+        });
+    });
     $('#btn-aceptar-foto').on('click', aceptarFotoCapturada);
 
     $(document).on('click', '#btn-enviar-supervision', async function(e) { e.preventDefault(); await generatePDF(); });
@@ -2501,6 +2539,7 @@ async function loadSession() {
         const paginaGuardada = data.paginaActual || 'pagina-1';
         $(`#${paginaGuardada}`).addClass('active');
         navegarPagina(paginaGuardada);
+        actualizarScoreEnVivo();
     } catch (e) { console.error("Error al cargar sesión:", e); await clearSession(); }
 }
 
@@ -2521,6 +2560,7 @@ async function clearSession() {
     });
     if (db) { try { await clearImageDB(); } catch (e) {} }
     populateAllQuestions();
+    actualizarScoreEnVivo();
 }
 
 async function checkForSavedSession() {
@@ -2835,7 +2875,7 @@ const addSectionTitle = (doc, title, yPosRef, forceNewPage = false) => {
     yPosRef.y += rectHeight + spacingAfter;
 };
 
-async function addHeaderAndComments(doc, data, yPosRef) {
+async function addHeaderAndComments(doc, data, yPosRef, resumenCalidad = null) {
     const pageWidth = doc.internal.pageSize.width;
     const margin = 40;
     const logoBase64 = logoBase64_Cache;
@@ -2863,7 +2903,35 @@ async function addHeaderAndComments(doc, data, yPosRef) {
     if (ubicacionTexto) lineaInfo += '  -  ' + ubicacionTexto;
     if (subUbicacionTexto) lineaInfo += '  -  ' + subUbicacionTexto;
     doc.text(lineaInfo, textX, startYText + (lineHeight * 2));
-    yPosRef.y += logoHeight + 25;
+    yPosRef.y += logoHeight + 22;
+
+    if (resumenCalidad && resumenCalidad.totalEvaluadas > 0) {
+        const boxW = pageWidth - margin * 2;
+        const boxH = 34;
+        const score = resumenCalidad.puntaje;
+        let bg = [236, 253, 245], border = [16, 185, 129], txt = [6, 95, 70];
+        if (score < 75) { bg = [254, 242, 242]; border = [239, 68, 68]; txt = [153, 27, 27]; }
+        else if (score < 90) { bg = [255, 251, 235]; border = [245, 158, 11]; txt = [146, 64, 14]; }
+        doc.setFillColor(bg[0], bg[1], bg[2]);
+        doc.setDrawColor(border[0], border[1], border[2]);
+        doc.setLineWidth(1);
+        doc.roundedRect(margin, yPosRef.y, boxW, boxH, 5, 5, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(12);
+        doc.setTextColor(txt[0], txt[1], txt[2]);
+        doc.text(`CALIFICACIÓN DE CALIDAD: ${score.toFixed(1)}%`, margin + 12, yPosRef.y + 21);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(10);
+        doc.setTextColor(51, 65, 85);
+        const detalle = `Cumple: ${resumenCalidad.cumple}   |   No Cumple (Hallazgos): ${resumenCalidad.noCumple}   |   Evaluadas: ${resumenCalidad.totalEvaluadas}`;
+        doc.text(detalle, pageWidth - margin - 12, yPosRef.y + 21, { align: 'right' });
+
+        doc.setTextColor(0, 0, 0);
+        yPosRef.y += boxH + 12;
+    }
+
     if (data.comentarios) {
         addSectionTitle(doc, '¿Qué medidas se tomaron en caso de una no conformidad?', yPosRef, false);
         doc.setFontSize(11); doc.setFont('helvetica', 'normal');
@@ -2934,8 +3002,24 @@ async function generatePDF() {
     const margin = 40;
     let yPosRef = { y: margin };
     try {
-        showLoadingOverlay("Generando PDF", "Escribiendo contenido...");
-        await addHeaderAndComments(doc, data, yPosRef);
+        const resumenCalidad = calcularResumenCalidadEnVivo(data);
+        let hallazgosConfirmados = [];
+
+        if (resumenCalidad.hallazgos.length > 0) {
+            showLoadingOverlay("Preparando hallazgos...", `Detectamos ${resumenCalidad.hallazgos.length} hallazgo(s)...`);
+            const hallazgosConFotos = await extraerHallazgosConFotos(resumenCalidad.hallazgos, data);
+            hideLoadingOverlay();
+            const resultadoReview = await confirmarHallazgosAntesDeGuardar(hallazgosConFotos, data, resumenCalidad);
+            if (!resultadoReview) {
+                return; // Usuario canceló
+            }
+            hallazgosConfirmados = resultadoReview;
+            showLoadingOverlay("Generando PDF", "Escribiendo contenido...");
+        } else {
+            showLoadingOverlay("Generando PDF", "Escribiendo contenido...");
+        }
+
+        await addHeaderAndComments(doc, data, yPosRef, resumenCalidad);
         await generatePDFContent(doc, data, yPosRef);
         addPageFooters(doc);
         const pdfBlob = doc.output('blob');
@@ -2952,16 +3036,13 @@ async function generatePDF() {
         if (todosLosItems.length > 0) contenidoColumnaD = todosLosItems.join('; ');
         const horaActual = (() => { const now = new Date(); return `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`; })();
 
-        // === Verificación de duplicados antes de guardar ===
-        // IMPORTANTE: ocultar el overlay ANTES del Swal de confirmación,
-        // porque el overlay tiene z-index 9999 y tapa el Swal.
         const reporteIdActual = obtenerOCrearReporteIdSesion();
         const todos = await obtenerPendientes();
         const existentePendiente = todos.find(r => r.reporteId === reporteIdActual && r.estado === 'pendiente');
         const existenteSincronizado = todos.find(r => r.reporteId === reporteIdActual && r.estado === 'sincronizado');
 
         if (existenteSincronizado) {
-            hideLoadingOverlay(); // ← Ocultar overlay para que el Swal sea visible
+            hideLoadingOverlay();
             const confirmar = await Swal.fire({
                 icon: 'warning',
                 title: 'Reporte ya sincronizado',
@@ -2976,7 +3057,6 @@ async function generatePDF() {
             if (!confirmar.isConfirmed) {
                 return;
             }
-            // El usuario confirmó: generar un nuevo ID y volver a mostrar el overlay
             showLoadingOverlay("Guardando reporte...", "Preparando el nuevo registro...");
             reporteIdSesion = generarReporteId();
             await saveSession();
@@ -2990,7 +3070,10 @@ async function generatePDF() {
             hora: horaActual,
             nombreArchivo: nombreArchivoFinal,
             pdfBase64: pdfBase64.split(',')[1],
-            resumenExtra: contenidoColumnaD
+            resumenExtra: contenidoColumnaD,
+            puntaje: resumenCalidad.puntaje,
+            totalHallazgos: hallazgosConfirmados.length,
+            hallazgos: hallazgosConfirmados
         };
 
         if (existentePendiente && !existenteSincronizado) {
@@ -3003,15 +3086,33 @@ async function generatePDF() {
         }
 
         hideLoadingOverlay();
+        const scoreBadgeHtml = resumenCalidad.puntaje !== null
+            ? `<div class="mb-2 fw-bold" style="font-size:1.1rem; color:${resumenCalidad.puntaje >= 90 ? '#15803d' : (resumenCalidad.puntaje >= 75 ? '#b45309' : '#b91c1c')};">Calificación: ${resumenCalidad.puntaje.toFixed(1)}%</div>`
+            : '';
+        const hallazgosInfoHtml = hallazgosConfirmados.length > 0
+            ? `<div class="small mb-2 text-danger fw-semibold"><i class="fas fa-exclamation-triangle me-1"></i>${hallazgosConfirmados.length} hallazgo(s) listos para seguimiento automático al sincronizar.</div>`
+            : `<div class="small mb-2 text-success fw-semibold"><i class="fas fa-shield-alt me-1"></i>Sin hallazgos pendientes en esta inspección.</div>`;
+        const shareImgBtnHtml = hallazgosConfirmados.length > 0
+            ? `<div class="mt-2 mb-1"><button type="button" id="btn-compartir-evidencia-img" class="btn btn-sm btn-success rounded-pill px-3"><i class="fab fa-whatsapp me-1"></i>Compartir Evidencia (Imagen)</button></div>`
+            : '';
+
         Swal.fire({
             title: '¡Reporte Guardado!',
-            html: `<div class="text-center"><i class="fas fa-check-circle fa-3x text-success mb-3"></i><p>El reporte está listo y se enviará una vez se sincronice.</p><p class="small text-muted">Tu progreso actual sigue aquí por si necesitas editar algo más.</p></div>`,
+            html: `<div class="text-center">${scoreBadgeHtml}${hallazgosInfoHtml}<p class="mb-1">El reporte está listo y se enviará una vez se sincronice.</p>${shareImgBtnHtml}<p class="small text-muted mt-2 mb-0">Tu progreso actual sigue aquí por si necesitas editar algo más.</p></div>`,
             icon: 'success', allowOutsideClick: false, showCloseButton: true,
             confirmButtonText: '<i class="fas fa-list-ul me-2"></i> Ver Pendientes',
             confirmButtonColor: '#2c3e50',
             showCancelButton: true,
             cancelButtonText: '<i class="fas fa-plus me-2"></i> Nuevo Reporte',
-            cancelButtonColor: '#3498db'
+            cancelButtonColor: '#3498db',
+            didOpen: () => {
+                const btnShareImg = document.getElementById('btn-compartir-evidencia-img');
+                if (btnShareImg) {
+                    btnShareImg.addEventListener('click', () => {
+                        compartirEvidenciasReporteComoImagen(reporteParaGuardar, hallazgosConfirmados, btnShareImg);
+                    });
+                }
+            }
         }).then((result) => {
             if (result.isConfirmed) { renderizarModalPendientes(); $('#modalSync').modal('show'); }
             else if (result.dismiss === Swal.DismissReason.cancel) confirmarNuevoReporte();
@@ -3218,6 +3319,7 @@ async function procesarColaDeEnvio(listaDeReportes) {
             if ($row.length) $row[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
             try {
                 const requestData = {
+                    action: 'enviarReporte',
                     reporteId: reporte.reporteId || '',
                     supervisor: reporte.supervisor || '',
                     proyecto: reporte.proyecto,
@@ -3227,18 +3329,34 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     hora: reporte.hora || '',
                     nombreArchivo: reporte.nombreArchivo,
                     pdfBase64: reporte.pdfBase64,
-                    resumenExtra: reporte.resumenExtra
+                    resumenExtra: reporte.resumenExtra,
+                    puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : '',
+                    totalHallazgos: reporte.totalHallazgos !== undefined ? reporte.totalHallazgos : (Array.isArray(reporte.hallazgos) ? reporte.hallazgos.length : 0),
+                    hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : []
                 };
-                await fetch(SCRIPT_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(requestData)
-                });
-                // Con no-cors no podemos leer la respuesta del servidor,
-                // pero el servidor ya verifica duplicados por reporteId en la hoja.
+                let hallazgosCreadosMsg = '';
+                try {
+                    const resp = await fetch(SCRIPT_URL, {
+                        method: 'POST',
+                        body: JSON.stringify(requestData)
+                    });
+                    const jsonResp = await resp.json().catch(() => null);
+                    if (jsonResp && jsonResp.success === false) {
+                        throw new Error(jsonResp.error || 'Error en servidor');
+                    }
+                    if (jsonResp && jsonResp.hallazgosCreados > 0) {
+                        hallazgosCreadosMsg = ` (+${jsonResp.hallazgosCreados} hallazgo${jsonResp.hallazgosCreados > 1 ? 's' : ''})`;
+                    }
+                } catch (corsErr) {
+                    // Fallback no-cors para navegadores o políticas estrictas
+                    await fetch(SCRIPT_URL, {
+                        method: 'POST',
+                        mode: 'no-cors',
+                        body: JSON.stringify(requestData)
+                    });
+                }
                 await marcarComoSincronizado(reporte.id);
-                $status.html('<span class="badge bg-success"><i class="fas fa-check"></i> Enviado</span>');
+                $status.html(`<span class="badge bg-success"><i class="fas fa-check"></i> Enviado${hallazgosCreadosMsg}</span>`);
                 $row.addClass('list-group-item-success');
                 exitos++;
             } catch (error) {
@@ -3455,4 +3573,633 @@ async function sincronizarTodo() {
     if (listaPendientes.length === 0) { Swal.fire('Nada pendiente', 'No hay registros pendientes para enviar.', 'info'); return; }
     await procesarColaDeEnvio(listaPendientes);
 }
+
+// =========================================================================
+// CALIFICACIÓN EN VIVO, ANOTACIÓN DE FOTOS, HALLAZGOS Y PREFILL POR URL
+// =========================================================================
+
+function updateImageInDB(id, base64Data) {
+    return new Promise((resolve, reject) => {
+        if (!db) return reject('DB no inicializada');
+        const tx = db.transaction([STORE_NAME], 'readwrite');
+        const request = tx.objectStore(STORE_NAME).put({ id: id, image: base64Data });
+        request.onsuccess = () => resolve();
+        request.onerror = (e) => reject(e.target.error);
+    });
+}
+
+function calcularResumenCalidadEnVivo(dataOpt = null) {
+    let cumple = 0;
+    let noCumple = 0;
+    const hallazgos = [];
+    const pagesSorted = [...paginasDisponibles].sort((a, b) => a.orden - b.orden);
+
+    for (const pageConfig of pagesSorted) {
+        if (!pageConfig.areaKey || !QUESTIONS_CONFIG[pageConfig.areaKey]) continue;
+        const { areaKey, titulo, tipo } = pageConfig;
+        const preguntas = QUESTIONS_CONFIG[areaKey];
+
+        let areaActiva = false;
+        if (dataOpt) {
+            areaActiva = !!(dataOpt.toggles && dataOpt.toggles[`calificar-${areaKey}`] === 'si');
+        } else {
+            areaActiva = $(`[name="calificar-${areaKey}"]:checked`).val() === 'si';
+        }
+        if (!areaActiva) continue;
+
+        const esMultipleActiva = tipo === 'multiple' && (
+            dataOpt
+                ? (Array.isArray(dataOpt.paginasMultiplesActivas) && dataOpt.paginasMultiplesActivas.includes(areaKey))
+                : esPaginaMultipleActiva(pageConfig)
+        );
+
+        if (esMultipleActiva) {
+            const lista = dataOpt
+                ? ((dataOpt.multipleData && dataOpt.multipleData[areaKey]) || [])
+                : (multipleData[areaKey] || []);
+            lista.forEach((item) => {
+                const resps = item.respuestas || [];
+                const obss = item.observaciones || [];
+                preguntas.forEach((q, idx) => {
+                    const ans = resps[idx];
+                    if (ans === 'C') cumple++;
+                    else if (ans === 'NC') {
+                        noCumple++;
+                        hallazgos.push({
+                            area: `${titulo} — ${item.numero}`,
+                            areaKey,
+                            pregunta: q,
+                            observacion: obss[idx] || '',
+                            fotoIds: Array.isArray(item.fotos) ? item.fotos : []
+                        });
+                    }
+                });
+            });
+        } else {
+            preguntas.forEach((q, idx) => {
+                const name = getQuestionName(areaKey, idx);
+                const ans = dataOpt
+                    ? (dataOpt.radios ? dataOpt.radios[name] : null)
+                    : ($(`[name="${name}"]:checked`).val() || null);
+                const obs = dataOpt
+                    ? ((dataOpt.comentariosPreguntas && dataOpt.comentariosPreguntas[name]) || '')
+                    : ($(`#obs-${name}`).val() || '');
+                if (ans === 'C') cumple++;
+                else if (ans === 'NC') {
+                    noCumple++;
+                    const fotosMap = dataOpt ? (dataOpt.fotos || {}) : selectedFiles;
+                    const pidPreg = getPreviewIdPregunta(areaKey, idx);
+                    const pidGen = getPreviewIdGeneral(areaKey);
+                    const fotoIds = (fotosMap[pidPreg] && fotosMap[pidPreg].length > 0)
+                        ? fotosMap[pidPreg]
+                        : ((fotosMap[pidGen] && fotosMap[pidGen].length > 0) ? fotosMap[pidGen] : []);
+                    hallazgos.push({
+                        area: titulo,
+                        areaKey,
+                        pregunta: q,
+                        observacion: obs,
+                        fotoIds
+                    });
+                }
+            });
+        }
+    }
+
+    const totalEvaluadas = cumple + noCumple;
+    const puntaje = totalEvaluadas > 0 ? Number(((cumple / totalEvaluadas) * 100).toFixed(1)) : null;
+    return { cumple, noCumple, totalEvaluadas, puntaje, hallazgos };
+}
+
+function actualizarScoreEnVivo() {
+    const strip = document.getElementById('live-score-strip');
+    if (!strip) return;
+    const res = calcularResumenCalidadEnVivo(null);
+    if (res.totalEvaluadas === 0) {
+        strip.style.display = 'none';
+        return;
+    }
+    strip.style.display = 'flex';
+    const valEl = document.getElementById('live-score-value');
+    const cEl = document.getElementById('live-score-cumple');
+    const ncEl = document.getElementById('live-score-nc');
+    if (valEl) {
+        valEl.textContent = `${res.puntaje.toFixed(1)}%`;
+        valEl.classList.remove('score-high', 'score-mid', 'score-low');
+        if (res.puntaje >= 90) valEl.classList.add('score-high');
+        else if (res.puntaje >= 75) valEl.classList.add('score-mid');
+        else valEl.classList.add('score-low');
+    }
+    if (cEl) cEl.textContent = String(res.cumple);
+    if (ncEl) ncEl.textContent = String(res.noCumple);
+}
+
+function sumarDiasIso(fechaIso, dias) {
+    let dt = new Date();
+    if (fechaIso && /^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+        const p = fechaIso.split('-').map(Number);
+        dt = new Date(p[0], p[1] - 1, p[2], 12, 0, 0);
+    }
+    dt.setDate(dt.getDate() + dias);
+    const yyyy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+async function extraerHallazgosConFotos(hallazgosBase, data) {
+    const resultado = [];
+    const fechaBase = data.fecha || '';
+    const defaultFechaLimite = sumarDiasIso(fechaBase, 2);
+    const cacheFotoComprimida = {};
+
+    for (let i = 0; i < hallazgosBase.length; i++) {
+        const h = hallazgosBase[i];
+        let fotoAntesBase64 = '';
+        if (Array.isArray(h.fotoIds) && h.fotoIds.length > 0) {
+            const firstId = h.fotoIds[0];
+            if (cacheFotoComprimida[firstId] !== undefined) {
+                fotoAntesBase64 = cacheFotoComprimida[firstId];
+            } else {
+                try {
+                    const raw = await getImageFromDB(firstId);
+                    if (raw) {
+                        fotoAntesBase64 = await compressImageForPDF(raw, 0.7, 720);
+                    }
+                } catch (e) {}
+                cacheFotoComprimida[firstId] = fotoAntesBase64;
+            }
+        }
+        resultado.push({
+            area: h.area,
+            pregunta: h.pregunta,
+            observacion: h.observacion || '',
+            prioridad: 'Media',
+            responsable: '',
+            fechaLimite: defaultFechaLimite,
+            ubicacion: data.ubicacion || '',
+            subUbicacion: data.subUbicacion || '',
+            fotoAntesBase64
+        });
+    }
+    return resultado;
+}
+
+function escapeHtmlSafe(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function confirmarHallazgosAntesDeGuardar(hallazgos, data, resumenCalidad) {
+    const cardsHtml = hallazgos.map((h, i) => `
+        <div class="hallazgo-review-card" data-h-idx="${i}">
+            <div class="hallazgo-review-head">
+                <span class="hallazgo-review-area">${escapeHtmlSafe(h.area)}</span>
+                <span class="small text-muted">${h.fotoAntesBase64 ? '<i class="fas fa-camera text-success me-1"></i>Con foto' : 'Sin foto'}</span>
+            </div>
+            <div class="hallazgo-review-q">${escapeHtmlSafe(h.pregunta)}</div>
+            ${h.observacion ? `<div class="hallazgo-review-obs">${escapeHtmlSafe(h.observacion)}</div>` : ''}
+            <div class="hallazgo-review-grid">
+                <select class="form-select form-select-sm h-rev-prioridad">
+                    <option value="Crítica">Crítica</option>
+                    <option value="Media" selected>Media</option>
+                    <option value="Baja">Baja</option>
+                </select>
+                <input type="text" class="form-control form-control-sm h-rev-responsable" value="${escapeHtmlSafe(h.responsable || '')}" placeholder="Responsable de limpieza (opcional)">
+                <input type="date" class="form-control form-control-sm h-rev-fecha" value="${escapeHtmlSafe(h.fechaLimite)}">
+            </div>
+        </div>
+    `).join('');
+
+    const result = await Swal.fire({
+        title: `Hallazgos detectados (${hallazgos.length})`,
+        width: 680,
+        html: `
+            <div class="text-start small text-muted mb-2">
+                Calificación estimada: <strong>${resumenCalidad.puntaje !== null ? resumenCalidad.puntaje.toFixed(1) + '%' : '—'}</strong>.
+                Cada punto marcado como <strong>No Cumple</strong> creará un ticket en <strong>Seguimiento de Hallazgos</strong> al sincronizar. Ajusta prioridad o asigna responsable si deseas:
+            </div>
+            <div class="hallazgos-review-wrap">${cardsHtml}</div>
+        `,
+        showCancelButton: true,
+        confirmButtonText: '<i class="fas fa-save me-1"></i> Guardar Reporte y Hallazgos',
+        cancelButtonText: 'Volver a revisar',
+        confirmButtonColor: '#2563eb',
+        allowOutsideClick: false,
+        preConfirm: () => {
+            const container = Swal.getHtmlContainer();
+            return hallazgos.map((h, i) => {
+                const card = container.querySelector(`.hallazgo-review-card[data-h-idx="${i}"]`);
+                if (!card) return h;
+                return {
+                    ...h,
+                    prioridad: card.querySelector('.h-rev-prioridad')?.value || h.prioridad,
+                    responsable: card.querySelector('.h-rev-responsable')?.value.trim() || '',
+                    fechaLimite: card.querySelector('.h-rev-fecha')?.value || h.fechaLimite
+                };
+            });
+        }
+    });
+
+    if (!result.isConfirmed) return null;
+    return result.value || hallazgos;
+}
+
+function cargarImagenCanvasReporte(src) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+    });
+}
+
+function envolverTextoCanvasReporte(ctx, texto, maxWidth, maxLines = 3) {
+    const palabras = String(texto || '').trim().split(/\s+/).filter(Boolean);
+    if (!palabras.length) return [];
+    const lineas = [];
+    let actual = palabras[0];
+    for (let i = 1; i < palabras.length; i++) {
+        const prueba = actual + ' ' + palabras[i];
+        if (ctx.measureText(prueba).width <= maxWidth) {
+            actual = prueba;
+        } else {
+            lineas.push(actual);
+            actual = palabras[i];
+            if (lineas.length >= maxLines - 1) break;
+        }
+    }
+    if (lineas.length < maxLines) lineas.push(actual);
+    return lineas;
+}
+
+async function generarImagenEvidenciaReporte(h, reporte, idx) {
+    const W = 1080;
+    const pad = 36;
+    const headerH = 88;
+    const footerH = 225;
+    let img = null;
+    if (h.fotoAntesBase64) {
+        try { img = await cargarImagenCanvasReporte(h.fotoAntesBase64); } catch (e) {}
+    }
+
+    const photoAreaH = img ? Math.min(920, Math.max(460, Math.round((W - pad * 2) * (img.height / img.width)))) : 240;
+    const H = headerH + photoAreaH + pad + footerH;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    // Fondo principal
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, W, H);
+
+    // Encabezado
+    const prioColor = h.prioridad === 'Crítica' ? '#dc2626' : (h.prioridad === 'Baja' ? '#475569' : '#d97706');
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, W, headerH);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 28px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('EVIDENCIA DE HALLAZGO — PISOS BRILLANTES', pad, 42);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '21px "Segoe UI", Arial, sans-serif';
+    const ubicStr = [reporte.proyecto, h.ubicacion || reporte.ubicacion, h.subUbicacion || reporte.subUbicacion].filter(Boolean).join(' · ');
+    ctx.fillText(ubicStr.slice(0, 68), pad, 72);
+
+    // Etiqueta de prioridad
+    const prioLabel = (h.prioridad || 'Media').toUpperCase();
+    ctx.font = 'bold 20px "Segoe UI", Arial, sans-serif';
+    const prioW = ctx.measureText(prioLabel).width + 32;
+    ctx.fillStyle = prioColor;
+    ctx.fillRect(W - pad - prioW, 24, prioW, 40);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(prioLabel, W - pad - prioW + 16, 51);
+
+    // Zona de fotografía
+    const boxY = headerH + 18;
+    const boxW = W - pad * 2;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(pad, boxY, boxW, photoAreaH);
+
+    if (img) {
+        const scale = Math.min(boxW / img.width, photoAreaH / img.height);
+        const drawW = Math.round(img.width * scale);
+        const drawH = Math.round(img.height * scale);
+        const dx = pad + Math.round((boxW - drawW) / 2);
+        const dy = boxY + Math.round((photoAreaH - drawH) / 2);
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+    } else {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 24px "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Hallazgo registrado sin fotografía adjunta', W / 2, boxY + photoAreaH / 2);
+        ctx.textAlign = 'left';
+    }
+
+    // Pie informativo
+    const footY = boxY + photoAreaH + 18;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, footY, W, H - footY);
+
+    ctx.fillStyle = '#60a5fa';
+    ctx.font = 'bold 23px "Segoe UI", Arial, sans-serif';
+    ctx.fillText(`ÁREA: ${(h.area || 'General').toUpperCase()}`, pad, footY + 38);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 26px "Segoe UI", Arial, sans-serif';
+    const qLines = envolverTextoCanvasReporte(ctx, h.pregunta || 'Hallazgo detectado', W - pad * 2, 2);
+    qLines.forEach((l, li) => ctx.fillText(l, pad, footY + 76 + li * 34));
+
+    let nextY = footY + 76 + qLines.length * 34 + 6;
+    if (h.observacion) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '21px "Segoe UI", Arial, sans-serif';
+        const oLines = envolverTextoCanvasReporte(ctx, `Detalle: ${h.observacion}`, W - pad * 2, 2);
+        oLines.forEach((l, li) => ctx.fillText(l, pad, nextY + li * 28));
+        nextY += oLines.length * 28 + 8;
+    }
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '20px "Segoe UI", Arial, sans-serif';
+    const metaFooter = `Fecha: ${reporte.fecha || '—'}   |   Límite: ${h.fechaLimite || 'Sin fecha'}${h.responsable ? '   |   Resp: ' + h.responsable : ''}`;
+    ctx.fillText(metaFooter.slice(0, 88), pad, H - 24);
+
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
+    const safeArea = String(h.area || 'Hallazgo').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 25);
+    return new File([blob], `Evidencia_${idx + 1}_${safeArea}.jpg`, { type: 'image/jpeg' });
+}
+
+async function compartirEvidenciasReporteComoImagen(reporte, hallazgos, btnEl) {
+    if (!hallazgos || hallazgos.length === 0) return;
+    const origHtml = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Preparando imagen...';
+    }
+    try {
+        // Priorizar hallazgos que tienen fotografía; si ninguno tiene, generar tarjeta visual del primero
+        const conFoto = hallazgos.filter(h => Boolean(h.fotoAntesBase64));
+        const seleccion = (conFoto.length > 0 ? conFoto : hallazgos).slice(0, 6);
+        const archivos = [];
+        for (let i = 0; i < seleccion.length; i++) {
+            archivos.push(await generarImagenEvidenciaReporte(seleccion[i], reporte, i));
+        }
+
+        if (navigator.canShare && navigator.canShare({ files: archivos })) {
+            await navigator.share({
+                files: archivos,
+                title: `Evidencia de Hallazgos — ${reporte.proyecto || 'Pisos Brillantes'}`
+            });
+        } else {
+            archivos.forEach((file) => {
+                const url = URL.createObjectURL(file);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = file.name;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+            });
+            Swal.fire({
+                icon: 'success',
+                title: archivos.length === 1 ? 'Imagen de evidencia descargada' : `${archivos.length} imágenes descargadas`,
+                text: 'Lista para adjuntar y enviar por WhatsApp.',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 3000
+            });
+        }
+    } catch (err) {
+        if (err && err.name !== 'AbortError') {
+            console.error('Error compartiendo evidencia:', err);
+            Swal.fire('Error', 'No se pudo generar la imagen de evidencia.', 'error');
+        }
+    } finally {
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = origHtml;
+        }
+    }
+}
+
+// =========================================================================
+// ANOTADOR DE FOTOS (CANVAS: CÍRCULO, FLECHA, TRAZO LIBRE)
+// =========================================================================
+
+const anotadorState = {
+    modal: null,
+    canvas: null,
+    ctx: null,
+    baseImg: null,
+    tool: 'circle',
+    color: '#ef4444',
+    strokes: [],
+    drawing: false,
+    currentStroke: null,
+    onSave: null,
+    onCancel: null,
+    initialized: false
+};
+
+function inicializarAnotadorFoto() {
+    if (anotadorState.initialized) return;
+    const modalEl = document.getElementById('modalAnotarFoto');
+    const canvas = document.getElementById('anotar-canvas');
+    if (!modalEl || !canvas) return;
+
+    anotadorState.modal = new bootstrap.Modal(modalEl);
+    anotadorState.canvas = canvas;
+    anotadorState.ctx = canvas.getContext('2d');
+    anotadorState.initialized = true;
+
+    modalEl.querySelectorAll('.anotador-tool-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            modalEl.querySelectorAll('.anotador-tool-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            anotadorState.tool = btn.getAttribute('data-tool') || 'circle';
+        });
+    });
+
+    modalEl.querySelectorAll('.anotador-color-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            modalEl.querySelectorAll('.anotador-color-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            anotadorState.color = btn.getAttribute('data-color') || '#ef4444';
+        });
+    });
+
+    document.getElementById('btn-anotar-undo')?.addEventListener('click', () => {
+        anotadorState.strokes.pop();
+        redibujarAnotador();
+    });
+
+    document.getElementById('btn-anotar-clear')?.addEventListener('click', () => {
+        anotadorState.strokes = [];
+        redibujarAnotador();
+    });
+
+    document.getElementById('btn-anotar-cancelar')?.addEventListener('click', () => {
+        const cb = anotadorState.onCancel;
+        anotadorState.onSave = null;
+        anotadorState.onCancel = null;
+        anotadorState.modal.hide();
+        if (typeof cb === 'function') setTimeout(cb, 150);
+    });
+
+    document.getElementById('btn-anotar-guardar')?.addEventListener('click', () => {
+        redibujarAnotador();
+        const dataUrl = anotadorState.canvas.toDataURL('image/jpeg', 0.9);
+        const cb = anotadorState.onSave;
+        anotadorState.onSave = null;
+        anotadorState.onCancel = null;
+        anotadorState.modal.hide();
+        if (typeof cb === 'function') setTimeout(() => cb(dataUrl), 120);
+    });
+
+    const getCanvasPoint = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+        return {
+            x: (e.clientX - rect.left) * scaleX,
+            y: (e.clientY - rect.top) * scaleY
+        };
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+        if (!anotadorState.baseImg) return;
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        const pt = getCanvasPoint(e);
+        anotadorState.drawing = true;
+        const baseWidth = Math.max(4, Math.round(Math.min(canvas.width, canvas.height) * 0.009));
+        if (anotadorState.tool === 'freehand') {
+            anotadorState.currentStroke = { tool: 'freehand', color: anotadorState.color, width: baseWidth, points: [pt] };
+        } else {
+            anotadorState.currentStroke = { tool: anotadorState.tool, color: anotadorState.color, width: baseWidth, start: pt, end: pt };
+        }
+        redibujarAnotador();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+        if (!anotadorState.drawing || !anotadorState.currentStroke) return;
+        e.preventDefault();
+        const pt = getCanvasPoint(e);
+        if (anotadorState.currentStroke.tool === 'freehand') {
+            anotadorState.currentStroke.points.push(pt);
+        } else {
+            anotadorState.currentStroke.end = pt;
+        }
+        redibujarAnotador();
+    });
+
+    const finishStroke = () => {
+        if (!anotadorState.drawing || !anotadorState.currentStroke) return;
+        anotadorState.strokes.push(anotadorState.currentStroke);
+        anotadorState.currentStroke = null;
+        anotadorState.drawing = false;
+        redibujarAnotador();
+    };
+
+    canvas.addEventListener('pointerup', finishStroke);
+    canvas.addEventListener('pointercancel', finishStroke);
+}
+
+function abrirAnotadorFoto(base64, onSave, onCancel = null) {
+    inicializarAnotadorFoto();
+    if (!anotadorState.modal || !anotadorState.canvas) return;
+    anotadorState.strokes = [];
+    anotadorState.currentStroke = null;
+    anotadorState.drawing = false;
+    anotadorState.onSave = onSave;
+    anotadorState.onCancel = onCancel;
+
+    const img = new Image();
+    img.onload = () => {
+        const maxDim = 1400;
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+        }
+        anotadorState.canvas.width = w;
+        anotadorState.canvas.height = h;
+        anotadorState.baseImg = img;
+        redibujarAnotador();
+        anotadorState.modal.show();
+    };
+    img.onerror = () => {
+        Swal.fire('Error', 'No se pudo cargar la imagen para marcar.', 'error');
+    };
+    img.src = base64;
+}
+
+function dibujarTrazoEnContexto(ctx, stroke) {
+    if (!stroke) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const drawShape = () => {
+        if (stroke.tool === 'freehand') {
+            if (!stroke.points || stroke.points.length < 2) return;
+            ctx.beginPath();
+            ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
+            for (let i = 1; i < stroke.points.length; i++) {
+                ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
+            }
+            ctx.stroke();
+        } else if (stroke.tool === 'circle') {
+            const cx = (stroke.start.x + stroke.end.x) / 2;
+            const cy = (stroke.start.y + stroke.end.y) / 2;
+            const rx = Math.abs(stroke.end.x - stroke.start.x) / 2;
+            const ry = Math.abs(stroke.end.y - stroke.start.y) / 2;
+            if (rx < 3 && ry < 3) return;
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+        } else if (stroke.tool === 'arrow') {
+            const dx = stroke.end.x - stroke.start.x;
+            const dy = stroke.end.y - stroke.start.y;
+            const len = Math.hypot(dx, dy);
+            if (len < 6) return;
+            const angle = Math.atan2(dy, dx);
+            const headLen = Math.max(18, stroke.width * 3.6);
+            ctx.beginPath();
+            ctx.moveTo(stroke.start.x, stroke.start.y);
+            ctx.lineTo(stroke.end.x, stroke.end.y);
+            ctx.moveTo(stroke.end.x, stroke.end.y);
+            ctx.lineTo(stroke.end.x - headLen * Math.cos(angle - Math.PI / 6), stroke.end.y - headLen * Math.sin(angle - Math.PI / 6));
+            ctx.moveTo(stroke.end.x, stroke.end.y);
+            ctx.lineTo(stroke.end.x - headLen * Math.cos(angle + Math.PI / 6), stroke.end.y - headLen * Math.sin(angle + Math.PI / 6));
+            ctx.stroke();
+        }
+    };
+
+    // Contorno oscuro sutil para contraste en cualquier fondo
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineWidth = stroke.width + 4;
+    drawShape();
+
+    // Trazo principal
+    ctx.strokeStyle = stroke.color;
+    ctx.lineWidth = stroke.width;
+    drawShape();
+    ctx.restore();
+}
+
+function redibujarAnotador() {
+    const { ctx, canvas, baseImg, strokes, currentStroke } = anotadorState;
+    if (!ctx || !canvas || !baseImg) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(baseImg, 0, 0, canvas.width, canvas.height);
+    strokes.forEach(s => dibujarTrazoEnContexto(ctx, s));
+    if (currentStroke) dibujarTrazoEnContexto(ctx, currentStroke);
+}
+
 

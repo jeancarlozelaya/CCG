@@ -6,6 +6,7 @@
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -17,10 +18,10 @@
     <title>Reporte de Supervisión</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js"></script>
-    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
 
 <link rel="stylesheet" href="css/reporte-supervision.css">
@@ -180,7 +181,7 @@
 
 
 
-    <img id="logo-loader" src="../../Imágenes/Icono.png" style="display: none;" alt="Logo">
+    <img id="logo-loader" src="../../Imágenes/Icono.png" style="display: none;" alt="Logo" loading="lazy" decoding="async">
 
     <div class="container">
         <h1>Reporte de Supervisión</h1>
@@ -188,8 +189,20 @@
         <div class="card">
             <div class="card-body p-4 p-md-5">
 
-                <div class="progress mb-4" role="progressbar" aria-label="Progreso de supervisión" aria-valuenow="12.5" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress mb-3" role="progressbar" aria-label="Progreso de supervisión" aria-valuenow="12.5" aria-valuemin="0" aria-valuemax="100">
                     <div class="progress-bar" id="progress-bar" style="width: 12.5%">Paso 1</div>
+                </div>
+
+                <div id="live-score-strip" class="live-score-strip mb-4" style="display: none;" aria-live="polite">
+                    <div class="live-score-main">
+                        <span class="live-score-label">Calificación en vivo</span>
+                        <strong id="live-score-value" class="live-score-value">—</strong>
+                    </div>
+                    <div class="live-score-metrics">
+                        <span class="live-metric-ok"><i class="fas fa-check me-1"></i><span id="live-score-cumple">0</span> Cumple</span>
+                        <span class="live-metric-sep" aria-hidden="true">·</span>
+                        <span class="live-metric-nc"><i class="fas fa-exclamation-triangle me-1"></i><span id="live-score-nc">0</span> Hallazgos</span>
+                    </div>
                 </div>
 
                 <form id="form-supervision">
@@ -306,6 +319,9 @@
                             <button type="button" class="btn-preview-foto reintentar" id="btn-reintentar-foto">
                                 <i class="fas fa-redo"></i> Reintentar
                             </button>
+                            <button type="button" class="btn-preview-foto anotar" id="btn-anotar-foto">
+                                <i class="fas fa-pen-nib"></i> Marcar
+                            </button>
                             <button type="button" class="btn-preview-foto aceptar" id="btn-aceptar-foto">
                                 <i class="fas fa-check"></i> Usar foto
                             </button>
@@ -391,9 +407,56 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<div class="modal fade" id="modalAnotarFoto" tabindex="-1" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content anotador-modal-content">
+            <div class="anotador-header">
+                <div class="anotador-title">
+                    <i class="fas fa-pen-nib me-2"></i>Marcar Hallazgo en Foto
+                </div>
+                <div class="anotador-header-actions">
+                    <button type="button" class="btn btn-sm btn-outline-light" id="btn-anotar-cancelar">Cancelar</button>
+                    <button type="button" class="btn btn-sm btn-success fw-semibold" id="btn-anotar-guardar">
+                        <i class="fas fa-check me-1"></i>Guardar marca
+                    </button>
+                </div>
+            </div>
+            <div class="anotador-stage" id="anotar-stage">
+                <canvas id="anotar-canvas"></canvas>
+            </div>
+            <div class="anotador-toolbar">
+                <div class="anotador-group" role="group" aria-label="Herramienta de marcado">
+                    <button type="button" class="anotador-tool-btn active" data-tool="circle" title="Círculo">
+                        <i class="far fa-circle"></i><span>Círculo</span>
+                    </button>
+                    <button type="button" class="anotador-tool-btn" data-tool="arrow" title="Flecha">
+                        <i class="fas fa-long-arrow-alt-right"></i><span>Flecha</span>
+                    </button>
+                    <button type="button" class="anotador-tool-btn" data-tool="freehand" title="Trazo libre">
+                        <i class="fas fa-pen"></i><span>Trazo</span>
+                    </button>
+                </div>
+                <div class="anotador-group" role="group" aria-label="Color de trazo">
+                    <button type="button" class="anotador-color-btn active" data-color="#ef4444" style="background:#ef4444;" aria-label="Rojo"></button>
+                    <button type="button" class="anotador-color-btn" data-color="#facc15" style="background:#facc15;" aria-label="Amarillo"></button>
+                    <button type="button" class="anotador-color-btn" data-color="#38bdf8" style="background:#38bdf8;" aria-label="Azul"></button>
+                </div>
+                <div class="anotador-group">
+                    <button type="button" class="anotador-action-btn" id="btn-anotar-undo" title="Deshacer">
+                        <i class="fas fa-undo"></i>
+                    </button>
+                    <button type="button" class="anotador-action-btn" id="btn-anotar-clear" title="Limpiar marcas">
+                        <i class="fas fa-eraser"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 
-<script src="js/reporte-supervision.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+
+<script src="js/reporte-supervision.js" defer></script>
 
 </body>
 </html>

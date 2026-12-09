@@ -67,7 +67,7 @@
             const pend = (await PB_DB.obtenerPendientes()).filter(x => x.destino === 'permisos');
             if (navigator.onLine && pend.length === 0 && (forzarRed || !cached)) {
                 try {
-                    const res = await fetch(PERMISOS_GESTION_URL + "?accion=listar&t=" + Date.now());
+                    const res = await fetch(PERMISOS_GESTION_URL + "?accion=listar_permisos&t=" + Date.now());
                     if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
                     const text = await res.text();
                     const data = JSON.parse(text);

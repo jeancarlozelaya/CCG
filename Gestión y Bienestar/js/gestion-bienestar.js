@@ -79,7 +79,7 @@
 
             cargaActivosPromesa = (async () => {
                 try {
-                    const response = await fetch(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now());
+                    const response = await fetch(BIRTHDAY_SCRIPT_URL + "?seccion=activos&t=" + Date.now());
                     const data = await response.json();
                     if (data.error) throw new Error(data.error);
                     const activos = data.activos || [];
@@ -1975,7 +1975,7 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({
-                        accion: 'uploadFirma',
+                        accion: 'uploadFirmaEncuesta',
                         codigo: codigo,
                         archivo: firmaBase64,
                         nombre: `firma_encuesta_${codigo}.png`

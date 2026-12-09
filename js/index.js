@@ -201,7 +201,7 @@
 
             // Primera vez o caché vencida: revalidar en segundo plano (stale-while-revalidate)
             try {
-                const data = await window.PibrisaCache.fetchJSON(BIRTHDAY_SCRIPT_URL + "?t=" + Date.now(), {
+                const data = await window.PibrisaCache.fetchJSON(BIRTHDAY_SCRIPT_URL + "?secciones=activos,disciplina&t=" + Date.now(), {
                     cacheKey: 'activos_birthday',
                     ttlMs: 12 * 60 * 60 * 1000,
                     onUpdate: (fresh) => {

@@ -2,15 +2,15 @@
 // Compatible con GitHub Pages (/CCG/) y servidores en raíz (/)
 
 // ⚠️ Cambia esta versión cuando desees forzar limpieza de caché del shell
-const CACHE_NAME_INDEX = 'pibrisa-index-v2.5.8';
-const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v1';
-const RUNTIME_API_CACHE = 'pibrisa-api-v1';
+const CACHE_NAME_INDEX = 'pibrisa-index-v2.7.2';
+const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v2';
+const RUNTIME_API_CACHE = 'pibrisa-api-v2';
 
 // Límites máximos de entradas por caché para proteger el almacenamiento en móviles
 const MAX_CACHE_ENTRIES = {
     [CACHE_NAME_INDEX]: 120,
-    [RUNTIME_MEDIA_CACHE]: 140,
-    [RUNTIME_API_CACHE]: 50
+    [RUNTIME_MEDIA_CACHE]: 160,
+    [RUNTIME_API_CACHE]: 80
 };
 
 const APP_VERSION = CACHE_NAME_INDEX.replace('pibrisa-index-', '');

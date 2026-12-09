@@ -979,7 +979,7 @@
             allowEscapeKey: false,
             backdrop: `rgba(43, 62, 80, 0.8)`,
             preConfirm: (password) => {
-                if (password !== 'pisos123') {
+                if (!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(password))) {
                     Swal.showValidationMessage('Contraseña incorrecta');
                     return false;
                 }

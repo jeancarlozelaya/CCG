@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://script.google.com" crossorigin>
+    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <script src="../../js/auth-config.js"></script>
+    <script src="../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
+    <title>Programación de Supervisiones - Pisos Brillantes</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+
+    <link rel="stylesheet" href="css/programacion-supervisiones.css">
+    <script src="../../js/endpoints.js"></script>
+    <script src="js/supervision-catalogos.js"></script>
+</head>
+<body>
+
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Por favor espera un momento...</h4>
+            <p id="loadingSubtext"></p>
+        </div>
+    </div>
+
+    <!-- MODAL CONFIGURACIÓN (MODO ADMINISTRADOR) -->
+    <div class="cfg-modal-backdrop" id="cfgModalBackdrop"></div>
+    <div class="cfg-modal-wrapper" id="cfgModalWrapper">
+        <div class="cfg-modal-content">
+            <div class="cfg-modal-header">
+                <h5><i class="fas fa-cog me-2"></i>Configuraciones</h5>
+                <button type="button" class="btn-close" onclick="cerrarConfig()" aria-label="Cerrar"></button>
+            </div>
+            <div class="cfg-modal-body">
+                <div class="config-section-title">Modo de Acceso</div>
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-user-shield"></i>
+                            <span>Modo Administrador</span>
+                        </div>
+                        <p class="setting-description">
+                            Permite consultar y gestionar la programación de cualquier proyecto sin solicitar contraseñas individuales.
+                        </p>
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="toggle-modo-admin">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- HEADER -->
+    <header class="app-header">
+        <div class="header-spacer"></div>
+        <div class="header-title">Pisos Brillantes</div>
+        <div class="header-actions">
+            <button type="button" class="header-btn" id="btnConfig" onclick="abrirConfig()" title="Configuraciones">
+                <i class="fas fa-cog"></i>
+            </button>
+        </div>
+    </header>
+
+    <main class="container-main">
+
+        <!-- PANEL DE FILTROS -->
+        <section class="card-custom mb-4">
+            <h5 class="mb-3 text-secondary border-bottom pb-2">
+                <i class="fas fa-calendar-check me-2"></i>Programación de Supervisiones
+            </h5>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-3">
+                    <label for="filtroProyecto" class="form-label fw-bold small">Proyecto</label>
+                    <select id="filtroProyecto" class="form-select"></select>
+                </div>
+                <div class="col-md-3">
+                    <label for="filtroColaborador" class="form-label fw-bold small">Colaborador</label>
+                    <select id="filtroColaborador" class="form-select">
+                        <option value="">Todos los colaboradores</option>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label for="filtroMes" class="form-label fw-bold small">Mes</label>
+                    <select id="filtroMes" class="form-select"></select>
+                </div>
+                <div class="col-md-2">
+                    <label for="filtroAnio" class="form-label fw-bold small">Año</label>
+                    <select id="filtroAnio" class="form-select"></select>
+                </div>
+                <div class="col-md-2 d-grid">
+                    <button type="button" class="btn-custom" onclick="consultarProgramacion(true)">
+                        <i class="fas fa-search me-1"></i> Consultar
+                    </button>
+                </div>
+            </div>
+            <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+                <span class="access-indicator" id="indicadorAcceso">
+                    <i class="fas fa-unlock-alt"></i> Acceso verificado
+                </span>
+                <span class="admin-indicator" id="indicadorAdmin">
+                    <i class="fas fa-user-shield"></i> Modo Administrador activo
+                </span>
+            </div>
+        </section>
+
+        <!-- CONTENIDO DE PROGRAMACIÓN -->
+        <section id="programacionContent" style="display: none;">
+
+            <!-- KPIs -->
+            <div class="kpi-strip mb-4">
+                <div class="kpi-tile">
+                    <div class="kpi-label">Programadas</div>
+                    <div class="kpi-value" id="kpiTotal">0</div>
+                    <div class="kpi-sub">En el mes seleccionado</div>
+                </div>
+                <div class="kpi-tile">
+                    <div class="kpi-label">Realizadas</div>
+                    <div class="kpi-value kpi-ok" id="kpiRealizadas">0</div>
+                    <div class="kpi-sub">Con reporte enviado</div>
+                </div>
+                <div class="kpi-tile">
+                    <div class="kpi-label">Pendientes</div>
+                    <div class="kpi-value kpi-warn" id="kpiPendientes">0</div>
+                    <div class="kpi-sub">Para hoy o próximos días</div>
+                </div>
+                <div class="kpi-tile">
+                    <div class="kpi-label">Atrasadas</div>
+                    <div class="kpi-value kpi-danger" id="kpiAtrasadas">0</div>
+                    <div class="kpi-sub">Fecha vencida sin reporte</div>
+                </div>
+            </div>
+
+            <!-- TABLA DE PROGRAMACIÓN -->
+            <div class="card-custom">
+                <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 border-bottom pb-3">
+                    <div>
+                        <h5 class="mb-0 text-secondary">
+                            <i class="fas fa-calendar-day me-2"></i>Agenda de Supervisiones — <span id="tituloProyectoActivo"></span>
+                        </h5>
+                        <div class="small text-muted">Al iniciar una supervisión se preconfigura el Paso 1 con el colaborador, proyecto, ubicación y sub ubicación (manteniendo la fecha actual).</div>
+                    </div>
+                    <div class="d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalProgramacion()">
+                            <i class="fas fa-plus me-1"></i>Programar Supervisión
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0" id="tablaProgramacion">
+                        <thead>
+                            <tr>
+                                <th style="width: 175px;">Fecha Programada</th>
+                                <th>Colaborador</th>
+                                <th>Proyecto / Ubicación / Sub Ubicación</th>
+                                <th style="width: 165px;">Estado</th>
+                                <th class="text-center" style="width: 205px;">Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="programacionCuerpo"></tbody>
+                    </table>
+                    <div id="programacionVacia" class="empty-state" style="display:none;">
+                        <i class="fas fa-calendar-plus empty-icon"></i>
+                        <h6 class="fw-bold mb-1">Sin supervisiones programadas para este mes</h6>
+                        <p class="small text-muted mb-3">Programa una supervisión eligiendo el día, colaborador, proyecto, ubicación y sub ubicación.</p>
+                        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalProgramacion()">
+                            <i class="fas fa-plus me-1"></i>Programar Primera Supervisión
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- ==================== MODAL CREAR / EDITAR PROGRAMACIÓN ==================== -->
+    <div class="modal fade" id="modalProgramacion" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="mpTitulo">
+                        <i class="fas fa-calendar-plus me-2 text-primary"></i>Nueva Programación de Supervisión
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <form id="formProgramacion" onsubmit="guardarProgramacion(event)">
+                    <div class="modal-body">
+                        <input type="hidden" id="mpId">
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="mpFechaProgramada" class="form-label fw-semibold small">Fecha a Supervisar</label>
+                                <input type="date" id="mpFechaProgramada" class="form-control" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="mpColaborador" class="form-label fw-semibold small">Colaborador (Supervisor)</label>
+                                <select id="mpColaborador" class="form-select" required>
+                                    <option value="">Seleccionar Colaborador...</option>
+                                </select>
+                            </div>
+
+                            <div class="col-md-6">
+                                <label for="mpProyecto" class="form-label fw-semibold small">Proyecto</label>
+                                <select id="mpProyecto" class="form-select" required>
+                                    <option value="">Seleccionar Proyecto...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6" id="mpColUbicacion" style="display:none;">
+                                <label for="mpUbicacion" class="form-label fw-semibold small">Ubicación</label>
+                                <select id="mpUbicacion" class="form-select" disabled>
+                                    <option value="">Seleccione un proyecto primero...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6" id="mpColSubUbicacion" style="display:none;">
+                                <label for="mpSubUbicacion" class="form-label fw-semibold small">Sub Ubicación</label>
+                                <select id="mpSubUbicacion" class="form-select" disabled>
+                                    <option value="">Seleccione una ubicación primero...</option>
+                                </select>
+                            </div>
+
+                            <div class="col-12">
+                                <label for="mpNotas" class="form-label fw-semibold small">Notas / Enfoque (Opcional)</label>
+                                <input type="text" id="mpNotas" class="form-control" placeholder="Ej. Revisar baños, lobby y elevadores">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-primary btn-sm fw-semibold px-3">
+                            <i class="fas fa-save me-1"></i>Guardar Programación
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <script src="js/programacion-supervisiones.js" defer></script>
+</body>
+</html>

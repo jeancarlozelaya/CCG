@@ -13,12 +13,16 @@ let modalAtender = null;
 let modalConfigProyecto = null;
 let modalPDF = null;
 
-function showLoading(titulo = 'Procesando...', sub = 'Por favor espera un momento') {
+function showLoading(titulo = 'Por favor espera un momento...', sub = '') {
     const ov = document.getElementById('overlay');
     const h4 = document.querySelector('#loadingMessage h4');
     const p = document.getElementById('loadingSubtext');
-    if (h4) h4.textContent = titulo;
-    if (p) p.textContent = sub;
+    if (h4) h4.textContent = 'Por favor espera un momento...';
+    const detalle = sub || (titulo && titulo !== 'Por favor espera un momento...' && titulo !== 'Procesando...' ? titulo : '');
+    if (p) {
+        p.textContent = detalle;
+        p.style.display = detalle ? 'block' : 'none';
+    }
     if (ov) ov.style.display = 'flex';
 }
 
@@ -151,14 +155,16 @@ function mostrarSetup() {
     document.getElementById('vistaSetup').style.display = 'flex';
     document.getElementById('vistaWorkspace').style.display = 'none';
     document.getElementById('btnRefrescar').style.display = 'none';
-    document.getElementById('headerProyectoLabel').textContent = 'Configura tu proyecto asignado';
+    const elProy = document.getElementById('workspaceProyectoNombre');
+    if (elProy) elProy.textContent = '—';
 }
 
 function mostrarWorkspace() {
     document.getElementById('vistaSetup').style.display = 'none';
     document.getElementById('vistaWorkspace').style.display = 'block';
     document.getElementById('btnRefrescar').style.display = 'inline-flex';
-    document.getElementById('headerProyectoLabel').textContent = `Proyecto: ${configProyecto.proyecto}`;
+    const elProy = document.getElementById('workspaceProyectoNombre');
+    if (elProy) elProy.textContent = configProyecto ? configProyecto.proyecto : '—';
 }
 
 async function validarYConfigurarProyecto(proyecto, password) {
@@ -375,11 +381,11 @@ function renderizarHallazgos() {
             : `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalAtender('${idEsc}')"><i class="fas fa-camera me-1"></i>Atender / Cerrar</button>`;
 
         const thumbAntes = h.fotoAntesUrl
-            ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Foto Antes" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoAntesUrl)}', 'Evidencia ANTES — ${idEsc}')">`
+            ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Foto Antes" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${idEsc}', 'antes')">`
             : '<span class="h-thumb-empty">Sin foto</span>';
 
         const thumbDespues = h.fotoDespuesUrl
-            ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Foto Después" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoDespuesUrl)}', 'Evidencia DESPUÉS — ${idEsc}')">`
+            ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Foto Después" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${idEsc}', 'despues')">`
             : '<span class="h-thumb-empty">Pendiente de foto</span>';
 
         const card = document.createElement('article');
@@ -461,12 +467,12 @@ function abrirModalAtender(idHallazgo) {
 
     const boxAntes = document.getElementById('maFotoAntesBox');
     boxAntes.innerHTML = h.fotoAntesUrl
-        ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Evidencia Antes" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoAntesUrl)}', 'Evidencia ANTES — ${escapeHtml(h.idHallazgo)}')">`
+        ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Evidencia Antes" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${escapeHtml(h.idHallazgo)}', 'antes')">`
         : '<span class="text-muted small">Sin fotografía registrada</span>';
 
     const boxDespues = document.getElementById('maFotoDespuesBox');
     boxDespues.innerHTML = h.fotoDespuesUrl
-        ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Evidencia Después" referrerpolicy="no-referrer" onclick="verFotoAmpliada('${escapeHtml(h.fotoDespuesUrl)}', 'Evidencia DESPUÉS — ${escapeHtml(h.idHallazgo)}')">`
+        ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Evidencia Después" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${escapeHtml(h.idHallazgo)}', 'despues')">`
         : '<span class="text-muted small text-center px-3">Toma o sube la foto del área ya corregida</span>';
 
     document.getElementById('maEstado').value = h.estado === 'Abierto' ? 'Cerrado' : (h.estado || 'Cerrado');
@@ -572,6 +578,10 @@ function comprimirArchivoImagen(file, maxWidth = 960, quality = 0.8) {
 
 function verFotoAmpliada(url, titulo = 'Evidencia Fotográfica') {
     if (!url) return;
+    if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+        window.PibrisaUI.openPhotoViewer([url], 0, titulo, { icon: 'fas fa-images' });
+        return;
+    }
     Swal.fire({
         title: titulo,
         imageUrl: url,
@@ -581,6 +591,37 @@ function verFotoAmpliada(url, titulo = 'Evidencia Fotográfica') {
         confirmButtonText: 'Cerrar',
         confirmButtonColor: '#2563eb'
     });
+}
+
+function verFotosHallazgo(idHallazgo, cual = 'antes') {
+    const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
+    if (!h) return;
+    const lista = [];
+    const titulos = [];
+    let idxInicial = 0;
+
+    if (h.fotoAntesUrl) {
+        lista.push(h.fotoAntesUrl);
+        titulos.push(`Evidencia ANTES — ${h.idHallazgo}`);
+    }
+    const despuesSrc = (hallazgoEditando && hallazgoEditando.idHallazgo === h.idHallazgo && fotoDespuesBase64)
+        ? fotoDespuesBase64
+        : h.fotoDespuesUrl;
+    if (despuesSrc) {
+        if (cual === 'despues') idxInicial = lista.length;
+        lista.push(despuesSrc);
+        titulos.push(`Evidencia DESPUÉS — ${h.idHallazgo}`);
+    }
+    if (!lista.length) return;
+
+    if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+        window.PibrisaUI.openPhotoViewer(lista, idxInicial, titulos[idxInicial] || `Evidencia — ${h.idHallazgo}`, {
+            icon: 'fas fa-images',
+            titles: titulos
+        });
+        return;
+    }
+    verFotoAmpliada(lista[idxInicial], titulos[idxInicial]);
 }
 
 async function obtenerFotosDriveBase64(urls) {

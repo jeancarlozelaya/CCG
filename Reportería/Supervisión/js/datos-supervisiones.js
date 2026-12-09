@@ -1295,9 +1295,9 @@
             if (elAreas) {
                 if (Array.isArray(r.areasRecurrentes) && r.areasRecurrentes.length > 0) {
                     const top = r.areasRecurrentes.slice(0, 3).map(a => `${a.area} (${a.cantidad})`).join(' · ');
-                    elAreas.innerHTML = `<strong>Áreas más recurrentes:</strong> ${escapeHtml(top)} · Solo lectura (el cierre se gestiona en Seguimiento de Hallazgos).`;
+                    elAreas.innerHTML = `<strong>Áreas más recurrentes:</strong> ${escapeHtml(top)}`;
                 } else {
-                    elAreas.textContent = 'Consulta de estado y comprobantes Antes vs. Después. El cierre se gestiona desde el módulo Seguimiento de Hallazgos.';
+                    elAreas.textContent = 'Consulta de estado y comprobantes Antes vs. Después de los hallazgos del proyecto.';
                 }
             }
         }
@@ -1394,12 +1394,13 @@
             lista.forEach(h => {
                 const prioCls = h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
                 const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
-                const fotosBadge = `${h.fotoAntesUrl ? '<i class="fas fa-camera text-danger me-1" title="Tiene foto Antes"></i>' : ''}${h.fotoDespuesUrl ? '<i class="fas fa-check-circle text-success" title="Tiene foto Después"></i>' : ''}`;
+                const idEsc = escapeHtml(h.idHallazgo);
+                const fotosBadge = `${h.fotoAntesUrl ? `<button type="button" class="btn btn-link p-0 me-1 align-baseline text-danger" onclick="verFotosHallazgoPorId('${idEsc}', 'antes')" title="Ver foto Antes"><i class="fas fa-camera"></i></button>` : ''}${h.fotoDespuesUrl ? `<button type="button" class="btn btn-link p-0 align-baseline text-success" onclick="verFotosHallazgoPorId('${idEsc}', 'despues')" title="Ver foto Después"><i class="fas fa-check-circle"></i></button>` : ''}`;
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>
-                        <div class="folio-code">${escapeHtml(h.idHallazgo)}</div>
+                        <div class="folio-code">${idEsc}</div>
                         <div class="small text-muted num-tabular">${escapeHtml(h.fechaCreacion || '')}</div>
                     </td>
                     <td><div class="fw-semibold">${escapeHtml(h.area || 'General')}</div></td>
@@ -1507,12 +1508,13 @@
             filtrados.forEach(h => {
                 const prioCls = h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
                 const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
-                const fotosBadge = `${h.fotoAntesUrl ? '<i class="fas fa-camera text-danger me-1" title="Tiene foto Antes"></i>' : ''}${h.fotoDespuesUrl ? '<i class="fas fa-check-circle text-success" title="Tiene foto Después"></i>' : ''}`;
+                const idEsc = escapeHtml(h.idHallazgo);
+                const fotosBadge = `${h.fotoAntesUrl ? `<button type="button" class="btn btn-link p-0 me-1 align-baseline text-danger" onclick="verFotosHallazgoPorId('${idEsc}', 'antes')" title="Ver foto Antes"><i class="fas fa-camera"></i></button>` : ''}${h.fotoDespuesUrl ? `<button type="button" class="btn btn-link p-0 align-baseline text-success" onclick="verFotosHallazgoPorId('${idEsc}', 'despues')" title="Ver foto Después"><i class="fas fa-check-circle"></i></button>` : ''}`;
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td>
-                        <div class="folio-code">${escapeHtml(h.idHallazgo)}</div>
+                        <div class="folio-code">${idEsc}</div>
                         <div class="small text-muted num-tabular">${escapeHtml(h.fechaCreacion || '')}</div>
                     </td>
                     <td>
@@ -1538,6 +1540,32 @@
                 `;
                 tbody.appendChild(tr);
             });
+        }
+
+        function verFotosHallazgoPorId(idHallazgo, cual = 'antes') {
+            const h = datosHallazgosGlobal.find(x => x.idHallazgo === idHallazgo);
+            if (!h) return;
+            const lista = [];
+            const titulos = [];
+            let idxInicial = 0;
+
+            if (h.fotoAntesUrl) {
+                lista.push(h.fotoAntesUrl);
+                titulos.push(`Evidencia ANTES — ${h.idHallazgo}`);
+            }
+            if (h.fotoDespuesUrl) {
+                if (cual === 'despues') idxInicial = lista.length;
+                lista.push(h.fotoDespuesUrl);
+                titulos.push(`Evidencia DESPUÉS — ${h.idHallazgo}`);
+            }
+            if (!lista.length) return;
+
+            if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+                window.PibrisaUI.openPhotoViewer(lista, idxInicial, titulos[idxInicial] || `Evidencia — ${h.idHallazgo}`, {
+                    icon: 'fas fa-images',
+                    titles: titulos
+                });
+            }
         }
 
         async function eliminarHallazgoConfirm(idHallazgo) {

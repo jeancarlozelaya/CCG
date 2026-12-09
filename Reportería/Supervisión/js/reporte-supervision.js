@@ -352,80 +352,8 @@ const LISTAS_ESPECIFICAS = {
   }
 };
 
-const CONFIG_SUB_UBICACIONES = {
-  "ARGOS": {
-    "ARPIA": [
-      "Administración","Almacén General","Baños de Transportistas","Bodega de Limpieza",
-      "Camerinos","Club de Argos","Despacho","Enfermería","Equipo Móvil","Expedición",
-      "Laboratorio de Calidad","Laboratorio de Concreto","Machaqueo A","Posta Principal",
-      "Sala de Control","Sala de Maternidad","Sala de Reuniones Chiminique","Salón Vial","Taller Eléctrico"
-    ]
-  },
-  "CCG": {
-    "CBA": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4","Nivel 5"],
-    "CBB": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4","Nivel 5","Nivel 6","Nivel 7"],
-    "CBC": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4","Nivel 5","Nivel 6","Nivel 7"],
-    "SÓTANOS": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4"],
-    "TORRE #1": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4","Nivel 5","Nivel 6","Nivel 7","Nivel 8","Nivel 9","Nivel 10","Nivel 11","Nivel 12","Nivel 13","Nivel 14","Nivel 15","Nivel 16","Nivel 17","Nivel 18","Nivel 19","Nivel 20","Nivel 21","Nivel 22","Nivel 23"],
-    "TORRE #2": ["Nivel 0","Nivel 1","Nivel 2","Nivel 3","Nivel 4","Nivel 5","Nivel 6","Nivel 7","Nivel 8","Nivel 9","Nivel 10","Nivel 11","Nivel 12","Nivel 13","Nivel 14","Nivel 15","Nivel 16","Nivel 17","Nivel 18","Nivel 19","Nivel 20","Nivel 21","Nivel 22","Nivel 23","Nivel 24"]
-  }
-};
-
-const CONFIG_PROYECTOS = {
-  "proyectos": {
-    "AEROPUERTO": ["PALMEROLA","TOCONTIN"],
-    "ARGOS": ["ARPIA","ARRIO"],
-    "CASA JAAR": [],
-    "CCG": ["CBA","CBB","CBC","EXTERIORES","PLAZAS","SÓTANOS","TORRE #1","TORRE #2"],
-    "DISEMSA": [],
-    "DIUNSA": ["CHOLUTECA","COMAYAGUA","METROMALL (TGU)","MIRAFLORES (TGU)","PRÓCERES (TGU)"],
-    "LAFISE": ["CASCADAS MALL (TGU)","CHOLUTECA","CITY MALL (TGU)","COMAYAGUA","DANLI","JUTICALPA","PARQUE CENTRAL (TGU)","SANTA FÉ (TGU)","SUYAPA (TGU)","TORRE (TGU)","UNAH (TGU)"],
-    "MALL EL DORADO": [],
-    "UNITED AIRLINES": []
-  },
-  "filtros": {
-    "ARGOS": [
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Administración"], "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Almacén General"], "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-comedor","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Baños de Transportistas"], "paginas":["pagina-banos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Bodega de Limpieza"], "paginas":["pagina-oficinas","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Camerinos"], "paginas":["pagina-banos","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Club de Argos"], "paginas":["pagina-banos","pagina-sala-de-juntas","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Despacho"], "paginas":["pagina-banos","pagina-oficinas","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Enfermería"], "paginas":["pagina-banos","pagina-oficinas","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Equipo Móvil"], "paginas":["pagina-oficinas","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Expedición"], "paginas":["pagina-banos","pagina-oficinas","pagina-comedor","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Laboratorio de Calidad"], "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-espacios","pagina-comedor","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Laboratorio de Concreto"], "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Machaqueo A"], "paginas":["pagina-banos","pagina-oficinas","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Posta Principal"], "paginas":["pagina-banos","pagina-oficinas","pagina-pasillos","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Sala de Control"], "paginas":["pagina-banos","pagina-oficinas","pagina-espacios","pagina-comedor","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Sala de Maternidad"], "paginas":["pagina-espacios","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Sala de Reuniones Chiminique"], "paginas":["pagina-sala-de-juntas","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Salón Vial"], "paginas":["pagina-banos","pagina-sala-de-juntas","pagina-alrededores","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["ARPIA"], "subUbicaciones":["Taller Eléctrico"], "paginas":["pagina-banos","pagina-oficinas","pagina-espacios","pagina-alrededores","pagina-buenaspracticas"] }
-    ],
-    "CCG": [
-      { "nombre":"", "ubicaciones":["CBA"], "subUbicaciones":null, "paginas":["pagina-lobbys-atencion-al-publico","pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-elevadores","pagina-espacios","pagina-comedor","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["CBB"], "subUbicaciones":null, "paginas":["pagina-lobbys-atencion-al-publico","pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-elevadores","pagina-espacios","pagina-comedor","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["CBC"], "subUbicaciones":null, "paginas":["pagina-lobbys-atencion-al-publico","pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-elevadores","pagina-espacios","pagina-comedor","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["TORRE #1"], "subUbicaciones":null, "paginas":["pagina-lobbys-atencion-al-publico","pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-elevadores","pagina-espacios","pagina-comedor","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["TORRE #2"], "subUbicaciones":null, "paginas":["pagina-lobbys-atencion-al-publico","pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-pasillos","pagina-elevadores","pagina-espacios","pagina-comedor","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["SÓTANOS"], "subUbicaciones":null, "paginas":["pagina-banos","pagina-elevadores","pagina-secciones-de-parqueos","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["PLAZAS"], "subUbicaciones":null, "paginas":["pagina-elevadores","pagina-plazas","pagina-buenaspracticas"] },
-      { "nombre":"", "ubicaciones":["EXTERIORES"], "subUbicaciones":null, "paginas":["pagina-secciones-de-exteriores","pagina-buenaspracticas"] }
-    ],
-    "DIUNSA": [
-      { "nombre":"", "ubicaciones":null, "subUbicaciones":null, "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-sala-de-ventas","pagina-comedor","pagina-elevadores","pagina-secciones-de-parqueos","pagina-alrededores","pagina-cuarto-de-aseo","pagina-buenaspracticas"] }
-    ],
-    "LAFISE": [
-      { "nombre":"", "ubicaciones":null, "subUbicaciones":null, "paginas":["pagina-banos","pagina-oficinas","pagina-area-de-caja-atencion-al-cliente","pagina-comedor","pagina-elevadores","pagina-secciones-de-parqueos","pagina-alrededores","pagina-cuarto-de-aseo","pagina-buenaspracticas"] }
-    ],
-    "MALL EL DORADO": [
-      { "nombre":"", "ubicaciones":null, "subUbicaciones":null, "paginas":["pagina-banos","pagina-oficinas","pagina-sala-de-juntas","pagina-centro-comercial","pagina-comedor","pagina-elevadores","pagina-secciones-de-parqueos","pagina-cuarto-de-aseo","pagina-alrededores","pagina-buenaspracticas"] }
-    ]
-  }
-};
+const CONFIG_SUB_UBICACIONES = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_SUB_UBICACIONES) || {};
+const CONFIG_PROYECTOS = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS) || { proyectos: {}, filtros: {} };
 
 // =========================================================================
 // CONFIGURACIONES ADICIONALES
@@ -442,7 +370,8 @@ let db;
 
 let appConfig = {
     modoSinFotos: false,
-    fotosPorPregunta: false
+    fotosPorPregunta: true,
+    estamparFechaFoto: false
 };
 
 let paginasDisponibles = [...PAGES_CONFIG];
@@ -522,11 +451,7 @@ function getInputIdDePreview(previewId) { return `input-${previewId}`; }
 function getTodosPreviewIdsDeArea(areaKey) {
     const ids = [];
     const preguntas = QUESTIONS_CONFIG[areaKey] || [];
-    if (appConfig.fotosPorPregunta && !appConfig.modoSinFotos) {
-        for (let i = 0; i < preguntas.length; i++) ids.push(getPreviewIdPregunta(areaKey, i));
-    } else {
-        ids.push(getPreviewIdGeneral(areaKey));
-    }
+    for (let i = 0; i < preguntas.length; i++) ids.push(getPreviewIdPregunta(areaKey, i));
     return ids;
 }
 
@@ -550,16 +475,7 @@ function migrarFotosDeArea(areaKey, destino) {
     const pidGeneral = getPreviewIdGeneral(areaKey);
     const idsPregunta = preguntas.map((_, i) => getPreviewIdPregunta(areaKey, i));
     let movidas = 0;
-    if (destino === 'general') {
-        if (!selectedFiles[pidGeneral]) selectedFiles[pidGeneral] = [];
-        const existentes = new Set(selectedFiles[pidGeneral]);
-        idsPregunta.forEach(pid => {
-            (selectedFiles[pid] || []).forEach(id => {
-                if (!existentes.has(id)) { selectedFiles[pidGeneral].push(id); existentes.add(id); movidas++; }
-            });
-            selectedFiles[pid] = [];
-        });
-    } else if (destino === 'pregunta') {
+    if (destino === 'pregunta') {
         const pidDestino = idsPregunta[0] || pidGeneral;
         if (!selectedFiles[pidDestino]) selectedFiles[pidDestino] = [];
         const existentes = new Set(selectedFiles[pidDestino]);
@@ -583,6 +499,9 @@ function cargarConfiguracion() {
             appConfig = { ...appConfig, ...parsed };
         }
     } catch (e) {}
+    // Fotos por pregunta siempre activas de forma permanente
+    appConfig.fotosPorPregunta = true;
+    appConfig.estamparFechaFoto = Boolean(appConfig.estamparFechaFoto);
     delete appConfig.camaraApp;
     delete appConfig.tema;
     aplicarConfiguracion();
@@ -591,6 +510,7 @@ function cargarConfiguracion() {
 function guardarConfiguracion() { try { localStorage.setItem(CONFIG_KEY, JSON.stringify(appConfig)); } catch (e) {} }
 
 function aplicarConfiguracion() {
+    appConfig.fotosPorPregunta = true;
     if (appConfig.modoSinFotos) {
         $('body').addClass('modo-sin-fotos');
         $('#indicador-modo-sin-fotos').addClass('active');
@@ -600,13 +520,8 @@ function aplicarConfiguracion() {
         $('#indicador-modo-sin-fotos').removeClass('active');
         $('#toggle-modo-sin-fotos').prop('checked', false);
     }
-    if (appConfig.fotosPorPregunta) {
-        $('body').addClass('modo-fotos-por-pregunta');
-        $('#toggle-fotos-por-pregunta').prop('checked', true);
-    } else {
-        $('body').removeClass('modo-fotos-por-pregunta');
-        $('#toggle-fotos-por-pregunta').prop('checked', false);
-    }
+    $('body').addClass('modo-fotos-por-pregunta');
+    $('#toggle-estampar-fecha-foto').prop('checked', Boolean(appConfig.estamparFechaFoto));
     updateFloatingButtonVisibility();
 }
 
@@ -621,62 +536,16 @@ function toggleModoSinFotos(activado) {
     });
 }
 
-function toggleFotosPorPregunta(activado) {
-    const tieneFotosPorPregunta = () => {
-        for (const areaKey in QUESTIONS_CONFIG) {
-            const preguntas = QUESTIONS_CONFIG[areaKey] || [];
-            for (let i = 0; i < preguntas.length; i++) {
-                const pid = getPreviewIdPregunta(areaKey, i);
-                if (selectedFiles[pid] && selectedFiles[pid].length > 0) return true;
-            }
-        }
-        return false;
-    };
-    const tieneFotosGenerales = () => {
-        for (const areaKey in QUESTIONS_CONFIG) {
-            const pid = getPreviewIdGeneral(areaKey);
-            if (selectedFiles[pid] && selectedFiles[pid].length > 0) return true;
-        }
-        return false;
-    };
-    const ejecutarCambio = () => {
-        appConfig.fotosPorPregunta = activado;
-        guardarConfiguracion(); aplicarConfiguracion();
-        if (!appConfig.modoSinFotos) {
-            for (const areaKey in QUESTIONS_CONFIG) {
-                if (activado) migrarFotosDeArea(areaKey, 'pregunta');
-                else migrarFotosDeArea(areaKey, 'general');
-            }
-        }
-        const progressData = saveCurrentProgress();
-        generateAllPages(progressData).then(() => saveSession());
-        Swal.fire({
-            icon: 'success',
-            title: activado ? 'Fotos por Pregunta Activadas' : 'Fotos por Pregunta Desactivadas',
-            text: activado ? 'Ahora aparecerá un bloque de fotos debajo de cada pregunta. Las fotos previas se movieron a la primera pregunta del área.'
-                           : 'Las fotos se toman al final de cada área. Las fotos previas se movieron al bloque general.',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 3000
-        });
-    };
-    if (activado && tieneFotosGenerales()) {
-        Swal.fire({
-            title: '¿Activar Fotos por Pregunta?',
-            html: `Hay fotografías ya tomadas en el bloque general del área.<br><br>Al activar este modo, <b>esas fotos se moverán a la primera pregunta</b> y se perderá la agrupación original.<br><br>Las fotos no se eliminan, solo cambian de ubicación.`,
-            icon: 'warning', showCancelButton: true,
-            confirmButtonText: 'Sí, activar y mover fotos', cancelButtonText: 'Cancelar', confirmButtonColor: '#3498db'
-        }).then((r) => { if (r.isConfirmed) ejecutarCambio(); else $('#toggle-fotos-por-pregunta').prop('checked', false); });
-        return;
-    }
-    if (!activado && tieneFotosPorPregunta()) {
-        Swal.fire({
-            title: '¿Desactivar Fotos por Pregunta?',
-            html: `Hay fotografías tomadas por pregunta.<br><br>Al desactivar este modo, <b>todas esas fotos se moverán al bloque general</b> y se perderá la división por pregunta.<br><br>Las fotos no se eliminan, solo cambian de ubicación.`,
-            icon: 'warning', showCancelButton: true,
-            confirmButtonText: 'Sí, desactivar y mover fotos', cancelButtonText: 'Cancelar', confirmButtonColor: '#f39c12'
-        }).then((r) => { if (r.isConfirmed) ejecutarCambio(); else $('#toggle-fotos-por-pregunta').prop('checked', true); });
-        return;
-    }
-    ejecutarCambio();
+function toggleEstamparFechaFoto(activado) {
+    appConfig.estamparFechaFoto = Boolean(activado);
+    guardarConfiguracion();
+    aplicarConfiguracion();
+    Swal.fire({
+        icon: 'success',
+        title: activado ? 'Estampado de Fecha y Hora Activado' : 'Estampado de Fecha y Hora Desactivado',
+        text: activado ? 'Las nuevas fotografías incluirán fecha y hora en la parte inferior.' : 'Las fotografías se guardarán sin estampado de fecha y hora.',
+        toast: true, position: 'top-end', showConfirmButton: false, timer: 2500
+    });
 }
 
 // =========================================================================
@@ -907,29 +776,6 @@ function generateQuestionHTML(prefix, index, questionText) {
 
 function generateSimplePageHTML(pageConfig) {
     const { id, titulo, areaKey, preguntaToggle, icono } = pageConfig;
-    const previewIdGeneral = getPreviewIdGeneral(areaKey);
-    const inputId = getInputIdDePreview(previewIdGeneral);
-    if (!selectedFiles[previewIdGeneral]) selectedFiles[previewIdGeneral] = [];
-    const bloqueFotosGeneral = appConfig.fotosPorPregunta ? '' : `
-        <div class="seccion-fotos mb-3 mt-4">
-            <div class="pb-evidencia-bloque pb-evidencia-header-only" data-preview-for="${previewIdGeneral}">
-                <div class="pb-evidencia-header">
-                    <div class="pb-evidencia-header-info">
-                        <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Evidencia</span>
-                        <span class="pb-evidencia-contador foto-chip-count" data-count-for="${previewIdGeneral}">0</span>
-                    </div>
-                    <div class="pb-evidencia-header-actions">
-                        <button type="button" class="pb-evidencia-btn-add" onclick="openCamera('${previewIdGeneral}')">
-                            <i class="fas fa-plus"></i>
-                            <span>Agregar</span>
-                        </button>
-                    </div>
-                </div>
-                <div id="${previewIdGeneral}" class="pb-evidencia-grid image-preview"></div>
-                <input type="file" id="${inputId}" accept="image/*" capture="environment" style="display:none;" onchange="handleInputFotoEstatico(event, '${previewIdGeneral}')">
-            </div>
-        </div>
-    `;
     return `
         <div id="${id}" class="pagina">
             <div class="tab-title"><h2>${titulo}</h2></div>
@@ -946,7 +792,6 @@ function generateSimplePageHTML(pageConfig) {
                 <hr>
                 <h5 class="mb-3"><i class="fas ${icono} me-2"></i>Calificación de ${titulo}</h5>
                 <div id="preguntas-${areaKey}-container"></div>
-                ${bloqueFotosGeneral}
             </div>
             <div class="d-flex justify-content-between mt-4">
                 <button type="button" class="btn btn-secondary btn-navegacion" data-pagina-actual="${id}" data-direccion="retroceder"><i class="fas fa-arrow-left me-2"></i> Retroceder</button>
@@ -960,9 +805,6 @@ function generateMultiplePageHTML(pageConfig) {
     const configMultiple = obtenerConfiguracionMultiple(pageConfig);
     if (!configMultiple) return generateSimplePageHTML({ ...pageConfig, tipo: 'simple' });
     const { id, titulo, areaKey, preguntaToggle, icono, nombreItem, inputPlaceholder } = pageConfig;
-    const previewIdGeneral = getPreviewIdGeneral(areaKey);
-    const inputIdGeneral = getInputIdDePreview(previewIdGeneral);
-    if (!selectedFiles[previewIdGeneral]) selectedFiles[previewIdGeneral] = [];
     if (!multipleData[areaKey]) multipleData[areaKey] = [];
     let inputFieldHTML = '';
     if (configMultiple.tipo === 'lista') {
@@ -975,26 +817,6 @@ function generateMultiplePageHTML(pageConfig) {
         inputFieldHTML = `<label for="${areaKey}-num-reutilizable" class="form-label">${placeholderFinal}</label>
             <input type="text" class="form-control auto-save" id="${areaKey}-num-reutilizable" placeholder="${placeholderFinal}" required>`;
     }
-    const bloqueFotosGeneral = appConfig.fotosPorPregunta ? '' : `
-        <div class="seccion-fotos mb-3 mt-4">
-            <div class="pb-evidencia-bloque pb-evidencia-header-only" data-preview-for="${previewIdGeneral}">
-                <div class="pb-evidencia-header">
-                    <div class="pb-evidencia-header-info">
-                        <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Evidencia</span>
-                        <span class="pb-evidencia-contador foto-chip-count" data-count-for="${previewIdGeneral}">0</span>
-                    </div>
-                    <div class="pb-evidencia-header-actions">
-                        <button type="button" class="pb-evidencia-btn-add" onclick="openCamera('${previewIdGeneral}')">
-                            <i class="fas fa-plus"></i>
-                            <span>Agregar</span>
-                        </button>
-                    </div>
-                </div>
-                <div id="${previewIdGeneral}" class="pb-evidencia-grid image-preview"></div>
-                <input type="file" id="${inputIdGeneral}" accept="image/*" capture="environment" style="display:none;" onchange="handleInputFotoEstatico(event, '${previewIdGeneral}')">
-            </div>
-        </div>
-    `;
     return `
         <div id="${id}" class="pagina">
             <div class="tab-title"><h2>${titulo}</h2></div>
@@ -1017,7 +839,6 @@ function generateMultiplePageHTML(pageConfig) {
                     <input type="hidden" id="${areaKey}-edit-index" value="-1">
                     <div class="row"><div class="col-md-6 mb-3">${inputFieldHTML}</div></div>
                     <div id="preguntas-${areaKey}-container"></div>
-                    ${bloqueFotosGeneral}
                 </div>
                 <div class="d-flex gap-2 mt-3">
                     <button type="button" class="btn btn-warning" id="btn-limpiar-${areaKey}"><i class="fas fa-broom me-2"></i> Limpiar</button>
@@ -1461,6 +1282,46 @@ async function compressImage(file, quality = 0.92, maxWidth = 2400) {
     });
 }
 
+function estamparFechaHoraEnFoto(dataUrl) {
+    return new Promise((resolve) => {
+        if (!dataUrl || typeof dataUrl !== 'string') { resolve(dataUrl); return; }
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.width = img.width;
+                canvas.height = img.height;
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                const ahora = new Date();
+                const fechaStr = ahora.toLocaleDateString('es-HN') + ' ' + ahora.toLocaleTimeString('es-HN', { hour: '2-digit', minute: '2-digit' });
+                const scaleFactor = Math.max(0.75, canvas.width / 800);
+                const barHeight = Math.round(50 * scaleFactor);
+                const fontSize = Math.round(30 * scaleFactor);
+                const padRight = Math.round(20 * scaleFactor);
+                const padBottom = Math.round(15 * scaleFactor);
+
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.fillRect(0, canvas.height - barHeight, canvas.width, barHeight);
+                ctx.font = `bold ${fontSize}px Arial`;
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'right';
+                ctx.fillText(fechaStr, canvas.width - padRight, canvas.height - padBottom);
+
+                const stamped = canvas.toDataURL('image/jpeg', 0.9);
+                canvas.width = 0; canvas.height = 0;
+                img.src = '';
+                resolve(stamped);
+            } catch (e) {
+                resolve(dataUrl);
+            }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+    });
+}
+
 async function handleCameraPhoto(file) {
     if (!currentPreviewId || !db) return;
     if (!selectedFiles[currentPreviewId]) selectedFiles[currentPreviewId] = [];
@@ -1468,7 +1329,10 @@ async function handleCameraPhoto(file) {
     const tempSpinner = $(`<div class="image-preview-item text-center p-3"><div class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Cargando...</span></div></div>`);
     if (previewContainer) previewContainer.appendChild(tempSpinner[0]);
     try {
-        const base64Data = await compressImage(file, 0.88, 2000);
+        let base64Data = await compressImage(file, 0.88, 2000);
+        if (appConfig.estamparFechaFoto) {
+            base64Data = await estamparFechaHoraEnFoto(base64Data);
+        }
         const newId = await saveImageToDB(base64Data);
         selectedFiles[currentPreviewId].push(newId);
         tempSpinner.remove();
@@ -1530,6 +1394,7 @@ function openCameraModal() {
         updateFloatingButtonVisibility();
         removeTouchZoomEvents();
         $('#camera-loading-overlay').addClass('hidden');
+        restaurarScrollSiSinModales();
     });
 
     cameraModal.show();
@@ -1795,7 +1660,10 @@ async function aceptarFotoCapturada() {
     if (!targetPreviewId) return;
 
     try {
-        const base64Data = await compressImage(base64Captura, 0.92, 2400);
+        let base64Data = await compressImage(base64Captura, 0.92, 2400);
+        if (appConfig.estamparFechaFoto) {
+            base64Data = await estamparFechaHoraEnFoto(base64Data);
+        }
         const newId = await saveImageToDB(base64Data);
         if (!selectedFiles[targetPreviewId]) selectedFiles[targetPreviewId] = [];
         selectedFiles[targetPreviewId].push(newId);
@@ -2177,6 +2045,7 @@ function setupPhotoPreviewEvents() {
         currentPhotoPreview = null;
         $('body').removeClass('camera-active');
         updateFloatingButtonVisibility();
+        restaurarScrollSiSinModales();
     });
 }
 
@@ -2201,6 +2070,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         paginasDisponibles = [...PAGES_CONFIG];
         await generateAllPages();
         await checkForSavedSession();
+        aplicarPrefillProgramacionDesdeURL();
         inicializarAnotadorFoto();
         actualizarScoreEnVivo();
         await actualizarContadorPendientes();
@@ -2211,12 +2081,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     } catch (error) { console.error("Error en inicialización:", error); }
 
     if ($('#fecha-supervision').val() === '') {
-        const today = new Date();
-        const yyyy = today.getFullYear();
-        const mm = String(today.getMonth() + 1).padStart(2, '0');
-        const dd = String(today.getDate()).padStart(2, '0');
-        $('#fecha-supervision').val(`${yyyy}-${mm}-${dd}`);
+        $('#fecha-supervision').val(obtenerFechaHoyISO());
     }
+    validarPagina1();
 
     $('#btn-pag1-siguiente').on('click', async function() {
         if (!validarPagina('pagina-1')) { Swal.fire('Campos Incompletos', 'Debe seleccionar Fecha, Supervisor, Proyecto y Ubicación.', 'warning'); return; }
@@ -2338,11 +2205,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     $('#btn-sync-manager').on('click', function() { renderizarModalPendientes(); $('#modalSync').modal('show'); });
     $('#btn-config-manager').on('click', function() {
         $('#toggle-modo-sin-fotos').prop('checked', appConfig.modoSinFotos);
-        $('#toggle-fotos-por-pregunta').prop('checked', appConfig.fotosPorPregunta);
+        $('#toggle-estampar-fecha-foto').prop('checked', Boolean(appConfig.estamparFechaFoto));
         $('#modalConfig').modal('show');
     });
     $('#toggle-modo-sin-fotos').on('change', function() { toggleModoSinFotos($(this).is(':checked')); });
-    $('#toggle-fotos-por-pregunta').on('change', function() { toggleFotosPorPregunta($(this).is(':checked')); });
+    $('#toggle-estampar-fecha-foto').on('change', function() { toggleEstamparFechaFoto($(this).is(':checked')); });
 
     $(document).on('change', '#check-all-pendientes', function() { $('.check-pendiente').prop('checked', $(this).is(':checked')); actualizarBotonesSeleccion(); });
     $(document).on('change', '#check-all-sincronizados', function() { $('.check-sincronizado').prop('checked', $(this).is(':checked')); actualizarBotonesSeleccion(); });
@@ -2714,25 +2581,110 @@ async function renderFotosPreview(previewId) {
 }
 
 // =========================================================================
-// LOGO
+// LOGO & PRECONFIGURACIÓN DESDE PROGRAMACIÓN
 // =========================================================================
 
+function obtenerFechaHoyISO() {
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function aplicarPrefillProgramacionDesdeURL() {
+    try {
+        const params = new URLSearchParams(window.location.search);
+        const proyecto = (params.get('proyecto') || '').trim();
+        const ubicacion = (params.get('ubicacion') || '').trim();
+        const subUbicacion = (params.get('subUbicacion') || '').trim();
+        const supervisor = (params.get('supervisor') || '').trim();
+        if (!proyecto && !ubicacion && !subUbicacion && !supervisor) return;
+
+        // Fecha siempre actual
+        if ($fechaInput && $fechaInput.length) {
+            $fechaInput.val(obtenerFechaHoyISO());
+        }
+
+        if (supervisor && $selectSupervisor && $selectSupervisor.length) {
+            if ($selectSupervisor.find(`option[value="${supervisor.replace(/"/g, '\\"')}"]`).length === 0) {
+                $selectSupervisor.append(`<option value="${supervisor}">${supervisor}</option>`);
+            }
+            $selectSupervisor.val(supervisor);
+        }
+
+        if (proyecto && $selectProyecto && $selectProyecto.length) {
+            $selectProyecto.val(proyecto);
+            actualizarUbicaciones();
+            if (ubicacion && $selectUbicacion && $selectUbicacion.length) {
+                $selectUbicacion.val(ubicacion);
+            }
+            actualizarSubUbicaciones();
+            if (subUbicacion && $selectSubUbicacion && $selectSubUbicacion.length) {
+                $selectSubUbicacion.val(subUbicacion);
+            }
+        }
+
+        validarPagina1();
+        if (window.history && window.history.replaceState) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        Swal.fire({
+            icon: 'info',
+            title: 'Supervisión preconfigurada',
+            text: `${proyecto || ''}${ubicacion ? ' · ' + ubicacion : ''}${subUbicacion ? ' · ' + subUbicacion : ''}`,
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 2600
+        });
+    } catch (e) {
+        console.warn('No se pudo aplicar preconfiguración desde URL:', e);
+    }
+}
+
+let logoLoadPromise = null;
+
+function convertImageToLogoBase64(img) {
+    try {
+        if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        return canvas.toDataURL('image/png');
+    } catch (e) {
+        return null;
+    }
+}
+
 function loadLogoCache() {
-    const img = document.getElementById('logo-loader');
-    if (!img) { logoBase64_Cache = null; return; }
-    const convertLogo = () => {
-        try {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
-            const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0);
-            logoBase64_Cache = canvas.toDataURL('image/png');
-        } catch (e) { logoBase64_Cache = null; }
-    };
-    if (img.complete && img.naturalHeight !== 0) convertLogo();
-    else { img.onload = convertLogo; img.onerror = () => { logoBase64_Cache = null; }; }
+    if (logoBase64_Cache) return Promise.resolve(logoBase64_Cache);
+    if (logoLoadPromise) return logoLoadPromise;
+
+    logoLoadPromise = new Promise((resolve) => {
+        const domImg = document.getElementById('logo-loader');
+        if (domImg && domImg.complete && domImg.naturalHeight !== 0) {
+            logoBase64_Cache = convertImageToLogoBase64(domImg);
+            if (logoBase64_Cache) { resolve(logoBase64_Cache); return; }
+        }
+        const img = new Image();
+        img.onload = () => {
+            logoBase64_Cache = convertImageToLogoBase64(img);
+            resolve(logoBase64_Cache);
+        };
+        img.onerror = () => {
+            logoBase64_Cache = null;
+            resolve(null);
+        };
+        img.src = (domImg && domImg.getAttribute('src')) ? domImg.getAttribute('src') : '../../Imágenes/Icono.png';
+    });
+    return logoLoadPromise;
+}
+
+async function ensureLogoBase64() {
+    if (logoBase64_Cache) return logoBase64_Cache;
+    return await loadLogoCache();
 }
 
 // =========================================================================
@@ -2878,9 +2830,9 @@ const addSectionTitle = (doc, title, yPosRef, forceNewPage = false) => {
 async function addHeaderAndComments(doc, data, yPosRef, resumenCalidad = null) {
     const pageWidth = doc.internal.pageSize.width;
     const margin = 40;
-    const logoBase64 = logoBase64_Cache;
+    const logoBase64 = await ensureLogoBase64();
     let textX = margin;
-    const logoWidth = 30, logoHeight = 30, logoX = margin;
+    const logoWidth = 34, logoHeight = 34, logoX = margin;
     const startYText = yPosRef.y + 10;
     const lineHeight = 15;
     if (logoBase64) { try { doc.addImage(logoBase64, "PNG", logoX, yPosRef.y, logoWidth, logoHeight); textX = logoX + logoWidth + 10; } catch (e) {} }
@@ -3139,19 +3091,21 @@ function blobToBase64(blob) {
 // =========================================================================
 
 function updateFloatingButtonVisibility() {
-    if (appConfig.modoSinFotos || appConfig.fotosPorPregunta) { $('#btn-camara-flotante').hide(); return; }
-    const $activePage = $('.pagina.active');
-    const $visibleUploadArea = $activePage.find('.area-supervision').filter(':visible').find('.seccion-fotos .pb-evidencia-bloque, .seccion-fotos .file-upload');
-    if ($visibleUploadArea.length > 0) $('#btn-camara-flotante').fadeIn(); else $('#btn-camara-flotante').fadeOut();
+    $('#btn-camara-flotante').hide();
 }
 
 function showLoadingOverlay(message = "Por favor espera un momento...", subMessage = "") {
     const overlay = document.getElementById('overlay');
     const loadingMessage = document.getElementById('loadingMessage');
     if (loadingMessage) {
-        loadingMessage.querySelector('h4').textContent = message;
-        if (subMessage) { loadingMessage.querySelector('p').textContent = subMessage; loadingMessage.querySelector('p').style.display = 'block'; }
-        else loadingMessage.querySelector('p').style.display = 'none';
+        const h4 = loadingMessage.querySelector('h4');
+        const p = loadingMessage.querySelector('p');
+        if (h4) h4.textContent = "Por favor espera un momento...";
+        const detalle = subMessage || (message && message !== "Por favor espera un momento..." ? message : "");
+        if (p) {
+            if (detalle) { p.textContent = detalle; p.style.display = 'block'; }
+            else { p.textContent = ''; p.style.display = 'none'; }
+        }
     }
     overlay.style.display = 'flex';
 }
@@ -3990,7 +3944,7 @@ async function compartirEvidenciasReporteComoImagen(reporte, hallazgos, btnEl) {
 // =========================================================================
 
 const anotadorState = {
-    modal: null,
+    overlayEl: null,
     canvas: null,
     ctx: null,
     baseImg: null,
@@ -4004,28 +3958,56 @@ const anotadorState = {
     initialized: false
 };
 
+function restaurarScrollSiSinModales() {
+    const hayModalBootstrapAbierto = document.querySelector('.modal.show') !== null;
+    const hayAnotadorAbierto = document.getElementById('modalAnotarFoto')?.classList.contains('is-open') === true;
+    const hayVisorFotosAbierto = document.querySelector('.pb-photo-viewer.open, .pb-photo-viewer-overlay') !== null;
+    if (hayModalBootstrapAbierto || hayAnotadorAbierto || hayVisorFotosAbierto) return;
+
+    document.documentElement.classList.remove('camera-active-html', 'anotador-activo');
+    document.body.classList.remove('camera-active', 'anotador-activo', 'modal-open');
+    document.documentElement.style.overflow = '';
+    document.body.style.overflow = '';
+    document.body.style.paddingRight = '';
+    document.body.removeAttribute('data-bs-overflow');
+    document.body.removeAttribute('data-bs-padding-right');
+    document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
+}
+
+function cerrarAnotadorFoto() {
+    anotadorState.drawing = false;
+    anotadorState.currentStroke = null;
+    if (anotadorState.overlayEl) {
+        anotadorState.overlayEl.classList.remove('is-open');
+        anotadorState.overlayEl.setAttribute('aria-hidden', 'true');
+    }
+    document.documentElement.classList.remove('anotador-activo');
+    document.body.classList.remove('anotador-activo');
+    restaurarScrollSiSinModales();
+}
+
 function inicializarAnotadorFoto() {
     if (anotadorState.initialized) return;
-    const modalEl = document.getElementById('modalAnotarFoto');
+    const overlayEl = document.getElementById('modalAnotarFoto');
     const canvas = document.getElementById('anotar-canvas');
-    if (!modalEl || !canvas) return;
+    if (!overlayEl || !canvas) return;
 
-    anotadorState.modal = new bootstrap.Modal(modalEl);
+    anotadorState.overlayEl = overlayEl;
     anotadorState.canvas = canvas;
     anotadorState.ctx = canvas.getContext('2d');
     anotadorState.initialized = true;
 
-    modalEl.querySelectorAll('.anotador-tool-btn').forEach(btn => {
+    overlayEl.querySelectorAll('.anotador-tool-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            modalEl.querySelectorAll('.anotador-tool-btn').forEach(b => b.classList.remove('active'));
+            overlayEl.querySelectorAll('.anotador-tool-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             anotadorState.tool = btn.getAttribute('data-tool') || 'circle';
         });
     });
 
-    modalEl.querySelectorAll('.anotador-color-btn').forEach(btn => {
+    overlayEl.querySelectorAll('.anotador-color-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            modalEl.querySelectorAll('.anotador-color-btn').forEach(b => b.classList.remove('active'));
+            overlayEl.querySelectorAll('.anotador-color-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             anotadorState.color = btn.getAttribute('data-color') || '#ef4444';
         });
@@ -4045,8 +4027,8 @@ function inicializarAnotadorFoto() {
         const cb = anotadorState.onCancel;
         anotadorState.onSave = null;
         anotadorState.onCancel = null;
-        anotadorState.modal.hide();
-        if (typeof cb === 'function') setTimeout(cb, 150);
+        cerrarAnotadorFoto();
+        if (typeof cb === 'function') setTimeout(cb, 50);
     });
 
     document.getElementById('btn-anotar-guardar')?.addEventListener('click', () => {
@@ -4055,8 +4037,8 @@ function inicializarAnotadorFoto() {
         const cb = anotadorState.onSave;
         anotadorState.onSave = null;
         anotadorState.onCancel = null;
-        anotadorState.modal.hide();
-        if (typeof cb === 'function') setTimeout(() => cb(dataUrl), 120);
+        cerrarAnotadorFoto();
+        if (typeof cb === 'function') setTimeout(() => cb(dataUrl), 50);
     });
 
     const getCanvasPoint = (e) => {
@@ -4072,7 +4054,7 @@ function inicializarAnotadorFoto() {
     canvas.addEventListener('pointerdown', (e) => {
         if (!anotadorState.baseImg) return;
         e.preventDefault();
-        canvas.setPointerCapture(e.pointerId);
+        try { canvas.setPointerCapture(e.pointerId); } catch {}
         const pt = getCanvasPoint(e);
         anotadorState.drawing = true;
         const baseWidth = Math.max(4, Math.round(Math.min(canvas.width, canvas.height) * 0.009));
@@ -4096,7 +4078,12 @@ function inicializarAnotadorFoto() {
         redibujarAnotador();
     });
 
-    const finishStroke = () => {
+    const finishStroke = (e) => {
+        if (e && e.pointerId !== undefined) {
+            try {
+                if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+            } catch {}
+        }
         if (!anotadorState.drawing || !anotadorState.currentStroke) return;
         anotadorState.strokes.push(anotadorState.currentStroke);
         anotadorState.currentStroke = null;
@@ -4110,7 +4097,7 @@ function inicializarAnotadorFoto() {
 
 function abrirAnotadorFoto(base64, onSave, onCancel = null) {
     inicializarAnotadorFoto();
-    if (!anotadorState.modal || !anotadorState.canvas) return;
+    if (!anotadorState.overlayEl || !anotadorState.canvas) return;
     anotadorState.strokes = [];
     anotadorState.currentStroke = null;
     anotadorState.drawing = false;
@@ -4131,7 +4118,10 @@ function abrirAnotadorFoto(base64, onSave, onCancel = null) {
         anotadorState.canvas.height = h;
         anotadorState.baseImg = img;
         redibujarAnotador();
-        anotadorState.modal.show();
+        document.documentElement.classList.add('anotador-activo');
+        document.body.classList.add('anotador-activo');
+        anotadorState.overlayEl.classList.add('is-open');
+        anotadorState.overlayEl.setAttribute('aria-hidden', 'false');
     };
     img.onerror = () => {
         Swal.fire('Error', 'No se pudo cargar la imagen para marcar.', 'error');

@@ -180,7 +180,7 @@
             poblarSelectProyectosDashboard(proyectosIniciales);
 
             if (modoAdmin) {
-                const supsIniciales = window.SUPERVISION_AUTH
+                const supsIniciales = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
                     ? window.SUPERVISION_AUTH.getCachedSupervisores()
                     : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
                         ? window.SUPERVISION_CATALOGOS.SUPERVISORES

@@ -333,7 +333,9 @@ async function activarWorkspaceConSesion() {
 function refrescarSelectsSupervisores(listaPersonalizada) {
     const lista = Array.isArray(listaPersonalizada)
         ? listaPersonalizada
-        : (window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getCachedSupervisores() : SUPERVISORES_LIST);
+        : (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function'
+            ? window.SUPERVISION_AUTH.getCachedSupervisores()
+            : SUPERVISORES_LIST);
 
     const defs = [
         { id: 'loginSupervisorSelect', placeholder: 'Seleccionar supervisor...' },

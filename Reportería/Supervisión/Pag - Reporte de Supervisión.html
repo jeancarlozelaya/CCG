@@ -20,11 +20,23 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
+    <link rel="stylesheet" href="css/menu-supervision.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="../../js/endpoints.js"></script>
+    <script src="js/supervision-catalogos.js"></script>
+    <script src="js/supervision-auth.js"></script>
 </head>
 
 <body>
-    <div class="header">
-        Menú de Supervisión
+    <div class="header menu-sup-header">
+        <div class="menu-sup-spacer" aria-hidden="true"></div>
+        <div class="menu-sup-title">Menú de Supervisión</div>
+        <div class="menu-sup-session-wrap">
+            <button type="button" class="btn-sup-session" id="btnSupSession" onclick="manejarClickSesionMenu()">
+                <i class="fas fa-user-circle"></i>
+                <span id="btnSupSessionLabel">Iniciar sesión</span>
+            </button>
+        </div>
     </div>
     
     <div class="app-container">
@@ -71,6 +83,84 @@
     document.addEventListener('contextmenu', function(e) {
         e.preventDefault();
     });
+
+    function actualizarBotonSesionMenu() {
+        const btn = document.getElementById('btnSupSession');
+        const lbl = document.getElementById('btnSupSessionLabel');
+        if (!btn || !lbl || !window.SUPERVISION_AUTH) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        const icon = btn.querySelector('i');
+        if (sesion) {
+            btn.classList.add('logged-in');
+            lbl.textContent = sesion.role === 'admin' ? 'Admin' : sesion.supervisor.split(' ')[0];
+            btn.title = sesion.role === 'admin' ? 'Sesión activa: Administrador' : 'Sesión activa: ' + sesion.supervisor;
+            if (icon) icon.className = sesion.role === 'admin' ? 'fas fa-user-shield' : 'fas fa-user-check';
+        } else {
+            btn.classList.remove('logged-in');
+            lbl.textContent = 'Iniciar sesión';
+            btn.title = 'Iniciar sesión de supervisor';
+            if (icon) icon.className = 'fas fa-user-circle';
+        }
+    }
+
+    async function manejarClickSesionMenu() {
+        if (!window.SUPERVISION_AUTH) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        if (!sesion) {
+            await window.SUPERVISION_AUTH.abrirModalLogin({
+                onSuccess: (nueva) => {
+                    actualizarBotonSesionMenu();
+                    Swal.fire({
+                        icon: 'success',
+                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
+                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
+                    });
+                }
+            });
+            return;
+        }
+
+        const res = await Swal.fire({
+            title: sesion.role === 'admin' ? 'Administrador' : sesion.supervisor,
+            text: sesion.role === 'admin'
+                ? 'Tienes acceso completo al panel de programación y equipo.'
+                : 'Tu usuario se cargará automáticamente en el Reporte y en tu Programación.',
+            icon: 'info',
+            showDenyButton: sesion.role === 'supervisor',
+            showCancelButton: true,
+            confirmButtonText: 'Cambiar usuario',
+            denyButtonText: 'Cambiar contraseña',
+            cancelButtonText: 'Cerrar sesión',
+            confirmButtonColor: '#2563eb',
+            denyButtonColor: '#0f766e',
+            cancelButtonColor: '#dc2626'
+        });
+
+        if (res.isConfirmed) {
+            await window.SUPERVISION_AUTH.abrirModalLogin({
+                onSuccess: (nueva) => {
+                    actualizarBotonSesionMenu();
+                    Swal.fire({
+                        icon: 'success',
+                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Sesión cambiada a ' + nueva.supervisor,
+                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
+                    });
+                }
+            });
+        } else if (res.isDenied) {
+            await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+        } else if (res.dismiss === Swal.DismissReason.cancel) {
+            window.SUPERVISION_AUTH.clearSession();
+            actualizarBotonSesionMenu();
+            Swal.fire({
+                icon: 'info',
+                title: 'Sesión cerrada',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+            });
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', actualizarBotonSesionMenu);
 </script>
     
 </body>

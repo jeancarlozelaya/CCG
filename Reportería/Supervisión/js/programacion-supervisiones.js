@@ -4,15 +4,26 @@ const SUPERVISORES_LIST = CATALOGOS.SUPERVISORES || [];
 const UBICACIONES_POR_PROYECTO = (CATALOGOS.CONFIG_PROYECTOS && CATALOGOS.CONFIG_PROYECTOS.proyectos) || {};
 const SUB_UBICACIONES_CONFIG = CATALOGOS.CONFIG_SUB_UBICACIONES || {};
 
-const STORAGE_ADMIN_KEY = 'pibrisa_sup_admin_pwd';
-const STORAGE_PROY_PWDS = 'pibrisa_sup_proy_pwds';
+const MESES_ES = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+];
+const DIAS_SEMANA_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
-let modoAdmin = false;
-let adminPassword = '';
-let passwordsPorProyecto = {};
-let programacionActual = [];
-let proyectoConsultado = '';
+let sesionActual = null;
+let modoLoginInline = 'supervisor';
+let vistaActual = 'calendario';
+let programacionMes = [];
+let resumenEquipoMes = [];
+let mesActivo = new Date().getMonth() + 1;
+let anioActivo = new Date().getFullYear();
+let fechaSeleccionada = obtenerFechaHoyISO();
+let lunesSemanaActiva = obtenerLunesDeFecha(obtenerFechaHoyISO());
 let modalProgramacion = null;
+
+// =========================================================
+// UTILIDADES GENERALES Y FECHAS
+// =========================================================
 
 function showLoading(sub = '') {
     const ov = document.getElementById('overlay');
@@ -40,99 +51,152 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-function cargarEstadoAcceso() {
-    try {
-        const savedAdmin = sessionStorage.getItem(STORAGE_ADMIN_KEY);
-        if (savedAdmin) {
-            modoAdmin = true;
-            adminPassword = savedAdmin;
-        }
-        const savedMap = sessionStorage.getItem(STORAGE_PROY_PWDS);
-        if (savedMap) {
-            passwordsPorProyecto = JSON.parse(savedMap) || {};
-        }
-    } catch (e) {}
-    actualizarIndicadoresAcceso();
+function obtenerFechaHoyISO() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
 }
 
-function guardarPasswordsProyecto() {
-    try {
-        sessionStorage.setItem(STORAGE_PROY_PWDS, JSON.stringify(passwordsPorProyecto));
-    } catch (e) {}
+function parseISO(isoStr) {
+    const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
 }
 
-function actualizarIndicadoresAcceso() {
-    const indAdmin = document.getElementById('indicadorAdmin');
-    const indAcceso = document.getElementById('indicadorAcceso');
-    const toggle = document.getElementById('toggle-modo-admin');
-    const proy = document.getElementById('filtroProyecto')?.value || '';
+function dateAISO(dt) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
 
-    if (indAdmin) indAdmin.classList.toggle('visible', modoAdmin);
-    if (toggle) toggle.checked = modoAdmin;
-    if (indAcceso) {
-        const verificado = !modoAdmin && Boolean(proy && passwordsPorProyecto[proy]);
-        indAcceso.classList.toggle('visible', verificado);
+function sumarDiasISO(isoStr, dias) {
+    const dt = parseISO(isoStr) || new Date();
+    dt.setDate(dt.getDate() + dias);
+    return dateAISO(dt);
+}
+
+function obtenerLunesDeFecha(isoStr) {
+    const dt = parseISO(isoStr) || new Date();
+    const day = dt.getDay(); // 0=Dom, 1=Lun...
+    const diff = day === 0 ? -6 : (1 - day);
+    dt.setDate(dt.getDate() + diff);
+    return dateAISO(dt);
+}
+
+function formatearFechaLarga(isoStr) {
+    const dt = parseISO(isoStr);
+    if (!dt) return { diaSemana: '', texto: isoStr || '' };
+    const d = dt.getDate();
+    const m = MESES_ES[dt.getMonth()];
+    const y = dt.getFullYear();
+    return {
+        diaSemana: DIAS_SEMANA_ES[dt.getDay()],
+        texto: `${d} de ${m} de ${y}`
+    };
+}
+
+function formatearFechaCorta(isoStr) {
+    const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : (isoStr || '');
+}
+
+function parseMinutosHora(hhmm) {
+    const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return -1;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return -1;
+    return h * 60 + min;
+}
+
+function sumarMinutosHHMM(hhmm, agregar) {
+    const base = parseMinutosHora(hhmm);
+    if (base < 0) return '09:00';
+    const total = Math.min(23 * 60 + 59, base + agregar);
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function formatearHora12(hhmm) {
+    const mins = parseMinutosHora(hhmm);
+    if (mins < 0) return hhmm || '';
+    const h24 = Math.floor(mins / 60);
+    const mm = String(mins % 60).padStart(2, '0');
+    const suf = h24 >= 12 ? 'p.m.' : 'a.m.';
+    const h12 = h24 % 12 === 0 ? 12 : (h24 % 12);
+    return `${h12}:${mm} ${suf}`;
+}
+
+function resolverEstadoLocal(item) {
+    if (item.realizada || item.estado === 'Realizada') return 'Realizada';
+    const hoyIso = obtenerFechaHoyISO();
+    const f = String(item.fechaProgramada || '').trim();
+    if (!f) return 'Pendiente';
+    if (f < hoyIso) return 'Atrasada';
+    if (f === hoyIso) return 'Hoy';
+    return 'Pendiente';
+}
+
+function renderEstadoHtml(item) {
+    const est = resolverEstadoLocal(item);
+    if (est === 'Realizada') {
+        return `<span class="estado-prog estado-realizada"><i class="fas fa-check-circle"></i>Realizada</span>`;
     }
-}
-
-function getAuthPayload(proyecto) {
-    if (modoAdmin && adminPassword) {
-        return { password: adminPassword, adminPassword: adminPassword };
+    if (est === 'Hoy') {
+        return `<span class="estado-prog estado-hoy"><i class="fas fa-calendar-day"></i>Para hoy</span>`;
     }
-    const pwd = passwordsPorProyecto[proyecto] || '';
-    return { password: pwd, adminPassword: '' };
+    if (est === 'Atrasada') {
+        return `<span class="estado-prog estado-atrasada"><i class="fas fa-exclamation-circle"></i>Atrasada</span>`;
+    }
+    return `<span class="estado-prog estado-pendiente"><i class="far fa-clock"></i>Pendiente</span>`;
 }
 
-async function asegurarAccesoProyecto(proyecto) {
-    if (!proyecto) return false;
-    if (modoAdmin && adminPassword) return true;
-    if (passwordsPorProyecto[proyecto]) return true;
+// =========================================================
+// SESIÓN Y CONFIGURACIÓN
+// =========================================================
 
-    const { value: pwd, isConfirmed } = await Swal.fire({
-        title: `Acceso a ${proyecto}`,
-        text: 'Ingresa la contraseña del proyecto para consultar o programar supervisiones:',
-        input: 'password',
-        inputPlaceholder: 'Contraseña del proyecto',
-        showCancelButton: true,
-        confirmButtonText: 'Ingresar',
-        cancelButtonText: 'Cancelar',
-        confirmButtonColor: '#2563eb'
-    });
-    if (!isConfirmed || !pwd) return false;
+function seleccionarModoLogin(modo) {
+    modoLoginInline = modo === 'admin' ? 'admin' : 'supervisor';
+    document.getElementById('tabLoginSup')?.classList.toggle('active', modoLoginInline === 'supervisor');
+    document.getElementById('tabLoginAdmin')?.classList.toggle('active', modoLoginInline === 'admin');
+    const wrap = document.getElementById('wrapLoginSupSelect');
+    const sel = document.getElementById('loginSupervisorSelect');
+    if (wrap) wrap.style.display = modoLoginInline === 'admin' ? 'none' : 'block';
+    if (sel) sel.required = modoLoginInline !== 'admin';
+    document.getElementById('loginPasswordInput')?.focus();
+}
+
+async function enviarLoginInline(ev) {
+    ev.preventDefault();
+    const esAdmin = modoLoginInline === 'admin';
+    const supervisor = document.getElementById('loginSupervisorSelect').value;
+    const password = document.getElementById('loginPasswordInput').value;
+
+    if (!esAdmin && !supervisor) {
+        Swal.fire('Selecciona tu usuario', 'Elige tu nombre de supervisor para continuar.', 'warning');
+        return;
+    }
+    if (!password) {
+        Swal.fire('Contraseña requerida', 'Ingresa tu contraseña.', 'warning');
+        return;
+    }
 
     showLoading();
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'validarPassword',
-                proyecto: proyecto,
-                password: pwd
-            })
-        }).then(r => r.json());
+        sesionActual = await window.SUPERVISION_AUTH.iniciarSesionAPI({ supervisor, password, esAdmin });
         hideLoading();
-
-        if (resp.status === 'success' && resp.data && resp.data.valida) {
-            passwordsPorProyecto[proyecto] = pwd;
-            guardarPasswordsProyecto();
-            actualizarIndicadoresAcceso();
-            return true;
-        }
-        Swal.fire('Acceso denegado', 'Contraseña incorrecta para este proyecto.', 'error');
-        return false;
-    } catch (e) {
+        document.getElementById('loginPasswordInput').value = '';
+        await activarWorkspaceConSesion();
+    } catch (err) {
         hideLoading();
-        Swal.fire('Error', 'No se pudo validar el acceso con el servidor.', 'error');
-        return false;
+        Swal.fire('Acceso denegado', err.message || 'Credenciales incorrectas.', 'error');
     }
 }
 
-// =========================================================
-// MODAL CONFIGURACIÓN (MODO ADMINISTRADOR)
-// =========================================================
-
 function abrirConfig() {
-    document.getElementById('toggle-modo-admin').checked = modoAdmin;
+    actualizarModalConfig();
     document.getElementById('cfgModalBackdrop').classList.add('open');
     document.getElementById('cfgModalWrapper').classList.add('open');
 }
@@ -142,123 +206,146 @@ function cerrarConfig() {
     document.getElementById('cfgModalWrapper').classList.remove('open');
 }
 
-async function manejarToggleAdmin(activado) {
-    if (!activado) {
-        modoAdmin = false;
-        adminPassword = '';
-        try { sessionStorage.removeItem(STORAGE_ADMIN_KEY); } catch (e) {}
-        actualizarIndicadoresAcceso();
-        Swal.fire({
-            icon: 'info',
-            title: 'Modo Administrador desactivado',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
-        });
-        return;
-    }
+function actualizarModalConfig() {
+    const nombreEl = document.getElementById('cfgSessionNombre');
+    const descEl = document.getElementById('cfgSessionDesc');
+    const iconEl = document.getElementById('cfgSessionIcon');
+    const btnPwd = document.getElementById('btnCfgCambiarPwd');
+    const lblPwd = document.getElementById('lblCfgCambiarPwd');
+    const btnOut = document.getElementById('btnCfgCerrarSesion');
 
-    const { value: pwd, isConfirmed } = await Swal.fire({
-        title: 'Activar Modo Administrador',
-        input: 'password',
-        inputPlaceholder: 'Contraseña de administrador',
-        showCancelButton: true,
-        confirmButtonText: 'Activar',
-        cancelButtonText: 'Cancelar',
-        confirmButtonColor: '#2563eb'
-    });
-    if (!isConfirmed || !pwd) {
-        document.getElementById('toggle-modo-admin').checked = false;
-        return;
-    }
-
-    showLoading();
-    try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({ action: 'validarAdminPassword', password: pwd })
-        }).then(r => r.json());
-        hideLoading();
-
-        if (resp.status === 'success' && resp.data && resp.data.valida) {
-            modoAdmin = true;
-            adminPassword = pwd;
-            try { sessionStorage.setItem(STORAGE_ADMIN_KEY, pwd); } catch (e) {}
-            actualizarIndicadoresAcceso();
-            cerrarConfig();
-            Swal.fire({
-                icon: 'success',
-                title: 'Modo Administrador activado',
-                toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
-            });
-            return;
+    if (sesionActual) {
+        const esAdmin = sesionActual.role === 'admin';
+        if (nombreEl) nombreEl.textContent = esAdmin ? 'Administrador' : sesionActual.supervisor;
+        if (descEl) {
+            descEl.textContent = esAdmin
+                ? 'Acceso completo al equipo, cumplimiento, hallazgos y programación conjunta.'
+                : 'Solo tú y el administrador pueden ver y editar tu programación personal.';
         }
-        document.getElementById('toggle-modo-admin').checked = false;
-        Swal.fire('Contraseña incorrecta', 'La contraseña de administrador no es válida.', 'error');
-    } catch (e) {
-        hideLoading();
-        document.getElementById('toggle-modo-admin').checked = false;
-        Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
+        if (iconEl) iconEl.className = esAdmin ? 'fas fa-user-shield text-warning' : 'fas fa-user-check text-success';
+        if (btnPwd) btnPwd.style.display = 'block';
+        if (lblPwd) lblPwd.textContent = esAdmin ? 'Restablecer contraseña de supervisor' : 'Cambiar mi contraseña';
+        if (btnOut) btnOut.style.display = 'block';
+    } else {
+        if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
+        if (descEl) descEl.textContent = 'Inicia sesión como supervisor o administrador para gestionar la programación.';
+        if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
+        if (btnPwd) btnPwd.style.display = 'none';
+        if (btnOut) btnOut.style.display = 'none';
     }
 }
 
+async function abrirCambioPasswordDesdeConfig(supervisorObjetivo = '') {
+    cerrarConfig();
+    if (!sesionActual) return;
+    await window.SUPERVISION_AUTH.abrirModalCambiarPassword({ supervisorObjetivo });
+}
+
+async function cambiarUsuarioDesdeConfig() {
+    cerrarConfig();
+    const nueva = await window.SUPERVISION_AUTH.abrirModalLogin();
+    if (nueva) {
+        sesionActual = nueva;
+        await activarWorkspaceConSesion();
+    }
+}
+
+function cerrarSesionDesdeConfig() {
+    cerrarConfig();
+    window.SUPERVISION_AUTH.clearSession();
+    sesionActual = null;
+    programacionMes = [];
+    resumenEquipoMes = [];
+    mostrarVistaLogin();
+}
+
+function mostrarVistaLogin() {
+    document.getElementById('vistaWorkspace').style.display = 'none';
+    document.getElementById('vistaLogin').style.display = 'flex';
+    actualizarModalConfig();
+}
+
+async function activarWorkspaceConSesion() {
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    document.getElementById('vistaLogin').style.display = 'none';
+    document.getElementById('vistaWorkspace').style.display = 'block';
+
+    document.getElementById('wrapFiltroSupervisor').style.display = esAdmin ? 'block' : 'none';
+    document.getElementById('btnVistaEquipo').style.display = esAdmin ? 'inline-flex' : 'none';
+    document.getElementById('lblBtnPwdTop').textContent = esAdmin ? 'Contraseñas' : 'Cambiar contraseña';
+
+    document.getElementById('tituloAgenda').textContent = esAdmin
+        ? 'Panel de Programación del Equipo'
+        : `Agenda de ${sesionActual.supervisor}`;
+    document.getElementById('subtituloAgenda').textContent = esAdmin
+        ? 'Administrador · Vista conjunta de programación, cumplimiento y hallazgos'
+        : 'Supervisor · Plan por día y hora sin traslapes';
+
+    if (!esAdmin && vistaActual === 'equipo') {
+        vistaActual = 'calendario';
+    }
+
+    actualizarModalConfig();
+    sincronizarBotonesVista();
+    await cargarAgendaMes();
+}
+
 // =========================================================
-// INICIALIZACIÓN DE CATÁLOGOS (IDÉNTICOS A REPORTE DE SUPERVISIÓN)
+// CATÁLOGOS Y FILTROS
 // =========================================================
 
-function inicializarFiltros() {
-    const selProy = document.getElementById('filtroProyecto');
-    const selMpProy = document.getElementById('mpProyecto');
+function inicializarCatalogosYFiltros() {
     const proyectos = Object.keys(UBICACIONES_POR_PROYECTO);
 
-    selProy.innerHTML = '';
-    selMpProy.innerHTML = '<option value="">Seleccionar Proyecto...</option>';
-    proyectos.forEach(p => {
-        const opt1 = document.createElement('option');
-        opt1.value = p;
-        opt1.textContent = p;
-        selProy.appendChild(opt1);
-
-        const opt2 = document.createElement('option');
-        opt2.value = p;
-        opt2.textContent = p;
-        selMpProy.appendChild(opt2);
-    });
-
-    const selColFiltro = document.getElementById('filtroColaborador');
+    const selLoginSup = document.getElementById('loginSupervisorSelect');
+    const selFiltroSup = document.getElementById('filtroSupervisor');
     const selMpCol = document.getElementById('mpColaborador');
-    selColFiltro.innerHTML = '<option value="">Todos los colaboradores</option>';
-    selMpCol.innerHTML = '<option value="">Seleccionar Colaborador...</option>';
-    SUPERVISORES_LIST.forEach(sup => {
-        const optF = document.createElement('option');
-        optF.value = sup;
-        optF.textContent = sup;
-        selColFiltro.appendChild(optF);
 
-        const optM = document.createElement('option');
-        optM.value = sup;
-        optM.textContent = sup;
-        selMpCol.appendChild(optM);
+    selLoginSup.innerHTML = '<option value="">Seleccionar supervisor...</option>';
+    selFiltroSup.innerHTML = '<option value="">Todos los supervisores</option>';
+    selMpCol.innerHTML = '<option value="">Seleccionar Colaborador...</option>';
+
+    SUPERVISORES_LIST.forEach(sup => {
+        [selLoginSup, selFiltroSup, selMpCol].forEach(sel => {
+            const opt = document.createElement('option');
+            opt.value = sup;
+            opt.textContent = sup;
+            sel.appendChild(opt);
+        });
     });
 
-    const meses = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
-    const hoy = new Date();
+    const selFiltroProy = document.getElementById('filtroProyecto');
+    const selMpProy = document.getElementById('mpProyecto');
+    selFiltroProy.innerHTML = '<option value="">Todos los proyectos</option>';
+    selMpProy.innerHTML = '<option value="">Seleccionar Proyecto...</option>';
+
+    proyectos.forEach(p => {
+        [selFiltroProy, selMpProy].forEach(sel => {
+            const opt = document.createElement('option');
+            opt.value = p;
+            opt.textContent = p;
+            sel.appendChild(opt);
+        });
+    });
+
     const selMes = document.getElementById('filtroMes');
     selMes.innerHTML = '';
-    meses.forEach((m, idx) => {
+    MESES_ES.forEach((m, idx) => {
         const opt = document.createElement('option');
         opt.value = String(idx + 1);
         opt.textContent = m;
-        if (idx === hoy.getMonth()) opt.selected = true;
+        if (idx + 1 === mesActivo) opt.selected = true;
         selMes.appendChild(opt);
     });
 
     const selAnio = document.getElementById('filtroAnio');
     selAnio.innerHTML = '';
-    const anioActual = hoy.getFullYear();
-    for (let y = anioActual + 1; y >= 2024; y--) {
+    const anioHoy = new Date().getFullYear();
+    for (let y = anioHoy + 1; y >= 2024; y--) {
         const opt = document.createElement('option');
         opt.value = String(y);
         opt.textContent = String(y);
-        if (y === anioActual) opt.selected = true;
+        if (y === anioActivo) opt.selected = true;
         selAnio.appendChild(opt);
     }
 }
@@ -326,75 +413,57 @@ function actualizarSubUbicacionesModal(subPreseleccionada = '') {
     selSub.required = true;
 }
 
-function obtenerFechaHoyISO() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-}
-
-function formatearFechaProgramada(isoStr) {
-    const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (!m) return { fecha: isoStr || 'Sin fecha', diaSemana: '' };
-    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
-    const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-    return {
-        fecha: `${m[3]}/${m[2]}/${m[1]}`,
-        diaSemana: dias[dt.getDay()] || ''
-    };
-}
-
-function resolverEstadoLocal(item) {
-    if (item.realizada || item.estado === 'Realizada') return 'Realizada';
-    const hoyIso = obtenerFechaHoyISO();
-    const f = String(item.fechaProgramada || '').trim();
-    if (!f) return 'Pendiente';
-    if (f < hoyIso) return 'Atrasada';
-    if (f === hoyIso) return 'Hoy';
-    return 'Pendiente';
-}
-
 // =========================================================
-// CONSULTA Y RENDERIZADO
+// CARGA DE DATOS DESDE SERVIDOR
 // =========================================================
 
-async function consultarProgramacion(solicitarAuth = true) {
-    const proyecto = document.getElementById('filtroProyecto').value;
-    const mes = document.getElementById('filtroMes').value;
-    const anio = document.getElementById('filtroAnio').value;
-    if (!proyecto) return;
-
-    if (solicitarAuth) {
-        const ok = await asegurarAccesoProyecto(proyecto);
-        if (!ok) return;
+async function cargarAgendaMes() {
+    if (!sesionActual || !sesionActual.token) {
+        mostrarVistaLogin();
+        return;
     }
+    mesActivo = Number(document.getElementById('filtroMes').value) || mesActivo;
+    anioActivo = Number(document.getElementById('filtroAnio').value) || anioActivo;
 
     showLoading();
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
-                action: 'obtenerProgramacion',
-                proyecto: proyecto,
-                mes: Number(mes),
-                anio: Number(anio),
-                ...getAuthPayload(proyecto)
+                action: 'obtenerAgendaSupervisor',
+                sessionToken: sesionActual.token,
+                mes: mesActivo,
+                anio: anioActivo
             })
         }).then(r => r.json());
         hideLoading();
 
         if (resp.status !== 'success') {
-            Swal.fire('Error', resp.message || 'No se pudo cargar la programación.', 'error');
+            const msg = String(resp.message || 'No se pudo cargar la agenda.');
+            if (msg.toLowerCase().includes('sesión') || msg.toLowerCase().includes('autorizada')) {
+                window.SUPERVISION_AUTH.clearSession();
+                sesionActual = null;
+                mostrarVistaLogin();
+            }
+            Swal.fire('Aviso', msg, 'warning');
             return;
         }
 
-        proyectoConsultado = proyecto;
-        programacionActual = (resp.data && Array.isArray(resp.data.programacion)) ? resp.data.programacion : [];
-        document.getElementById('programacionContent').style.display = 'block';
-        document.getElementById('tituloProyectoActivo').textContent = proyecto;
-        actualizarIndicadoresAcceso();
-        renderizarProgramacion();
+        const data = resp.data || {};
+        programacionMes = Array.isArray(data.programacion) ? data.programacion : [];
+        resumenEquipoMes = Array.isArray(data.resumenPorSupervisor) ? data.resumenPorSupervisor : [];
+
+        // Ajustar fecha seleccionada si no pertenece al mes cargado
+        const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
+        const hoyIso = obtenerFechaHoyISO();
+        if (!fechaSeleccionada.startsWith(prefijoMes)) {
+            fechaSeleccionada = hoyIso.startsWith(prefijoMes) ? hoyIso : `${prefijoMes}-01`;
+        }
+        if (!lunesSemanaActiva.startsWith(prefijoMes) && !sumarDiasISO(lunesSemanaActiva, 6).startsWith(prefijoMes)) {
+            lunesSemanaActiva = obtenerLunesDeFecha(fechaSeleccionada);
+        }
+
+        renderizarTodo();
     } catch (e) {
         hideLoading();
         console.error(e);
@@ -402,121 +471,553 @@ async function consultarProgramacion(solicitarAuth = true) {
     }
 }
 
-function renderizarProgramacion() {
-    const filtroCol = document.getElementById('filtroColaborador').value;
-    const filtradas = programacionActual
-        .filter(p => !filtroCol || p.colaborador === filtroCol)
-        .slice()
-        .sort((a, b) => String(a.fechaProgramada || '').localeCompare(String(b.fechaProgramada || '')));
+function getItemsFiltrados() {
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : '';
+    const proyFiltro = document.getElementById('filtroProyecto')?.value || '';
+
+    return programacionMes.filter(it => {
+        if (supFiltro && it.colaborador !== supFiltro) return false;
+        if (proyFiltro && it.proyecto !== proyFiltro) return false;
+        return true;
+    }).sort((a, b) => {
+        const cmp = String(a.fechaProgramada || '').localeCompare(String(b.fechaProgramada || ''));
+        if (cmp !== 0) return cmp;
+        return String(a.horaInicio || '').localeCompare(String(b.horaInicio || ''));
+    });
+}
+
+// =========================================================
+// RENDERIZADO GENERAL, KPIs Y VISTAS
+// =========================================================
+
+function renderizarTodo() {
+    renderizarKPIs();
+    renderizarCalendario();
+    renderizarDetalleDia();
+    renderizarPlanSemanal();
+    if (sesionActual && sesionActual.role === 'admin') {
+        renderizarTablaEquipo();
+    }
+}
+
+function renderizarKPIs() {
+    const items = getItemsFiltrados();
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : (sesionActual ? sesionActual.supervisor : '');
 
     let realizadas = 0;
     let pendientes = 0;
     let atrasadas = 0;
-    filtradas.forEach(item => {
-        const est = resolverEstadoLocal(item);
+    items.forEach(it => {
+        const est = resolverEstadoLocal(it);
         if (est === 'Realizada') realizadas++;
         else if (est === 'Atrasada') atrasadas++;
         else pendientes++;
     });
 
-    document.getElementById('kpiTotal').textContent = String(filtradas.length);
+    const total = items.length;
+    const pct = total > 0 ? Math.round((realizadas / total) * 100) : 0;
+
+    // Reportes reales y hallazgos desde resumenEquipoMes
+    const filasResumen = resumenEquipoMes.filter(r => !supFiltro || r.supervisor === supFiltro);
+    const totalReportes = filasResumen.reduce((acc, r) => acc + (Number(r.totalReportesMes) || 0), 0);
+    const halAbiertos = filasResumen.reduce((acc, r) => acc + (Number(r.hallazgosAbiertos) || 0) + (Number(r.hallazgosEnProceso) || 0), 0);
+    const halCerrados = filasResumen.reduce((acc, r) => acc + (Number(r.hallazgosCerrados) || 0), 0);
+    const halTotal = halAbiertos + halCerrados;
+
+    document.getElementById('kpiTotal').textContent = String(total);
+    document.getElementById('kpiTotalSub').textContent = `${MESES_ES[mesActivo - 1]} ${anioActivo}`;
+
     document.getElementById('kpiRealizadas').textContent = String(realizadas);
-    document.getElementById('kpiPendientes').textContent = String(pendientes);
-    document.getElementById('kpiAtrasadas').textContent = String(atrasadas);
+    document.getElementById('kpiRealizadasSub').textContent = `${totalReportes} reporte${totalReportes === 1 ? '' : 's'} enviado${totalReportes === 1 ? '' : 's'} en el mes`;
 
-    const tbody = document.getElementById('programacionCuerpo');
-    const vacia = document.getElementById('programacionVacia');
-    tbody.innerHTML = '';
+    const elCumpl = document.getElementById('kpiCumplimiento');
+    elCumpl.textContent = `${pct}%`;
+    elCumpl.className = 'kpi-value ' + (total === 0 ? '' : (pct >= 85 ? 'kpi-ok' : (pct >= 55 ? 'kpi-warn' : 'kpi-danger')));
+    document.getElementById('kpiCumplimientoSub').textContent = `${pendientes} pendiente${pendientes === 1 ? '' : 's'} · ${atrasadas} atrasada${atrasadas === 1 ? '' : 's'}`;
 
-    if (filtradas.length === 0) {
-        vacia.style.display = 'block';
-        return;
-    }
-    vacia.style.display = 'none';
+    const elHal = document.getElementById('kpiHallazgos');
+    elHal.textContent = String(halTotal);
+    elHal.className = 'kpi-value ' + (halAbiertos > 0 ? 'kpi-warn' : 'kpi-ok');
+    document.getElementById('kpiHallazgosSub').textContent = `${halAbiertos} abierto${halAbiertos === 1 ? '' : 's'} · ${halCerrados} cerrado${halCerrados === 1 ? '' : 's'}`;
+}
 
-    filtradas.forEach(item => {
-        const idEsc = escapeHtml(item.id);
-        const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
-        const fInfo = formatearFechaProgramada(item.fechaProgramada);
-        const est = resolverEstadoLocal(item);
+function cambiarVista(vista) {
+    if (vista === 'equipo' && (!sesionActual || sesionActual.role !== 'admin')) return;
+    vistaActual = vista;
+    sincronizarBotonesVista();
+}
 
-        let estadoHtml = '';
-        if (est === 'Realizada') {
-            estadoHtml = `<div class="estado-prog estado-realizada"><i class="fas fa-check-circle"></i>Realizada</div>` +
-                (item.fechaRealizacion ? `<div class="small text-muted num-tabular">El ${escapeHtml(item.fechaRealizacion)}</div>` : '');
-        } else if (est === 'Hoy') {
-            estadoHtml = `<div class="estado-prog estado-hoy"><i class="fas fa-calendar-day"></i>Para hoy</div>`;
-        } else if (est === 'Atrasada') {
-            estadoHtml = `<div class="estado-prog estado-atrasada"><i class="fas fa-exclamation-circle"></i>Atrasada</div>`;
-        } else {
-            estadoHtml = `<div class="estado-prog estado-pendiente"><i class="far fa-clock"></i>Pendiente</div>`;
-        }
+function sincronizarBotonesVista() {
+    document.getElementById('btnVistaCalendario')?.classList.toggle('active', vistaActual === 'calendario');
+    document.getElementById('btnVistaSemanal')?.classList.toggle('active', vistaActual === 'semanal');
+    document.getElementById('btnVistaEquipo')?.classList.toggle('active', vistaActual === 'equipo');
 
-        const tr = document.createElement('tr');
-        tr.innerHTML = `
-            <td>
-                <div class="fecha-prog-dia">${escapeHtml(fInfo.fecha)}</div>
-                ${fInfo.diaSemana ? `<div class="fecha-prog-semana">${escapeHtml(fInfo.diaSemana)}</div>` : ''}
-            </td>
-            <td>
-                <div class="fw-semibold"><i class="far fa-user me-1 text-primary"></i>${escapeHtml(item.colaborador || 'Sin asignar')}</div>
-            </td>
-            <td>
-                <div class="fw-semibold">${escapeHtml(item.proyecto || proyectoConsultado)}</div>
-                <div class="small text-muted">${escapeHtml(ubicTexto)}</div>
-                ${item.notas ? `<div class="small text-muted mt-1"><i class="far fa-sticky-note me-1"></i>${escapeHtml(item.notas)}</div>` : ''}
-            </td>
-            <td>${estadoHtml}</td>
-            <td class="text-center">
-                <div class="d-inline-flex align-items-center gap-1">
-                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')" title="Iniciar supervisión con estos datos">
-                        <i class="fas fa-play me-1"></i>Iniciar
-                    </button>
-                    <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
-                        <i class="fas fa-pen"></i>
-                    </button>
-                    <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
-                        <i class="fas fa-trash-alt"></i>
-                    </button>
-                </div>
-            </td>
-        `;
-        tbody.appendChild(tr);
-    });
+    document.getElementById('panelCalendario').style.display = vistaActual === 'calendario' ? 'grid' : 'none';
+    document.getElementById('panelSemanal').style.display = vistaActual === 'semanal' ? 'block' : 'none';
+    document.getElementById('panelEquipo').style.display = vistaActual === 'equipo' ? 'block' : 'none';
 }
 
 // =========================================================
-// CREAR / EDITAR / ELIMINAR / INICIAR
+// VISTA 1: CALENDARIO MENSUAL + DETALLE DEL DÍA
 // =========================================================
 
-function abrirModalProgramacion(id = '') {
-    const item = id ? programacionActual.find(p => p.id === id) : null;
+function renderizarCalendario() {
+    const grid = document.getElementById('calendarioGrid');
+    const titulo = document.getElementById('calTituloMes');
+    if (!grid) return;
+    if (titulo) titulo.textContent = `${MESES_ES[mesActivo - 1]} ${anioActivo}`;
+
+    const items = getItemsFiltrados();
+    const porFecha = {};
+    items.forEach(it => {
+        if (!porFecha[it.fechaProgramada]) porFecha[it.fechaProgramada] = [];
+        porFecha[it.fechaProgramada].push(it);
+    });
+
+    const primerDia = new Date(anioActivo, mesActivo - 1, 1, 12, 0, 0);
+    const diasEnMes = new Date(anioActivo, mesActivo, 0, 12, 0, 0).getDate();
+    // Lunes = 0 .. Domingo = 6
+    const offsetInicio = (primerDia.getDay() + 6) % 7;
+    const totalCeldas = Math.ceil((offsetInicio + diasEnMes) / 7) * 7;
+    const hoyIso = obtenerFechaHoyISO();
+
+    grid.innerHTML = '';
+
+    for (let idx = 0; idx < totalCeldas; idx++) {
+        const diaNum = idx - offsetInicio + 1;
+        if (diaNum < 1 || diaNum > diasEnMes) {
+            const vacia = document.createElement('div');
+            vacia.className = 'cal-cell outside';
+            vacia.setAttribute('aria-hidden', 'true');
+            grid.appendChild(vacia);
+            continue;
+        }
+
+        const iso = `${anioActivo}-${String(mesActivo).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`;
+        const eventos = porFecha[iso] || [];
+        const tieneEventos = eventos.length > 0;
+
+        let countCls = 'st-plan';
+        if (tieneEventos) {
+            const hayAtrasada = eventos.some(e => resolverEstadoLocal(e) === 'Atrasada');
+            const todasHechas = eventos.every(e => resolverEstadoLocal(e) === 'Realizada');
+            if (hayAtrasada) countCls = 'st-late';
+            else if (todasHechas) countCls = 'st-ok';
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cal-cell' +
+            (iso === hoyIso ? ' is-today' : '') +
+            (iso === fechaSeleccionada ? ' is-selected' : '') +
+            (tieneEventos ? ' has-events' : '');
+        btn.onclick = () => seleccionarDiaCalendario(iso);
+
+        let previewsHtml = '';
+        if (tieneEventos) {
+            const topDos = eventos.slice(0, 2).map(ev => {
+                const proy = escapeHtml(ev.proyecto || '');
+                const hora = escapeHtml(ev.horaInicio || '');
+                return `<div class="cal-preview-line"><strong>${hora}</strong> ${proy}</div>`;
+            }).join('');
+            const extra = eventos.length > 2 ? `<div class="cal-more">+${eventos.length - 2} más</div>` : '';
+            previewsHtml = `<div class="cal-previews">${topDos}${extra}</div>`;
+        }
+
+        btn.innerHTML = `
+            <div class="cal-cell-top">
+                <span class="cal-day-num">${diaNum}</span>
+                ${tieneEventos ? `<span class="cal-count ${countCls}" title="${eventos.length} supervisión(es)">${eventos.length}</span>` : ''}
+            </div>
+            ${previewsHtml}
+        `;
+        grid.appendChild(btn);
+    }
+}
+
+function seleccionarDiaCalendario(iso) {
+    fechaSeleccionada = iso;
+    lunesSemanaActiva = obtenerLunesDeFecha(iso);
+    renderizarCalendario();
+    renderizarDetalleDia();
+    renderizarPlanSemanal();
+}
+
+function moverMes(delta) {
+    let m = mesActivo + delta;
+    let y = anioActivo;
+    if (m < 1) { m = 12; y--; }
+    if (m > 12) { m = 1; y++; }
+
+    const selAnio = document.getElementById('filtroAnio');
+    if (selAnio && !Array.from(selAnio.options).some(o => o.value === String(y))) {
+        const opt = document.createElement('option');
+        opt.value = String(y);
+        opt.textContent = String(y);
+        selAnio.appendChild(opt);
+    }
+    mesActivo = m;
+    anioActivo = y;
+    document.getElementById('filtroMes').value = String(mesActivo);
+    document.getElementById('filtroAnio').value = String(anioActivo);
+    cargarAgendaMes();
+}
+
+function irAHoy() {
+    const hoy = new Date();
+    const hoyIso = obtenerFechaHoyISO();
+    fechaSeleccionada = hoyIso;
+    lunesSemanaActiva = obtenerLunesDeFecha(hoyIso);
+    const cambioMes = (hoy.getMonth() + 1 !== mesActivo) || (hoy.getFullYear() !== anioActivo);
+    mesActivo = hoy.getMonth() + 1;
+    anioActivo = hoy.getFullYear();
+    document.getElementById('filtroMes').value = String(mesActivo);
+    document.getElementById('filtroAnio').value = String(anioActivo);
+    if (cambioMes) cargarAgendaMes();
+    else renderizarTodo();
+}
+
+function renderizarDetalleDia() {
+    const info = formatearFechaLarga(fechaSeleccionada);
+    document.getElementById('diaDetalleSemana').textContent = info.diaSemana || 'Agenda del día';
+    document.getElementById('diaDetalleTitulo').textContent = info.texto || fechaSeleccionada;
+
+    const lista = document.getElementById('diaDetalleLista');
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+    const eventos = getItemsFiltrados().filter(it => it.fechaProgramada === fechaSeleccionada);
+
+    if (eventos.length === 0) {
+        lista.innerHTML = `
+            <div class="empty-state">
+                <i class="far fa-calendar empty-icon"></i>
+                <div class="fw-semibold mb-1">Sin supervisiones para este día</div>
+                <div class="small mb-3">Puedes agendar una supervisión con hora específica en esta fecha.</div>
+                <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(fechaSeleccionada)}')">
+                    <i class="fas fa-plus me-1"></i>Agendar en esta fecha
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    lista.innerHTML = eventos.map(item => {
+        const idEsc = escapeHtml(item.id);
+        const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
+        const rangoHora = `${formatearHora12(item.horaInicio)} – ${formatearHora12(item.horaFin)}`;
+        return `
+            <div class="agenda-item">
+                <div class="agenda-item-top">
+                    <span class="agenda-time"><i class="far fa-clock me-1"></i>${escapeHtml(rangoHora)}</span>
+                    ${renderEstadoHtml(item)}
+                </div>
+                <div class="agenda-title">${escapeHtml(item.proyecto)}</div>
+                <div class="agenda-sub">${escapeHtml(ubicTexto)}</div>
+                ${esAdmin ? `<div class="agenda-sub"><i class="far fa-user me-1"></i>${escapeHtml(item.colaborador)}</div>` : ''}
+                ${item.notas ? `<div class="agenda-sub"><i class="far fa-sticky-note me-1"></i>${escapeHtml(item.notas)}</div>` : ''}
+                ${item.fechaRealizacion ? `<div class="agenda-sub">Completada el ${escapeHtml(item.fechaRealizacion)}</div>` : ''}
+                <div class="agenda-actions">
+                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                        <i class="fas fa-play me-1"></i>Iniciar
+                    </button>
+                    <div class="d-inline-flex gap-1">
+                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// =========================================================
+// VISTA 2: PLAN SEMANAL (LUNES A DOMINGO)
+// =========================================================
+
+function moverSemana(deltaSemanas) {
+    lunesSemanaActiva = sumarDiasISO(lunesSemanaActiva, deltaSemanas * 7);
+    const dt = parseISO(lunesSemanaActiva);
+    if (dt && ((dt.getMonth() + 1) !== mesActivo || dt.getFullYear() !== anioActivo)) {
+        mesActivo = dt.getMonth() + 1;
+        anioActivo = dt.getFullYear();
+        fechaSeleccionada = lunesSemanaActiva;
+        document.getElementById('filtroMes').value = String(mesActivo);
+        document.getElementById('filtroAnio').value = String(anioActivo);
+        cargarAgendaMes();
+        return;
+    }
+    renderizarPlanSemanal();
+}
+
+function irASemanaActual() {
+    const hoyIso = obtenerFechaHoyISO();
+    lunesSemanaActiva = obtenerLunesDeFecha(hoyIso);
+    fechaSeleccionada = hoyIso;
+    irAHoy();
+}
+
+function renderizarPlanSemanal() {
+    const cont = document.getElementById('planSemanalGrid');
+    if (!cont) return;
+
+    const domingoIso = sumarDiasISO(lunesSemanaActiva, 6);
+    const tituloSem = document.getElementById('tituloSemana');
+    if (tituloSem) {
+        tituloSem.textContent = `Semana del ${formatearFechaCorta(lunesSemanaActiva)} al ${formatearFechaCorta(domingoIso)}`;
+    }
+
+    const items = getItemsFiltrados();
+    const hoyIso = obtenerFechaHoyISO();
+    const esAdmin = sesionActual && sesionActual.role === 'admin';
+
+    let html = '';
+    for (let i = 0; i < 7; i++) {
+        const diaIso = sumarDiasISO(lunesSemanaActiva, i);
+        const fInfo = formatearFechaLarga(diaIso);
+        const delDia = items.filter(it => it.fechaProgramada === diaIso);
+
+        const slotsHtml = delDia.length === 0
+            ? `<div class="small text-muted">Sin supervisiones agendadas.</div>`
+            : delDia.map(item => {
+                const idEsc = escapeHtml(item.id);
+                const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General';
+                const rango = `${item.horaInicio} – ${item.horaFin}`;
+                return `
+                    <div class="week-slot-card">
+                        <div class="agenda-time">${escapeHtml(rango)}</div>
+                        <div>
+                            <div class="agenda-title">${escapeHtml(item.proyecto)} <span class="fw-normal text-muted">· ${escapeHtml(ubicTexto)}</span></div>
+                            <div class="agenda-sub">
+                                ${esAdmin ? `${escapeHtml(item.colaborador)}${item.notas ? ' · ' : ''}` : ''}${escapeHtml(item.notas || '')}
+                            </div>
+                        </div>
+                        <div>${renderEstadoHtml(item)}</div>
+                        <div class="d-inline-flex align-items-center gap-1">
+                            <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                                <i class="fas fa-play me-1"></i>Iniciar
+                            </button>
+                            <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
+                                <i class="fas fa-pen"></i>
+                            </button>
+                            <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
+                                <i class="fas fa-trash-alt"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+        html += `
+            <div class="week-day-row ${diaIso === hoyIso ? 'is-today' : ''}">
+                <div class="week-day-head">
+                    <div>
+                        <span class="week-day-label">${escapeHtml(fInfo.diaSemana)} · ${escapeHtml(formatearFechaCorta(diaIso))}</span>
+                        <span class="week-day-count">${delDia.length} ${delDia.length === 1 ? 'supervisión' : 'supervisiones'}</span>
+                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(diaIso)}')">
+                        <i class="fas fa-plus me-1"></i>Agregar
+                    </button>
+                </div>
+                <div class="week-slots">${slotsHtml}</div>
+            </div>
+        `;
+    }
+
+    cont.innerHTML = html;
+}
+
+// =========================================================
+// VISTA 3: RESUMEN DEL EQUIPO (SOLO ADMINISTRADOR)
+// =========================================================
+
+function renderizarTablaEquipo() {
+    const tbody = document.getElementById('equipoCuerpo');
+    if (!tbody) return;
+
+    tbody.innerHTML = resumenEquipoMes.map(row => {
+        const supEsc = escapeHtml(row.supervisor);
+        const pct = Math.min(100, Number(row.cumplimientoPct) || 0);
+        const barCls = pct >= 85 ? 'ok' : (pct >= 55 ? 'warn' : 'low');
+        const promTexto = row.puntajePromedio !== null && row.puntajePromedio !== undefined
+            ? `${row.puntajePromedio}%`
+            : '—';
+        const halAbiertos = (Number(row.hallazgosAbiertos) || 0) + (Number(row.hallazgosEnProceso) || 0);
+        const halCerrados = Number(row.hallazgosCerrados) || 0;
+
+        return `
+            <tr>
+                <td class="fw-semibold">${supEsc}</td>
+                <td class="text-end num-tabular fw-semibold">${row.programadas || 0}</td>
+                <td class="text-end num-tabular">
+                    <strong>${row.realizadasProgramadas || 0}</strong>
+                    <span class="text-muted small"> / ${row.totalReportesMes || 0} total</span>
+                </td>
+                <td>
+                    <div class="d-flex justify-content-between small num-tabular">
+                        <strong>${pct}%</strong>
+                        <span class="text-muted">${row.atrasadas || 0} atras.</span>
+                    </div>
+                    <div class="prog-bar-wrap">
+                        <div class="prog-bar-fill ${barCls}" style="width:${pct}%"></div>
+                    </div>
+                </td>
+                <td class="text-end num-tabular fw-semibold">${escapeHtml(promTexto)}</td>
+                <td class="small num-tabular">
+                    <span class="${halAbiertos > 0 ? 'text-warning fw-semibold' : 'text-muted'}">${halAbiertos} abiertos</span>
+                    ·
+                    <span class="text-success fw-semibold">${halCerrados} cerrados</span>
+                </td>
+                <td class="text-center">
+                    <div class="d-inline-flex gap-1">
+                        <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="verAgendaDeSupervisor('${supEsc}')">
+                            Ver agenda
+                        </button>
+                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirCambioPasswordDesdeConfig('${supEsc}')" title="Restablecer contraseña">
+                            <i class="fas fa-key"></i>
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function verAgendaDeSupervisor(nombreSup) {
+    const sel = document.getElementById('filtroSupervisor');
+    if (sel) sel.value = nombreSup;
+    vistaActual = 'calendario';
+    sincronizarBotonesVista();
+    renderizarTodo();
+}
+
+function verTodosEnCalendario() {
+    const sel = document.getElementById('filtroSupervisor');
+    if (sel) sel.value = '';
+    vistaActual = 'calendario';
+    sincronizarBotonesVista();
+    renderizarTodo();
+}
+
+// =========================================================
+// MODAL CREAR / EDITAR + VALIDACIÓN DE CHOQUES EN VIVO
+// =========================================================
+
+function detectarChoqueHorarioLocal() {
+    const idEdit = document.getElementById('mpId').value.trim();
+    const fecha = document.getElementById('mpFechaProgramada').value.trim();
+    const horaInicio = document.getElementById('mpHoraInicio').value.trim();
+    const horaFin = document.getElementById('mpHoraFin').value.trim();
+    const colaborador = document.getElementById('mpColaborador').value.trim();
+    const alerta = document.getElementById('mpAlertaChoque');
+    const txt = document.getElementById('mpAlertaChoqueTexto');
+    const btnGuardar = document.getElementById('btnGuardarProg');
+
+    if (!alerta || !txt) return null;
+
+    const iniMin = parseMinutosHora(horaInicio);
+    const finMin = parseMinutosHora(horaFin);
+
+    if (iniMin >= 0 && finMin >= 0 && finMin <= iniMin) {
+        txt.textContent = 'La hora de fin debe ser mayor que la hora de inicio.';
+        alerta.style.display = 'flex';
+        if (btnGuardar) btnGuardar.disabled = true;
+        return txt.textContent;
+    }
+
+    if (fecha && colaborador && iniMin >= 0 && finMin > iniMin) {
+        const choque = programacionMes.find(it => {
+            if (idEdit && it.id === idEdit) return false;
+            if (it.fechaProgramada !== fecha) return false;
+            if (String(it.colaborador || '').toLowerCase() !== colaborador.toLowerCase()) return false;
+            const rIni = parseMinutosHora(it.horaInicio);
+            const rFin = parseMinutosHora(it.horaFin);
+            if (rIni < 0 || rFin < 0) return false;
+            return iniMin < rFin && rIni < finMin;
+        });
+
+        if (choque) {
+            txt.textContent = `Choque de horario: ${colaborador} ya tiene programado ${choque.proyecto} de ${choque.horaInicio} a ${choque.horaFin} ese día.`;
+            alerta.style.display = 'flex';
+            if (btnGuardar) btnGuardar.disabled = true;
+            return txt.textContent;
+        }
+    }
+
+    alerta.style.display = 'none';
+    if (btnGuardar) btnGuardar.disabled = false;
+    return null;
+}
+
+function sugerirHoraLibreParaFecha(fecha, colaborador) {
+    const delDia = programacionMes.filter(it =>
+        it.fechaProgramada === fecha &&
+        String(it.colaborador || '').toLowerCase() === String(colaborador || '').toLowerCase()
+    ).sort((a, b) => String(a.horaInicio).localeCompare(String(b.horaInicio)));
+
+    if (delDia.length === 0) return { inicio: '08:00', fin: '09:00' };
+    const ultima = delDia[delDia.length - 1];
+    const ini = ultima.horaFin && parseMinutosHora(ultima.horaFin) < (22 * 60) ? ultima.horaFin : '14:00';
+    return { inicio: ini, fin: sumarMinutosHHMM(ini, 60) };
+}
+
+function abrirModalProgramacion(id = '', fechaDefault = '') {
+    if (!sesionActual) return;
+    const esAdmin = sesionActual.role === 'admin';
+    const item = id ? programacionMes.find(p => p.id === id) : null;
     const titulo = document.getElementById('mpTitulo');
-    const proyDefault = item ? (item.proyecto || proyectoConsultado) : (proyectoConsultado || document.getElementById('filtroProyecto').value);
+
+    const fechaIni = item ? item.fechaProgramada : (fechaDefault || fechaSeleccionada || obtenerFechaHoyISO());
+    const colDefault = item
+        ? item.colaborador
+        : (esAdmin ? (document.getElementById('filtroSupervisor').value || '') : sesionActual.supervisor);
+
+    const horasSug = item
+        ? { inicio: item.horaInicio || '08:00', fin: item.horaFin || '09:00' }
+        : sugerirHoraLibreParaFecha(fechaIni, colDefault);
 
     document.getElementById('mpId').value = item ? item.id : '';
-    document.getElementById('mpFechaProgramada').value = item && item.fechaProgramada ? item.fechaProgramada : obtenerFechaHoyISO();
-    document.getElementById('mpColaborador').value = item ? (item.colaborador || '') : (document.getElementById('filtroColaborador').value || '');
-    document.getElementById('mpProyecto').value = proyDefault || '';
-    document.getElementById('mpProyecto').disabled = Boolean(item);
+    document.getElementById('mpFechaProgramada').value = fechaIni;
+    document.getElementById('mpHoraInicio').value = horasSug.inicio;
+    document.getElementById('mpHoraFin').value = horasSug.fin;
 
+    const selCol = document.getElementById('mpColaborador');
+    selCol.value = colDefault;
+    selCol.disabled = !esAdmin;
+
+    const proyDefault = item ? item.proyecto : (document.getElementById('filtroProyecto').value || '');
+    document.getElementById('mpProyecto').value = proyDefault;
     actualizarUbicacionesModal(item ? (item.ubicacion || '') : '');
     actualizarSubUbicacionesModal(item ? (item.subUbicacion || '') : '');
-
     document.getElementById('mpNotas').value = item ? (item.notas || '') : '';
 
     titulo.innerHTML = item
-        ? '<i class="fas fa-edit me-2 text-primary"></i>Editar Programación'
+        ? '<i class="fas fa-edit me-2 text-primary"></i>Editar Supervisión Programada'
         : '<i class="fas fa-calendar-plus me-2 text-primary"></i>Programar Supervisión';
 
+    detectarChoqueHorarioLocal();
     modalProgramacion.show();
 }
 
 async function guardarProgramacion(ev) {
     ev.preventDefault();
+    const errorChoque = detectarChoqueHorarioLocal();
+    if (errorChoque) {
+        Swal.fire('Conflicto de horario', errorChoque, 'warning');
+        return;
+    }
+
     const id = document.getElementById('mpId').value.trim();
     const fechaProgramada = document.getElementById('mpFechaProgramada').value.trim();
-    const colaborador = document.getElementById('mpColaborador').value.trim();
+    const horaInicio = document.getElementById('mpHoraInicio').value.trim();
+    const horaFin = document.getElementById('mpHoraFin').value.trim();
+    const colaborador = sesionActual.role === 'admin'
+        ? document.getElementById('mpColaborador').value.trim()
+        : sesionActual.supervisor;
     const proyecto = document.getElementById('mpProyecto').value.trim();
     const selUbi = document.getElementById('mpUbicacion');
     const selSub = document.getElementById('mpSubUbicacion');
@@ -524,8 +1025,8 @@ async function guardarProgramacion(ev) {
     const subUbicacion = (!selSub.disabled && selSub.value) ? selSub.value.trim() : '';
     const notas = document.getElementById('mpNotas').value.trim();
 
-    if (!fechaProgramada || !colaborador || !proyecto) {
-        Swal.fire('Campos incompletos', 'Selecciona Fecha a Supervisar, Colaborador y Proyecto.', 'warning');
+    if (!fechaProgramada || !horaInicio || !horaFin || !colaborador || !proyecto) {
+        Swal.fire('Campos incompletos', 'Completa Fecha, Hora de inicio, Hora de fin, Colaborador y Proyecto.', 'warning');
         return;
     }
     if (!selUbi.disabled && !ubicacion) {
@@ -537,47 +1038,45 @@ async function guardarProgramacion(ev) {
         return;
     }
 
-    const ok = await asegurarAccesoProyecto(proyecto);
-    if (!ok) return;
-
     showLoading();
     try {
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
                 action: 'guardarProgramacion',
-                proyecto: proyecto,
+                sessionToken: sesionActual.token,
                 id: id,
                 fechaProgramada: fechaProgramada,
+                horaInicio: horaInicio,
+                horaFin: horaFin,
                 colaborador: colaborador,
+                proyecto: proyecto,
                 ubicacion: ubicacion,
                 subUbicacion: subUbicacion,
                 notas: notas,
-                activa: true,
-                ...getAuthPayload(proyecto)
+                activa: true
             })
         }).then(r => r.json());
         hideLoading();
 
         if (resp.status !== 'success') {
-            Swal.fire('Error', resp.message || 'No se pudo guardar la programación.', 'error');
+            Swal.fire('No se pudo guardar', resp.message || 'Verifica los datos e intenta nuevamente.', 'error');
             return;
         }
 
         modalProgramacion.hide();
-        document.getElementById('filtroProyecto').value = proyecto;
+        fechaSeleccionada = fechaProgramada;
+        lunesSemanaActiva = obtenerLunesDeFecha(fechaProgramada);
+
         const mFecha = fechaProgramada.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (mFecha) {
-            const selAnio = document.getElementById('filtroAnio');
-            const selMes = document.getElementById('filtroMes');
-            if (selAnio && Array.from(selAnio.options).some(o => o.value === mFecha[1])) {
-                selAnio.value = mFecha[1];
-            }
-            if (selMes) {
-                selMes.value = String(parseInt(mFecha[2], 10));
-            }
+            mesActivo = parseInt(mFecha[2], 10);
+            anioActivo = parseInt(mFecha[1], 10);
+            document.getElementById('filtroMes').value = String(mesActivo);
+            document.getElementById('filtroAnio').value = String(anioActivo);
         }
-        await consultarProgramacion(false);
+
+        await cargarAgendaMes();
         Swal.fire({
             icon: 'success',
             title: id ? 'Programación actualizada' : 'Supervisión programada',
@@ -591,12 +1090,12 @@ async function guardarProgramacion(ev) {
 }
 
 async function eliminarProgramacionConfirm(id) {
-    const item = programacionActual.find(p => p.id === id);
-    if (!item) return;
+    const item = programacionMes.find(p => p.id === id);
+    if (!item || !sesionActual) return;
 
     const res = await Swal.fire({
-        title: '¿Eliminar programación?',
-        text: `${item.colaborador} — ${item.proyecto}${item.ubicacion ? ' · ' + item.ubicacion : ''}${item.subUbicacion ? ' · ' + item.subUbicacion : ''}`,
+        title: '¿Eliminar supervisión programada?',
+        text: `${formatearFechaCorta(item.fechaProgramada)} (${item.horaInicio}–${item.horaFin}) · ${item.proyecto}`,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Sí, eliminar',
@@ -611,9 +1110,8 @@ async function eliminarProgramacionConfirm(id) {
             method: 'POST',
             body: JSON.stringify({
                 action: 'eliminarProgramacion',
-                proyecto: proyectoConsultado,
-                id: id,
-                ...getAuthPayload(proyectoConsultado)
+                sessionToken: sesionActual.token,
+                id: id
             })
         }).then(r => r.json());
         hideLoading();
@@ -622,7 +1120,7 @@ async function eliminarProgramacionConfirm(id) {
             Swal.fire('Error', resp.message || 'No se pudo eliminar.', 'error');
             return;
         }
-        await consultarProgramacion(false);
+        await cargarAgendaMes();
         Swal.fire({
             icon: 'success',
             title: 'Programación eliminada',
@@ -635,11 +1133,11 @@ async function eliminarProgramacionConfirm(id) {
 }
 
 function iniciarSupervisionProgramada(id) {
-    const item = programacionActual.find(p => p.id === id);
+    const item = programacionMes.find(p => p.id === id);
     if (!item) return;
 
     const params = new URLSearchParams();
-    if (item.proyecto || proyectoConsultado) params.set('proyecto', item.proyecto || proyectoConsultado);
+    if (item.proyecto) params.set('proyecto', item.proyecto);
     if (item.ubicacion) params.set('ubicacion', item.ubicacion);
     if (item.subUbicacion) params.set('subUbicacion', item.subUbicacion);
     if (item.colaborador) params.set('supervisor', item.colaborador);
@@ -651,18 +1149,15 @@ function iniciarSupervisionProgramada(id) {
 // ARRANQUE
 // =========================================================
 
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
     modalProgramacion = new bootstrap.Modal(document.getElementById('modalProgramacion'));
-    inicializarFiltros();
-    cargarEstadoAcceso();
+    inicializarCatalogosYFiltros();
 
     document.getElementById('cfgModalBackdrop')?.addEventListener('click', cerrarConfig);
-    document.getElementById('toggle-modo-admin')?.addEventListener('change', function () {
-        manejarToggleAdmin(this.checked);
-    });
-
-    document.getElementById('filtroColaborador')?.addEventListener('change', renderizarProgramacion);
-    document.getElementById('filtroProyecto')?.addEventListener('change', actualizarIndicadoresAcceso);
+    document.getElementById('filtroSupervisor')?.addEventListener('change', renderizarTodo);
+    document.getElementById('filtroProyecto')?.addEventListener('change', renderizarTodo);
+    document.getElementById('filtroMes')?.addEventListener('change', cargarAgendaMes);
+    document.getElementById('filtroAnio')?.addEventListener('change', cargarAgendaMes);
 
     document.getElementById('mpProyecto')?.addEventListener('change', () => {
         actualizarUbicacionesModal('');
@@ -671,4 +1166,26 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById('mpUbicacion')?.addEventListener('change', () => {
         actualizarSubUbicacionesModal('');
     });
+
+    document.getElementById('mpHoraInicio')?.addEventListener('change', function () {
+        const iniMin = parseMinutosHora(this.value);
+        const finInput = document.getElementById('mpHoraFin');
+        if (iniMin >= 0 && finInput) {
+            const finMin = parseMinutosHora(finInput.value);
+            if (finMin <= iniMin) {
+                finInput.value = sumarMinutosHHMM(this.value, 60);
+            }
+        }
+        detectarChoqueHorarioLocal();
+    });
+    document.getElementById('mpHoraFin')?.addEventListener('change', detectarChoqueHorarioLocal);
+    document.getElementById('mpFechaProgramada')?.addEventListener('change', detectarChoqueHorarioLocal);
+    document.getElementById('mpColaborador')?.addEventListener('change', detectarChoqueHorarioLocal);
+
+    sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+    if (sesionActual) {
+        await activarWorkspaceConSesion();
+    } else {
+        mostrarVistaLogin();
+    }
 });

@@ -2071,6 +2071,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         await generateAllPages();
         await checkForSavedSession();
         aplicarPrefillProgramacionDesdeURL();
+        aplicarSupervisorDesdeSesion();
         inicializarAnotadorFoto();
         actualizarScoreEnVivo();
         await actualizarContadorPendientes();
@@ -2637,6 +2638,23 @@ function aplicarPrefillProgramacionDesdeURL() {
         });
     } catch (e) {
         console.warn('No se pudo aplicar preconfiguración desde URL:', e);
+    }
+}
+
+function aplicarSupervisorDesdeSesion() {
+    try {
+        if (!window.SUPERVISION_AUTH || !$selectSupervisor || !$selectSupervisor.length) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        if (!sesion || sesion.role !== 'supervisor' || !sesion.supervisor) return;
+        if ($selectSupervisor.val()) return;
+        const sup = sesion.supervisor;
+        if ($selectSupervisor.find(`option[value="${sup.replace(/"/g, '\\"')}"]`).length === 0) {
+            $selectSupervisor.append(`<option value="${sup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}">${sup.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</option>`);
+        }
+        $selectSupervisor.val(sup);
+        validarPagina1();
+    } catch (e) {
+        console.warn('No se pudo preseleccionar supervisor desde sesión:', e);
     }
 }
 

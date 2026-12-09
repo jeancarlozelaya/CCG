@@ -180,9 +180,11 @@
             poblarSelectProyectosDashboard(proyectosIniciales);
 
             if (modoAdmin) {
-                const supsIniciales = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-                    ? window.SUPERVISION_CATALOGOS.SUPERVISORES
-                    : [];
+                const supsIniciales = window.SUPERVISION_AUTH
+                    ? window.SUPERVISION_AUTH.getCachedSupervisores()
+                    : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                        ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                        : []);
                 poblarSelectSupervisoresDashboard(supsIniciales);
             }
 

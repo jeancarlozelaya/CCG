@@ -2074,11 +2074,19 @@ document.addEventListener('DOMContentLoaded', async function() {
             }
         }
         inicializarProyectosUbicaciones();
+        poblarSelectSupervisoresReporte();
+        aplicarFechaBloqueadaHoy();
         paginasDisponibles = [...PAGES_CONFIG];
         await generateAllPages();
         await checkForSavedSession();
         aplicarPrefillProgramacionDesdeURL();
         aplicarSupervisorDesdeSesion();
+        aplicarFechaBloqueadaHoy();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
+            window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
+                poblarSelectSupervisoresReporte(activos);
+            });
+        }
         inicializarAnotadorFoto();
         actualizarScoreEnVivo();
         await actualizarContadorPendientes();
@@ -2088,9 +2096,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     } catch (error) { console.error("Error en inicialización:", error); }
 
-    if ($('#fecha-supervision').val() === '') {
-        $('#fecha-supervision').val(obtenerFechaHoyISO());
-    }
+    aplicarFechaBloqueadaHoy();
     validarPagina1();
 
     $('#btn-pag1-siguiente').on('click', async function() {
@@ -2287,7 +2293,7 @@ async function saveSession() {
     const sessionData = {
         paginaActual: $('.pagina.active').attr('id') || 'pagina-1',
         supervisor: $('#select-supervisor').val(),
-        fecha: $('#fecha-supervision').val(),
+        fecha: obtenerFechaHoyISO(),
         proyecto: $('#select-proyecto').val(),
         ubicacion: $('#select-ubicacion').val() || '',
         subUbicacion: $('#select-sub-ubicacion').val() || '',
@@ -2337,7 +2343,7 @@ async function loadSession() {
         const data = await getDataFromStoreSession(SESSION_KEY_DB);
         if (!data) return;
         $('#select-supervisor').val(data.supervisor || '');
-        $('#fecha-supervision').val(data.fecha);
+        aplicarFechaBloqueadaHoy();
         $('#select-proyecto').val(data.proyecto);
         actualizarUbicaciones();
         $('#select-ubicacion').val(data.ubicacion);
@@ -2601,6 +2607,47 @@ function obtenerFechaHoyISO() {
     return `${yyyy}-${mm}-${dd}`;
 }
 
+function aplicarFechaBloqueadaHoy() {
+    try {
+        const hoy = obtenerFechaHoyISO();
+        const $el = ($fechaInput && $fechaInput.length) ? $fechaInput : $('#fecha-supervision');
+        if ($el && $el.length) {
+            $el.val(hoy)
+                .attr('min', hoy)
+                .attr('max', hoy)
+                .prop('readonly', true)
+                .prop('disabled', true)
+                .addClass('campo-bloqueado-sesion')
+                .attr('title', 'Fecha actual (no editable)');
+        }
+    } catch (e) {}
+}
+
+function poblarSelectSupervisoresReporte(listaPersonalizada) {
+    try {
+        const $sel = ($selectSupervisor && $selectSupervisor.length) ? $selectSupervisor : $('#select-supervisor');
+        if (!$sel || !$sel.length) return;
+        const prev = $sel.val();
+        const lista = Array.isArray(listaPersonalizada)
+            ? listaPersonalizada
+            : (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function'
+                ? window.SUPERVISION_AUTH.getCachedSupervisores()
+                : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                    ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                    : []));
+        if (!lista.length) return;
+
+        $sel.empty().append($('<option>', { value: '', text: 'Seleccionar Supervisor...' }));
+        lista.forEach(s => {
+            $sel.append($('<option>', { value: s, text: s }));
+        });
+        if (prev && lista.includes(prev)) {
+            $sel.val(prev);
+        }
+        aplicarSupervisorDesdeSesion();
+    } catch (e) {}
+}
+
 function aplicarPrefillProgramacionDesdeURL() {
     try {
         const params = new URLSearchParams(window.location.search);
@@ -2610,14 +2657,13 @@ function aplicarPrefillProgramacionDesdeURL() {
         const supervisor = (params.get('supervisor') || '').trim();
         if (!proyecto && !ubicacion && !subUbicacion && !supervisor) return;
 
-        // Fecha siempre actual
-        if ($fechaInput && $fechaInput.length) {
-            $fechaInput.val(obtenerFechaHoyISO());
-        }
+        // Fecha siempre actual y bloqueada
+        aplicarFechaBloqueadaHoy();
 
         if (supervisor && $selectSupervisor && $selectSupervisor.length) {
-            if ($selectSupervisor.find(`option[value="${supervisor.replace(/"/g, '\\"')}"]`).length === 0) {
-                $selectSupervisor.append(`<option value="${supervisor}">${supervisor}</option>`);
+            const existe = Array.from($selectSupervisor[0].options).some(o => o.value === supervisor);
+            if (!existe) {
+                $selectSupervisor.append($('<option>', { value: supervisor, text: supervisor }));
             }
             $selectSupervisor.val(supervisor);
         }
@@ -2657,9 +2703,9 @@ function aplicarSupervisorDesdeSesion() {
 
         if (sesion.role === 'supervisor' && sesion.supervisor) {
             const sup = sesion.supervisor;
-            const supEsc = sup.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-            if ($selectSupervisor.find(`option[value="${sup.replace(/"/g, '\\"')}"]`).length === 0) {
-                $selectSupervisor.append(`<option value="${supEsc}">${supEsc}</option>`);
+            const existe = Array.from($selectSupervisor[0].options).some(o => o.value === sup);
+            if (!existe) {
+                $selectSupervisor.append($('<option>', { value: sup, text: sup }));
             }
             $selectSupervisor.val(sup);
             $selectSupervisor

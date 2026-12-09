@@ -256,9 +256,21 @@ function mostrarSetup() {
     document.getElementById('vistaWorkspace').style.display = 'none';
     document.getElementById('btnRefrescar').style.display = 'none';
     const btnCfg = document.getElementById('btnConfigProyecto');
-    if (btnCfg) btnCfg.style.display = 'inline-flex';
+    if (btnCfg) btnCfg.style.display = 'none';
     const elProy = document.getElementById('workspaceProyectoNombre');
     if (elProy) elProy.textContent = '—';
+}
+
+async function iniciarSesionDesdeSetup() {
+    if (!window.SUPERVISION_AUTH || typeof window.SUPERVISION_AUTH.abrirModalLogin !== 'function') return;
+    const nueva = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+    if (nueva) {
+        sesionSupervision = nueva;
+        proyectoFiltroSesion = 'TODOS';
+        poblarSelectWorkspaceSesion();
+        mostrarWorkspace();
+        await cargarHallazgosProyecto(false);
+    }
 }
 
 function mostrarWorkspace() {
@@ -311,6 +323,7 @@ async function guardarConfigInicial(ev) {
 }
 
 function abrirModalConfigProyecto() {
+    if (esModoSesion()) return;
     poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
     document.getElementById('cfgProyectoPassword').value = '';
     const btnDesv = document.getElementById('btnDesvincularProyecto');
@@ -408,9 +421,12 @@ function getSessionTokenAdmin() {
     return getSessionTokenActual();
 }
 
+let cargaHallazgosSeq = 0;
+
 function getHallazgosScopeProyecto() {
     if (!esModoSesion() || proyectoFiltroSesion === 'TODOS') return datosHallazgos;
-    return datosHallazgos.filter(h => String(h.proyecto || '') === proyectoFiltroSesion);
+    const objetivo = String(proyectoFiltroSesion || '').trim().toLowerCase();
+    return datosHallazgos.filter(h => String(h.proyecto || '').trim().toLowerCase() === objetivo);
 }
 
 function getCacheKeyActual() {
@@ -427,6 +443,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         return;
     }
 
+    const seq = ++cargaHallazgosSeq;
     const cacheKey = getCacheKeyActual();
     const cached = leerCacheHallazgos(cacheKey);
     if (cached) {
@@ -468,8 +485,26 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         if (usarOverlay) hideLoading();
         else marcarRefrescoHallazgos(false);
 
+        if (seq !== cargaHallazgosSeq) return;
+
         if (resp.status !== 'success') {
-            if (!esModoSesion() && (resp.message || '').toLowerCase().includes('contraseña')) {
+            const msgLow = String(resp.message || '').toLowerCase();
+            if (esModoSesion() && (msgLow.includes('sesión') || msgLow.includes('autorizada') || msgLow.includes('deshabilitado'))) {
+                if (window.SUPERVISION_AUTH) window.SUPERVISION_AUTH.clearSession();
+                sesionSupervision = null;
+                const nueva = window.SUPERVISION_AUTH
+                    ? await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true })
+                    : null;
+                if (nueva) {
+                    sesionSupervision = nueva;
+                    mostrarWorkspace();
+                    await cargarHallazgosProyecto(false);
+                } else {
+                    mostrarSetup();
+                }
+                return;
+            }
+            if (!esModoSesion() && msgLow.includes('contraseña')) {
                 Swal.fire('Acceso expirado', 'La contraseña guardada para este proyecto cambió. Configúralo nuevamente.', 'warning');
                 limpiarConfigLocal();
                 mostrarSetup();
@@ -498,6 +533,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
     } catch (e) {
         if (usarOverlay) hideLoading();
         else marcarRefrescoHallazgos(false);
+        if (seq !== cargaHallazgosSeq) return;
         console.error(e);
         if (!cached) {
             Swal.fire('Error', 'Error de conexión al cargar los hallazgos.', 'error');

@@ -128,17 +128,23 @@
 
     let modoLoginGate = 'supervisor';
 
-    function poblarSupervisoresGate() {
+    function poblarSupervisoresGate(listaPersonalizada) {
         const sel = document.getElementById('gateSelectSupervisor');
         if (!sel) return;
-        const lista = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-            ? window.SUPERVISION_CATALOGOS.SUPERVISORES
-            : [];
+        const prev = sel.value;
+        const lista = Array.isArray(listaPersonalizada)
+            ? listaPersonalizada
+            : (window.SUPERVISION_AUTH
+                ? window.SUPERVISION_AUTH.getCachedSupervisores()
+                : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                    ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                    : []));
         sel.innerHTML = '<option value="">Seleccionar supervisor...</option>';
         lista.forEach(s => {
             const opt = document.createElement('option');
             opt.value = s;
             opt.textContent = s;
+            if (prev && prev === s) opt.selected = true;
             sel.appendChild(opt);
         });
     }
@@ -249,16 +255,17 @@
             return;
         }
 
+        const esAdmin = sesion.role === 'admin';
         const res = await Swal.fire({
-            title: sesion.role === 'admin' ? 'Administrador' : sesion.supervisor,
-            text: sesion.role === 'admin'
-                ? 'Tienes acceso completo a programación, reportes, equipo y revisión.'
+            title: esAdmin ? 'Administrador' : sesion.supervisor,
+            text: esAdmin
+                ? 'Tienes acceso completo a programación, reportes, gestión de supervisores y revisión.'
                 : 'Tu usuario se cargará automáticamente en el Reporte y en tu Programación.',
             icon: 'info',
-            showDenyButton: sesion.role === 'supervisor',
+            showDenyButton: true,
             showCancelButton: true,
             confirmButtonText: 'Cambiar usuario',
-            denyButtonText: 'Cambiar contraseña',
+            denyButtonText: esAdmin ? 'Gestionar supervisores' : 'Cambiar contraseña',
             cancelButtonText: 'Cerrar sesión',
             confirmButtonColor: '#2563eb',
             denyButtonColor: '#0f766e',
@@ -277,7 +284,13 @@
                 }
             });
         } else if (res.isDenied) {
-            await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+            if (esAdmin) {
+                await window.SUPERVISION_AUTH.abrirModalGestionSupervisores({
+                    onChanged: (activos) => poblarSupervisoresGate(activos)
+                });
+            } else {
+                await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+            }
         } else if (res.dismiss === Swal.DismissReason.cancel) {
             window.SUPERVISION_AUTH.clearSession();
             sincronizarEstadoSesionMenu();
@@ -292,6 +305,11 @@
     document.addEventListener('DOMContentLoaded', () => {
         poblarSupervisoresGate();
         sincronizarEstadoSesionMenu();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
+            window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
+                poblarSupervisoresGate(activos);
+            });
+        }
     });
 </script>
 

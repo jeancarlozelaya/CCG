@@ -61,6 +61,22 @@ function obtenerFechaHoyISO() {
     return `${y}-${m}-${day}`;
 }
 
+function obtenerHoraActualHHMM() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+}
+
+function esFechaPasadaISO(isoStr) {
+    return Boolean(isoStr) && String(isoStr) < obtenerFechaHoyISO();
+}
+
+function minutosAHHMM(totalMin) {
+    const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.floor(totalMin)));
+    return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
 function parseISO(isoStr) {
     const m = String(isoStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return null;
@@ -212,6 +228,7 @@ function actualizarModalConfig() {
     const nombreEl = document.getElementById('cfgSessionNombre');
     const descEl = document.getElementById('cfgSessionDesc');
     const iconEl = document.getElementById('cfgSessionIcon');
+    const btnGestSup = document.getElementById('btnCfgGestionSupervisores');
     const btnPwd = document.getElementById('btnCfgCambiarPwd');
     const lblPwd = document.getElementById('lblCfgCambiarPwd');
     const btnOut = document.getElementById('btnCfgCerrarSesion');
@@ -221,10 +238,11 @@ function actualizarModalConfig() {
         if (nombreEl) nombreEl.textContent = esAdmin ? 'Administrador' : sesionActual.supervisor;
         if (descEl) {
             descEl.textContent = esAdmin
-                ? 'Acceso completo al equipo, cumplimiento, hallazgos y programación conjunta.'
+                ? 'Acceso completo al equipo, cumplimiento, hallazgos, supervisores y programación conjunta.'
                 : 'Solo tú y el administrador pueden ver y editar tu programación personal.';
         }
         if (iconEl) iconEl.className = esAdmin ? 'fas fa-user-shield text-warning' : 'fas fa-user-check text-success';
+        if (btnGestSup) btnGestSup.style.display = esAdmin ? 'block' : 'none';
         if (btnPwd) btnPwd.style.display = 'block';
         if (lblPwd) lblPwd.textContent = esAdmin ? 'Restablecer contraseña de supervisor' : 'Cambiar mi contraseña';
         if (btnOut) btnOut.style.display = 'block';
@@ -232,8 +250,21 @@ function actualizarModalConfig() {
         if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
         if (descEl) descEl.textContent = 'Inicia sesión como supervisor o administrador para gestionar la programación.';
         if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
+        if (btnGestSup) btnGestSup.style.display = 'none';
         if (btnPwd) btnPwd.style.display = 'none';
         if (btnOut) btnOut.style.display = 'none';
+    }
+}
+
+async function abrirGestionSupervisoresDesdeAgenda() {
+    cerrarConfig();
+    if (!sesionActual || sesionActual.role !== 'admin') return;
+    if (!window.SUPERVISION_AUTH || typeof window.SUPERVISION_AUTH.abrirModalGestionSupervisores !== 'function') return;
+    const huboCambios = await window.SUPERVISION_AUTH.abrirModalGestionSupervisores({
+        onChanged: (activos) => refrescarSelectsSupervisores(activos)
+    });
+    if (huboCambios) {
+        await cargarAgendaMes({ forzarRefresco: true });
     }
 }
 
@@ -275,6 +306,8 @@ async function activarWorkspaceConSesion() {
 
     document.getElementById('wrapFiltroSupervisor').style.display = esAdmin ? 'block' : 'none';
     document.getElementById('btnVistaEquipo').style.display = esAdmin ? 'inline-flex' : 'none';
+    const btnGestTop = document.getElementById('btnGestionSupervisoresTop');
+    if (btnGestTop) btnGestTop.style.display = esAdmin ? 'inline-flex' : 'none';
     document.getElementById('lblBtnPwdTop').textContent = esAdmin ? 'Contraseñas' : 'Cambiar contraseña';
 
     document.getElementById('tituloAgenda').textContent = esAdmin
@@ -297,25 +330,35 @@ async function activarWorkspaceConSesion() {
 // CATÁLOGOS Y FILTROS
 // =========================================================
 
-function inicializarCatalogosYFiltros() {
-    const proyectos = Object.keys(UBICACIONES_POR_PROYECTO);
+function refrescarSelectsSupervisores(listaPersonalizada) {
+    const lista = Array.isArray(listaPersonalizada)
+        ? listaPersonalizada
+        : (window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getCachedSupervisores() : SUPERVISORES_LIST);
 
-    const selLoginSup = document.getElementById('loginSupervisorSelect');
-    const selFiltroSup = document.getElementById('filtroSupervisor');
-    const selMpCol = document.getElementById('mpColaborador');
+    const defs = [
+        { id: 'loginSupervisorSelect', placeholder: 'Seleccionar supervisor...' },
+        { id: 'filtroSupervisor', placeholder: 'Todos los supervisores' },
+        { id: 'mpColaborador', placeholder: 'Seleccionar Colaborador...' }
+    ];
 
-    selLoginSup.innerHTML = '<option value="">Seleccionar supervisor...</option>';
-    selFiltroSup.innerHTML = '<option value="">Todos los supervisores</option>';
-    selMpCol.innerHTML = '<option value="">Seleccionar Colaborador...</option>';
-
-    SUPERVISORES_LIST.forEach(sup => {
-        [selLoginSup, selFiltroSup, selMpCol].forEach(sel => {
+    defs.forEach(({ id, placeholder }) => {
+        const sel = document.getElementById(id);
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = `<option value="">${escapeHtml(placeholder)}</option>`;
+        lista.forEach(sup => {
             const opt = document.createElement('option');
             opt.value = sup;
             opt.textContent = sup;
+            if (prev && prev === sup) opt.selected = true;
             sel.appendChild(opt);
         });
     });
+}
+
+function inicializarCatalogosYFiltros() {
+    const proyectos = Object.keys(UBICACIONES_POR_PROYECTO);
+    refrescarSelectsSupervisores();
 
     const selMpProy = document.getElementById('mpProyecto');
     if (selMpProy) {
@@ -781,20 +824,34 @@ function renderizarDetalleDia() {
     document.getElementById('diaDetalleTitulo').textContent = info.texto || fechaSeleccionada;
 
     const lista = document.getElementById('diaDetalleLista');
+    const btnAgendarDia = document.getElementById('btnProgramarDiaSel');
+    const esDiaPasado = esFechaPasadaISO(fechaSeleccionada);
+    if (btnAgendarDia) {
+        btnAgendarDia.style.display = esDiaPasado ? 'none' : '';
+    }
+
     const esAdmin = sesionActual && sesionActual.role === 'admin';
     const eventos = getItemsFiltrados().filter(it => it.fechaProgramada === fechaSeleccionada);
 
     if (eventos.length === 0) {
-        lista.innerHTML = `
-            <div class="empty-state">
-                <i class="far fa-calendar empty-icon"></i>
-                <div class="fw-semibold mb-1">Sin supervisiones para este día</div>
-                <div class="small mb-3">Puedes agendar una supervisión con hora específica en esta fecha.</div>
-                <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(fechaSeleccionada)}')">
-                    <i class="fas fa-plus me-1"></i>Agendar en esta fecha
-                </button>
-            </div>
-        `;
+        lista.innerHTML = esDiaPasado
+            ? `
+                <div class="empty-state">
+                    <i class="far fa-calendar empty-icon"></i>
+                    <div class="fw-semibold mb-1">Sin supervisiones en esta fecha</div>
+                    <div class="small text-muted">No se pueden programar supervisiones en días pasados.</div>
+                </div>
+            `
+            : `
+                <div class="empty-state">
+                    <i class="far fa-calendar empty-icon"></i>
+                    <div class="fw-semibold mb-1">Sin supervisiones para este día</div>
+                    <div class="small mb-3">Puedes agendar una supervisión con hora específica en esta fecha.</div>
+                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(fechaSeleccionada)}')">
+                        <i class="fas fa-plus me-1"></i>Agendar en esta fecha
+                    </button>
+                </div>
+            `;
         return;
     }
 
@@ -908,6 +965,7 @@ function renderizarPlanSemanal() {
                 `;
             }).join('');
 
+        const esPasadoSem = diaIso < hoyIso;
         html += `
             <div class="week-day-row ${diaIso === hoyIso ? 'is-today' : ''}">
                 <div class="week-day-head">
@@ -915,9 +973,11 @@ function renderizarPlanSemanal() {
                         <span class="week-day-label">${escapeHtml(fInfo.diaSemana)} · ${escapeHtml(formatearFechaCorta(diaIso))}</span>
                         <span class="week-day-count">${delDia.length} ${delDia.length === 1 ? 'supervisión' : 'supervisiones'}</span>
                     </div>
-                    <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(diaIso)}')">
-                        <i class="fas fa-plus me-1"></i>Agregar
-                    </button>
+                    ${esPasadoSem ? '' : `
+                        <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(diaIso)}')">
+                            <i class="fas fa-plus me-1"></i>Agregar
+                        </button>
+                    `}
                 </div>
                 <div class="week-slots">${slotsHtml}</div>
             </div>
@@ -1147,8 +1207,25 @@ function detectarChoqueHorarioLocal() {
 
     if (!alerta || !txt) return null;
 
+    const hoyIso = obtenerFechaHoyISO();
+    const horaAhora = obtenerHoraActualHHMM();
+    const ahoraMin = parseMinutosHora(horaAhora);
     const iniMin = parseMinutosHora(horaInicio);
     const finMin = parseMinutosHora(horaFin);
+
+    if (fecha && fecha < hoyIso) {
+        txt.textContent = 'No se pueden programar supervisiones en días pasados.';
+        alerta.style.display = 'flex';
+        if (btnGuardar) btnGuardar.disabled = true;
+        return txt.textContent;
+    }
+
+    if (fecha && fecha === hoyIso && iniMin >= 0 && ahoraMin >= 0 && iniMin < ahoraMin) {
+        txt.textContent = `No se pueden programar supervisiones en horas pasadas (hora actual: ${formatearHora12(horaAhora)}).`;
+        alerta.style.display = 'flex';
+        if (btnGuardar) btnGuardar.disabled = true;
+        return txt.textContent;
+    }
 
     if (iniMin >= 0 && finMin >= 0 && finMin <= iniMin) {
         txt.textContent = 'La hora de fin debe ser mayor que la hora de inicio.';
@@ -1182,15 +1259,42 @@ function detectarChoqueHorarioLocal() {
 }
 
 function sugerirHoraLibreParaFecha(fecha, colaborador) {
+    const hoyIso = obtenerFechaHoyISO();
+    let baseMin = 8 * 60;
+    if (fecha === hoyIso) {
+        const ahoraMin = parseMinutosHora(obtenerHoraActualHHMM());
+        if (ahoraMin >= 0) {
+            const siguienteBloque = Math.ceil((ahoraMin + 1) / 15) * 15;
+            baseMin = Math.max(baseMin, Math.min(22 * 60 + 45, siguienteBloque));
+        }
+    }
+
     const delDia = programacionMes.filter(it =>
         it.fechaProgramada === fecha &&
         String(it.colaborador || '').toLowerCase() === String(colaborador || '').toLowerCase()
     ).sort((a, b) => String(a.horaInicio).localeCompare(String(b.horaInicio)));
 
-    if (delDia.length === 0) return { inicio: '08:00', fin: '09:00' };
+    if (delDia.length === 0) {
+        const iniStr = minutosAHHMM(baseMin);
+        return { inicio: iniStr, fin: sumarMinutosHHMM(iniStr, 60) };
+    }
     const ultima = delDia[delDia.length - 1];
-    const ini = ultima.horaFin && parseMinutosHora(ultima.horaFin) < (22 * 60) ? ultima.horaFin : '14:00';
-    return { inicio: ini, fin: sumarMinutosHHMM(ini, 60) };
+    const ultimaFinMin = parseMinutosHora(ultima.horaFin);
+    const iniMin = ultimaFinMin >= 0 && ultimaFinMin < (23 * 60)
+        ? Math.max(baseMin, ultimaFinMin)
+        : baseMin;
+    const iniStr = minutosAHHMM(iniMin);
+    return { inicio: iniStr, fin: sumarMinutosHHMM(iniStr, 60) };
+}
+
+function actualizarRestriccionesFechaHoraModal() {
+    const hoyIso = obtenerFechaHoyISO();
+    const inpFecha = document.getElementById('mpFechaProgramada');
+    const inpHoraIni = document.getElementById('mpHoraInicio');
+    if (inpFecha) inpFecha.min = hoyIso;
+    if (inpHoraIni) {
+        inpHoraIni.min = (inpFecha && inpFecha.value === hoyIso) ? obtenerHoraActualHHMM() : '';
+    }
 }
 
 function abrirModalProgramacion(id = '', fechaDefault = '') {
@@ -1198,8 +1302,18 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     const esAdmin = sesionActual.role === 'admin';
     const item = id ? programacionMes.find(p => p.id === id) : null;
     const titulo = document.getElementById('mpTitulo');
+    const hoyIso = obtenerFechaHoyISO();
 
-    const fechaIni = item ? item.fechaProgramada : (fechaDefault || fechaSeleccionada || obtenerFechaHoyISO());
+    if (!item && fechaDefault && fechaDefault < hoyIso) {
+        Swal.fire('Fecha no disponible', 'No se pueden programar supervisiones en días pasados.', 'warning');
+        return;
+    }
+
+    let fechaIni = item ? item.fechaProgramada : (fechaDefault || fechaSeleccionada || hoyIso);
+    if (!item && fechaIni < hoyIso) {
+        fechaIni = hoyIso;
+    }
+
     const colDefault = item
         ? item.colaborador
         : (esAdmin ? (document.getElementById('filtroSupervisor').value || '') : sesionActual.supervisor);
@@ -1212,11 +1326,18 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     document.getElementById('mpFechaProgramada').value = fechaIni;
     document.getElementById('mpHoraInicio').value = horasSug.inicio;
     document.getElementById('mpHoraFin').value = horasSug.fin;
+    actualizarRestriccionesFechaHoraModal();
 
     const selCol = document.getElementById('mpColaborador');
     const colCol = document.getElementById('mpColColaborador');
     const colProy = document.getElementById('mpColProyecto');
     if (selCol) {
+        if (colDefault && !Array.from(selCol.options).some(o => o.value === colDefault)) {
+            const opt = document.createElement('option');
+            opt.value = colDefault;
+            opt.textContent = colDefault;
+            selCol.appendChild(opt);
+        }
         selCol.value = colDefault;
         selCol.disabled = !esAdmin;
         selCol.required = esAdmin;
@@ -1469,8 +1590,17 @@ window.addEventListener('DOMContentLoaded', async () => {
         detectarChoqueHorarioLocal();
     });
     document.getElementById('mpHoraFin')?.addEventListener('change', detectarChoqueHorarioLocal);
-    document.getElementById('mpFechaProgramada')?.addEventListener('change', detectarChoqueHorarioLocal);
+    document.getElementById('mpFechaProgramada')?.addEventListener('change', () => {
+        actualizarRestriccionesFechaHoraModal();
+        detectarChoqueHorarioLocal();
+    });
     document.getElementById('mpColaborador')?.addEventListener('change', detectarChoqueHorarioLocal);
+
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
+        window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
+            refrescarSelectsSupervisores(activos);
+        });
+    }
 
     sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
     if (sesionActual) {

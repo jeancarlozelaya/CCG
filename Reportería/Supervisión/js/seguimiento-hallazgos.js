@@ -14,7 +14,13 @@ let modalAtender = null;
 let modalConfigProyecto = null;
 let modalPDF = null;
 
+let loadingDelayTimer = null;
+
 function showLoading(titulo = 'Por favor espera un momento...', sub = '') {
+    if (loadingDelayTimer) {
+        clearTimeout(loadingDelayTimer);
+        loadingDelayTimer = null;
+    }
     const ov = document.getElementById('overlay');
     const h4 = document.querySelector('#loadingMessage h4');
     const p = document.getElementById('loadingSubtext');
@@ -27,7 +33,19 @@ function showLoading(titulo = 'Por favor espera un momento...', sub = '') {
     if (ov) ov.style.display = 'flex';
 }
 
+function showLoadingDelayed(titulo = 'Por favor espera un momento...', sub = '', delayMs = 400) {
+    if (loadingDelayTimer) clearTimeout(loadingDelayTimer);
+    loadingDelayTimer = setTimeout(() => {
+        loadingDelayTimer = null;
+        showLoading(titulo, sub);
+    }, delayMs);
+}
+
 function hideLoading() {
+    if (loadingDelayTimer) {
+        clearTimeout(loadingDelayTimer);
+        loadingDelayTimer = null;
+    }
     const ov = document.getElementById('overlay');
     if (ov) ov.style.display = 'none';
 }
@@ -172,10 +190,6 @@ window.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-        await window.SUPERVISION_AUTH.ensureFirebaseSession();
-    }
-
     sesionSupervision = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
     configProyecto = leerConfigLocal();
 
@@ -191,7 +205,30 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     if (esModoSesion()) {
         mostrarWorkspace();
-        await cargarHallazgosProyecto(false);
+        cargarHallazgosProyecto(false);
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+            window.SUPERVISION_AUTH.ensureFirebaseSession().then((fbSes) => {
+                if (!fbSes) {
+                    detenerSuscripcionHallazgosFB();
+                    sesionSupervision = null;
+                    if (configProyecto && configProyecto.proyecto) {
+                        mostrarWorkspace();
+                        cargarHallazgosProyecto(false);
+                    } else {
+                        cargarListaProyectos();
+                        mostrarSetup();
+                    }
+                    return;
+                }
+                const cambio = !sesionSupervision || sesionSupervision.uid !== fbSes.uid || sesionSupervision.role !== fbSes.role;
+                sesionSupervision = fbSes;
+                if (cambio) {
+                    detenerSuscripcionHallazgosFB();
+                    mostrarWorkspace();
+                    cargarHallazgosProyecto(false);
+                }
+            }).catch(() => {});
+        }
     } else if (configProyecto && configProyecto.proyecto) {
         cargarListaProyectos();
         mostrarWorkspace();
@@ -199,6 +236,15 @@ window.addEventListener('DOMContentLoaded', async () => {
     } else {
         cargarListaProyectos();
         mostrarSetup();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+            window.SUPERVISION_AUTH.ensureFirebaseSession().then((fbSes) => {
+                if (fbSes) {
+                    sesionSupervision = fbSes;
+                    mostrarWorkspace();
+                    cargarHallazgosProyecto(false);
+                }
+            }).catch(() => {});
+        }
     }
 });
 
@@ -484,7 +530,19 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
             return;
         }
 
-        showLoading('Conectando en tiempo real...', '');
+        const snapKey = `hal_${sesionSupervision.uid || 'anon'}`;
+        const cachedSnap = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+            ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
+            : null;
+        if (Array.isArray(cachedSnap)) {
+            datosHallazgos = cachedSnap;
+            const visibles = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+            renderizarHallazgos();
+        } else {
+            showLoadingDelayed('', '', 400);
+        }
+
         try {
             unsubHallazgosFB = await window.SUPERVISION_FB.suscribirHallazgos(
                 sesionSupervision,
@@ -493,6 +551,9 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
                     if (!primerSnapshotHalRecibido) {
                         primerSnapshotHalRecibido = true;
                         hideLoading();
+                    }
+                    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
+                        window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, datosHallazgos);
                     }
                     // Agregar dinámicamente cualquier proyecto nuevo presente en Firestore al selector
                     const proysSet = new Set(proyectosDisponibles);

@@ -129,7 +129,7 @@
         // =========================================================
         // INICIALIZACIÓN POR PERFIL DE SESIÓN
         // =========================================================
-        window.onload = async function() {
+        document.addEventListener('DOMContentLoaded', async function() {
             fixSwalFocus();
 
             modalPDF = new bootstrap.Modal(document.getElementById('modalPDF'));
@@ -180,35 +180,26 @@
                 selectAnio.appendChild(opt);
             });
 
-            // Requerir sesión activa de Supervisor o Administrador (Firebase Google Auth)
-            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-                await window.SUPERVISION_AUTH.ensureFirebaseSession();
-            }
-            sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-            if (!sesionActual && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
-                sesionActual = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
-            }
-            if (!sesionActual) {
-                window.location.href = 'Pag - Reporte de Supervisión.html';
-                return;
-            }
+            function iniciarDashboardConSesion(ses) {
+                sesionActual = ses;
+                modoAdmin = sesionActual.role === 'admin';
+                aplicarEstadoPerfilUI();
 
-            modoAdmin = sesionActual.role === 'admin';
-            aplicarEstadoPerfilUI();
+                const proyectosIniciales = window.SUPERVISION_AUTH
+                    ? window.SUPERVISION_AUTH.getCachedProyectos()
+                    : [];
+                poblarSelectProyectosDashboard(proyectosIniciales);
 
-            // Poblar selectores iniciales sin esperar red
-            const proyectosIniciales = window.SUPERVISION_AUTH
-                ? window.SUPERVISION_AUTH.getCachedProyectos()
-                : [];
-            poblarSelectProyectosDashboard(proyectosIniciales);
+                if (modoAdmin) {
+                    const supsIniciales = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
+                        ? window.SUPERVISION_AUTH.getCachedSupervisores()
+                        : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                            ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                            : []);
+                    poblarSelectSupervisoresDashboard(supsIniciales);
+                }
 
-            if (modoAdmin) {
-                const supsIniciales = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
-                    ? window.SUPERVISION_AUTH.getCachedSupervisores()
-                    : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-                        ? window.SUPERVISION_CATALOGOS.SUPERVISORES
-                        : []);
-                poblarSelectSupervisoresDashboard(supsIniciales);
+                consultarDatos(false);
             }
 
             document.getElementById('filtroTabla').addEventListener('keyup', filtrarTablaLocal);
@@ -217,8 +208,44 @@
             document.getElementById('filtroMes').addEventListener('change', () => consultarDatos(false));
             document.getElementById('filtroAnio').addEventListener('change', () => consultarDatos(false));
 
-            consultarDatos(false);
-        };
+            sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+
+            if (sesionActual) {
+                // Arranque instantáneo en 0ms desde sesión local + caché, verificando Firebase en paralelo
+                iniciarDashboardConSesion(sesionActual);
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                    window.SUPERVISION_AUTH.ensureFirebaseSession().then(async (fbSes) => {
+                        if (!fbSes) {
+                            detenerSuscripcionesDashboard();
+                            const nueva = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                            if (!nueva) {
+                                window.location.href = 'Pag - Reporte de Supervisión.html';
+                                return;
+                            }
+                            iniciarDashboardConSesion(nueva);
+                            return;
+                        }
+                        if (fbSes.uid !== sesionActual.uid || fbSes.role !== sesionActual.role) {
+                            detenerSuscripcionesDashboard();
+                            iniciarDashboardConSesion(fbSes);
+                        }
+                    }).catch(() => {});
+                }
+            } else {
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                    await window.SUPERVISION_AUTH.ensureFirebaseSession();
+                }
+                sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+                if (!sesionActual && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
+                    sesionActual = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                }
+                if (!sesionActual) {
+                    window.location.href = 'Pag - Reporte de Supervisión.html';
+                    return;
+                }
+                iniciarDashboardConSesion(sesionActual);
+            }
+        });
 
         function aplicarEstadoPerfilUI() {
             const $btnPapelera = document.getElementById('btnVerPapelera');
@@ -279,8 +306,24 @@
             });
         }
 
-        function showLoading() { document.getElementById('overlay').style.display = 'flex'; }
-        function hideLoading() { document.getElementById('overlay').style.display = 'none'; }
+        let loadingDelayTimer = null;
+        function showLoading() {
+            if (loadingDelayTimer) { clearTimeout(loadingDelayTimer); loadingDelayTimer = null; }
+            const ov = document.getElementById('overlay');
+            if (ov) ov.style.display = 'flex';
+        }
+        function showLoadingDelayed(delayMs = 400) {
+            if (loadingDelayTimer) clearTimeout(loadingDelayTimer);
+            loadingDelayTimer = setTimeout(() => {
+                loadingDelayTimer = null;
+                showLoading();
+            }, delayMs);
+        }
+        function hideLoading() {
+            if (loadingDelayTimer) { clearTimeout(loadingDelayTimer); loadingDelayTimer = null; }
+            const ov = document.getElementById('overlay');
+            if (ov) ov.style.display = 'none';
+        }
 
         function setRefreshSpin(spinning) {
             const icon = document.getElementById('iconConsultarDatos');
@@ -398,8 +441,28 @@
             uidSuscritoFB = sesionActual.uid;
             primerSnapshotDashRecibido = false;
 
-            showLoading();
+            const snapKey = `dash_${sesionActual.uid || 'anon'}_${anioNum}`;
+            const cachedSnap = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+                ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
+                : null;
+
+            if (cachedSnap && Array.isArray(cachedSnap.reportes)) {
+                rawReportesAnioFB = cachedSnap.reportes;
+                rawHallazgosTodosFB = Array.isArray(cachedSnap.hallazgos) ? cachedSnap.hallazgos : [];
+                reconstruirDatasetDashboardDesdeSnapshots();
+            } else {
+                showLoadingDelayed(400);
+            }
             document.getElementById('alertNoData').style.display = 'none';
+
+            function guardarDashSnap() {
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
+                    window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, {
+                        reportes: rawReportesAnioFB,
+                        hallazgos: rawHallazgosTodosFB
+                    });
+                }
+            }
 
             try {
                 unsubReportesFB = await window.SUPERVISION_FB.suscribirReportes(
@@ -412,6 +475,7 @@
                             hideLoading();
                             setRefreshSpin(false);
                         }
+                        guardarDashSnap();
                         reconstruirDatasetDashboardDesdeSnapshots();
                     },
                     (err) => {
@@ -426,6 +490,7 @@
                     sesionActual,
                     (lista) => {
                         rawHallazgosTodosFB = Array.isArray(lista) ? lista : [];
+                        guardarDashSnap();
                         reconstruirDatasetDashboardDesdeSnapshots();
                     },
                     (err) => console.warn('Error suscripción hallazgos:', err)

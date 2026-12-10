@@ -80,9 +80,44 @@ window.SUPERVISION_AUTH = (function () {
         } catch (e) {}
     }
 
+    const PAGE_SNAP_PREFIX = 'pibrisa_sup_snap_v1_';
+
+    function getPageSnapshotCache(key, maxAgeMs = 15 * 60 * 1000) {
+        try {
+            const raw = sessionStorage.getItem(PAGE_SNAP_PREFIX + key);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed.ts !== 'number') return null;
+            if (maxAgeMs > 0 && (Date.now() - parsed.ts) > maxAgeMs) return null;
+            return parsed.data;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function setPageSnapshotCache(key, data) {
+        try {
+            sessionStorage.setItem(PAGE_SNAP_PREFIX + key, JSON.stringify({
+                ts: Date.now(),
+                data: data
+            }));
+        } catch (e) {}
+    }
+
+    function clearPageSnapshotCaches() {
+        try {
+            const keys = [];
+            for (let i = 0; i < sessionStorage.length; i++) {
+                const k = sessionStorage.key(i);
+                if (k && k.startsWith(PAGE_SNAP_PREFIX)) keys.push(k);
+            }
+            keys.forEach(k => sessionStorage.removeItem(k));
+        } catch (e) {}
+    }
+
     function getSession() {
         try {
-            const raw = sessionStorage.getItem(STORAGE_KEY);
+            const raw = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
             if (!parsed || !parsed.uid || !parsed.role || !parsed.supervisor) return null;
@@ -95,23 +130,38 @@ window.SUPERVISION_AUTH = (function () {
     function saveSession(data) {
         try {
             if (!data || !data.uid) return;
-            sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+            const serialized = JSON.stringify({
                 uid: data.uid,
                 token: data.token || `fb:${data.uid}`,
                 role: data.role,
                 supervisor: data.supervisor,
                 displayName: data.displayName || data.supervisor,
                 email: data.email || ''
-            }));
+            });
+            localStorage.setItem(STORAGE_KEY, serialized);
+            sessionStorage.setItem(STORAGE_KEY, serialized);
         } catch (e) {}
     }
 
     function clearSession() {
         try {
+            localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
+            clearPageSnapshotCaches();
         } catch (e) {}
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
             window.SUPERVISION_FB.cerrarSesionGoogle().catch(() => {});
+        }
+    }
+
+    async function cerrarSesionCompleta() {
+        try {
+            localStorage.removeItem(STORAGE_KEY);
+            sessionStorage.removeItem(STORAGE_KEY);
+            clearPageSnapshotCaches();
+        } catch (e) {}
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
+            try { await window.SUPERVISION_FB.cerrarSesionGoogle(); } catch (e) {}
         }
     }
 
@@ -123,6 +173,7 @@ window.SUPERVISION_AUTH = (function () {
                 saveSession(fbSes);
                 return getSession();
             }
+            localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
             return null;
         } catch (err) {
@@ -194,6 +245,61 @@ window.SUPERVISION_AUTH = (function () {
         return getSession();
     }
 
+    async function mostrarAvisoVerificacionAdmin(email) {
+        await Swal.fire({
+            icon: 'info',
+            title: 'Verifica tu correo corporativo',
+            html: `
+                <div style="text-align:left; font-size:0.92rem; line-height:1.5;">
+                    <p style="margin:0 0 10px;">
+                        Enviamos un enlace de verificación a <strong>${escapeHtml(email || '')}</strong> para activar tus permisos de <strong>Administrador</strong>.
+                    </p>
+                    <p style="margin:0; color:#64748b;">
+                        Abre el correo (revisa también Correo no deseado / Spam), haz clic en el enlace y luego vuelve a iniciar sesión aquí.
+                    </p>
+                </div>
+            `,
+            confirmButtonText: 'Entendido',
+            confirmButtonColor: '#2563eb'
+        });
+    }
+
+    async function iniciarSesionCorreo({ email = '', password = '' } = {}) {
+        if (!window.SUPERVISION_FB) {
+            throw new Error('Firebase no está disponible en esta página.');
+        }
+        const res = await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
+        if (res && res.needsEmailVerification) {
+            await mostrarAvisoVerificacionAdmin(res.email);
+            return null;
+        }
+        if (res && res.needsSupervisorSelection) {
+            return await pedirNombreSupervisorPrimerIngreso(res.supervisoresActivos, res.user?.displayName || '');
+        }
+        saveSession(res);
+        return getSession();
+    }
+
+    async function registrarCuentaCorreo({ email = '', password = '', nombreSupervisor = '' } = {}) {
+        if (!window.SUPERVISION_FB) {
+            throw new Error('Firebase no está disponible en esta página.');
+        }
+        const res = await window.SUPERVISION_FB.registrarCuentaCorreo({ email, password, nombreSupervisor });
+        if (res && res.needsEmailVerification) {
+            await mostrarAvisoVerificacionAdmin(res.email);
+            return null;
+        }
+        saveSession(res);
+        return getSession();
+    }
+
+    async function restablecerPasswordCorreo(email) {
+        if (!window.SUPERVISION_FB) {
+            throw new Error('Firebase no está disponible en esta página.');
+        }
+        return await window.SUPERVISION_FB.restablecerPasswordCorreo(email);
+    }
+
     async function cargarSupervisoresActivosAPI() {
         if (!window.SUPERVISION_FB) return getCachedSupervisores();
         try {
@@ -234,20 +340,94 @@ window.SUPERVISION_AUTH = (function () {
 
     async function abrirModalLogin({ onSuccess, allowCancel = true } = {}) {
         let sesionResultado = null;
+        let avisoVerificacionEmail = '';
+        let pendienteSeleccion = null;
+
+        const isDark = document.documentElement.classList.contains('modo-oscuro');
+        const cText = isDark ? '#f1f5f9' : '#0f172a';
+        const cMuted = isDark ? '#94a3b8' : '#64748b';
+        const cBorder = isDark ? '#334155' : '#cbd5e1';
+        const cInputBg = isDark ? '#0f172a' : '#ffffff';
+        const cTabBg = isDark ? '#1e293b' : '#f1f5f9';
+        const cTabActiveBg = isDark ? '#2563eb' : '#ffffff';
+        const cTabActiveColor = isDark ? '#ffffff' : '#0f172a';
+
+        const supervisoresLista = getCachedSupervisores();
+        const opcionesSup = supervisoresLista
+            .map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
+            .join('');
 
         await Swal.fire({
             title: 'Iniciar sesión',
+            width: '440px',
             html: `
-                <div style="text-align:center; font-size:0.92rem;">
-                    <p style="margin:0 0 16px; color:#64748b; line-height:1.45;">
-                        Inicia sesión con tu cuenta de Google para acceder en tiempo real a tus supervisiones, programación y hallazgos.
+                <div style="text-align:left; font-size:0.9rem; color:${cText};">
+                    <p style="margin:0 0 12px; color:${cMuted}; font-size:0.86rem; text-align:center; line-height:1.45;">
+                        Accede con tu correo corporativo (<strong>@grupomacdel.com</strong>) o con tu cuenta de Google.
                     </p>
+
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; border-radius:10px; background:${cTabBg}; margin-bottom:14px;">
+                        <button type="button" id="pbTabLogin" style="padding:8px 10px; border:none; border-radius:8px; font-weight:700; font-size:0.85rem; cursor:pointer; background:${cTabActiveBg}; color:${cTabActiveColor}; box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+                            Ingresar
+                        </button>
+                        <button type="button" id="pbTabRegister" style="padding:8px 10px; border:none; border-radius:8px; font-weight:600; font-size:0.85rem; cursor:pointer; background:transparent; color:${cMuted};">
+                            Crear cuenta
+                        </button>
+                    </div>
+
+                    <div id="pbModalRegisterFields" style="display:none; margin-bottom:10px;">
+                        <label for="pbModalSupSelect" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Tu nombre de supervisor</label>
+                        <select id="pbModalSupSelect" style="width:100%; padding:9px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.9rem; margin-bottom:6px;">
+                            <option value="">Seleccionar de la lista...</option>
+                            ${opcionesSup}
+                        </select>
+                        <input id="pbModalSupCustom" type="text" maxlength="80" placeholder="O escribe tu nombre completo (si no sales en la lista)"
+                            style="width:100%; padding:9px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.88rem; box-sizing:border-box;">
+                    </div>
+
+                    <div style="margin-bottom:10px;">
+                        <label for="pbModalEmail" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Correo electrónico</label>
+                        <input id="pbModalEmail" type="email" autocomplete="username" placeholder="nombre@grupomacdel.com"
+                            style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
+                    </div>
+
+                    <div style="margin-bottom:8px;">
+                        <label for="pbModalPass" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Contraseña</label>
+                        <div style="position:relative; display:flex; align-items:center;">
+                            <input id="pbModalPass" type="password" autocomplete="current-password" placeholder="Mínimo 6 caracteres"
+                                style="width:100%; padding:10px 40px 10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
+                            <button type="button" id="pbModalTogglePass" aria-label="Mostrar u ocultar contraseña"
+                                style="position:absolute; right:8px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:6px; font-size:0.95rem;">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="pbModalForgotWrap" style="text-align:right; margin-bottom:12px;">
+                        <button type="button" id="pbBtnForgotPass" style="background:none; border:none; color:#2563eb; font-size:0.8rem; font-weight:600; cursor:pointer; padding:2px 0;">
+                            ¿Olvidaste tu contraseña?
+                        </button>
+                    </div>
+
+                    <button type="button" id="pbBtnEmailSubmitModal"
+                        style="width:100%; padding:11px 16px; border-radius:10px; border:none; background:#2563eb; color:#ffffff; font-weight:700; font-size:0.95rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
+                        <i class="fas fa-sign-in-alt"></i>
+                        <span>Ingresar con correo</span>
+                    </button>
+
+                    <div id="pbModalAuthMsg" style="display:none; margin-top:10px; padding:8px 10px; border-radius:8px; font-size:0.83rem; line-height:1.4;"></div>
+
+                    <div style="display:flex; align-items:center; gap:10px; margin:14px 0 12px; color:${cMuted}; font-size:0.78rem;">
+                        <span style="flex:1; height:1px; background:${cBorder};"></span>
+                        <span>o continúa con</span>
+                        <span style="flex:1; height:1px; background:${cBorder};"></span>
+                    </div>
+
                     <button type="button" id="pbBtnGoogleLoginModal"
-                        style="width:100%; padding:11px 16px; border-radius:10px; border:1px solid #cbd5e1; background:#ffffff; color:#0f172a; font-weight:600; font-size:0.95rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; box-shadow:0 2px 6px rgba(15,23,42,0.08);">
-                        <i class="fab fa-google" style="color:#ea4335; font-size:1.05rem;"></i>
+                        style="width:100%; padding:10px 16px; border-radius:10px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-weight:600; font-size:0.92rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px;">
+                        <i class="fab fa-google" style="color:#ea4335; font-size:1rem;"></i>
                         <span>Continuar con Google</span>
                     </button>
-                    <div id="pbGoogleLoginModalErr" style="display:none; margin-top:12px; padding:8px 10px; border-radius:8px; background:#fef2f2; color:#b91c1c; font-size:0.84rem; text-align:left;"></div>
                 </div>
             `,
             showConfirmButton: false,
@@ -255,37 +435,193 @@ window.SUPERVISION_AUTH = (function () {
             cancelButtonText: 'Cancelar',
             allowOutsideClick: allowCancel,
             didOpen: () => {
-                const btn = document.getElementById('pbBtnGoogleLoginModal');
-                const errEl = document.getElementById('pbGoogleLoginModalErr');
-                if (!btn) return;
-                btn.addEventListener('click', async () => {
-                    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
-                    btn.disabled = true;
-                    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
+                let modo = 'login';
+                const tabLogin = document.getElementById('pbTabLogin');
+                const tabReg = document.getElementById('pbTabRegister');
+                const regFields = document.getElementById('pbModalRegisterFields');
+                const forgotWrap = document.getElementById('pbModalForgotWrap');
+                const supSelect = document.getElementById('pbModalSupSelect');
+                const supCustom = document.getElementById('pbModalSupCustom');
+                const emailInput = document.getElementById('pbModalEmail');
+                const passInput = document.getElementById('pbModalPass');
+                const btnTogglePass = document.getElementById('pbModalTogglePass');
+                const btnForgot = document.getElementById('pbBtnForgotPass');
+                const btnSubmit = document.getElementById('pbBtnEmailSubmitModal');
+                const btnGoogle = document.getElementById('pbBtnGoogleLoginModal');
+                const msgEl = document.getElementById('pbModalAuthMsg');
+
+                function showMsg(texto, tipo = 'err') {
+                    if (!msgEl) return;
+                    msgEl.textContent = texto;
+                    msgEl.style.display = 'block';
+                    if (tipo === 'ok') {
+                        msgEl.style.background = isDark ? 'rgba(16,185,129,0.18)' : '#ecfdf5';
+                        msgEl.style.color = isDark ? '#6ee7b7' : '#047857';
+                    } else {
+                        msgEl.style.background = isDark ? 'rgba(239,68,68,0.18)' : '#fef2f2';
+                        msgEl.style.color = isDark ? '#fca5a5' : '#b91c1c';
+                    }
+                }
+                function hideMsg() {
+                    if (msgEl) { msgEl.style.display = 'none'; msgEl.textContent = ''; }
+                }
+
+                function setModo(nextModo) {
+                    modo = nextModo;
+                    hideMsg();
+                    const esReg = modo === 'register';
+                    if (regFields) regFields.style.display = esReg ? 'block' : 'none';
+                    if (forgotWrap) forgotWrap.style.display = esReg ? 'none' : 'block';
+                    if (passInput) passInput.setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
+                    if (tabLogin) {
+                        tabLogin.style.background = esReg ? 'transparent' : cTabActiveBg;
+                        tabLogin.style.color = esReg ? cMuted : cTabActiveColor;
+                        tabLogin.style.fontWeight = esReg ? '600' : '700';
+                        tabLogin.style.boxShadow = esReg ? 'none' : '0 1px 3px rgba(0,0,0,0.08)';
+                    }
+                    if (tabReg) {
+                        tabReg.style.background = esReg ? cTabActiveBg : 'transparent';
+                        tabReg.style.color = esReg ? cTabActiveColor : cMuted;
+                        tabReg.style.fontWeight = esReg ? '700' : '600';
+                        tabReg.style.boxShadow = esReg ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
+                    }
+                    if (btnSubmit) {
+                        btnSubmit.innerHTML = esReg
+                            ? '<i class="fas fa-user-plus"></i><span>Crear cuenta</span>'
+                            : '<i class="fas fa-sign-in-alt"></i><span>Ingresar con correo</span>';
+                    }
+                }
+
+                tabLogin?.addEventListener('click', () => setModo('login'));
+                tabReg?.addEventListener('click', () => setModo('register'));
+
+                btnTogglePass?.addEventListener('click', () => {
+                    if (!passInput) return;
+                    const mostrar = passInput.type === 'password';
+                    passInput.type = mostrar ? 'text' : 'password';
+                    btnTogglePass.innerHTML = mostrar
+                        ? '<i class="fas fa-eye-slash"></i>'
+                        : '<i class="fas fa-eye"></i>';
+                });
+
+                btnForgot?.addEventListener('click', async () => {
+                    hideMsg();
+                    const email = (emailInput?.value || '').trim();
+                    if (!email || !email.includes('@')) {
+                        showMsg('Escribe tu correo electrónico arriba y luego presiona "¿Olvidaste tu contraseña?".', 'err');
+                        emailInput?.focus();
+                        return;
+                    }
+                    btnForgot.disabled = true;
                     try {
-                        const res = await window.SUPERVISION_FB.iniciarSesionGoogle({});
-                        if (res && res.needsSupervisorSelection) {
+                        await window.SUPERVISION_FB.restablecerPasswordCorreo(email);
+                        showMsg(`Enviamos un enlace para restablecer tu contraseña a ${email}. Revisa tu bandeja de entrada o Spam.`, 'ok');
+                    } catch (err) {
+                        showMsg(err?.message || 'No se pudo enviar el correo de recuperación.', 'err');
+                    } finally {
+                        btnForgot.disabled = false;
+                    }
+                });
+
+                async function ejecutarEmailAuth() {
+                    hideMsg();
+                    const email = (emailInput?.value || '').trim();
+                    const password = passInput?.value || '';
+                    if (!email || !email.includes('@')) {
+                        showMsg('Ingresa tu correo electrónico válido.', 'err');
+                        emailInput?.focus();
+                        return;
+                    }
+                    if (password.length < 6) {
+                        showMsg('La contraseña debe tener al menos 6 caracteres.', 'err');
+                        passInput?.focus();
+                        return;
+                    }
+                    const nombreSup = (supSelect?.value || '').trim() || (supCustom?.value || '').trim();
+                    if (modo === 'register') {
+                        const esAdminCorreo = window.SUPERVISION_FB?.esEmailAdminBootstrap?.(email);
+                        if (!esAdminCorreo && nombreSup.length < 2) {
+                            showMsg('Selecciona tu nombre de supervisor o escríbelo arriba.', 'err');
+                            supSelect?.focus();
+                            return;
+                        }
+                    }
+
+                    btnSubmit.disabled = true;
+                    if (btnGoogle) btnGoogle.disabled = true;
+                    btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modo === 'register' ? 'Creando cuenta...' : 'Verificando...'}</span>`;
+
+                    try {
+                        const res = modo === 'register'
+                            ? await window.SUPERVISION_FB.registrarCuentaCorreo({ email, password, nombreSupervisor: nombreSup })
+                            : await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
+
+                        if (res && res.needsEmailVerification) {
+                            avisoVerificacionEmail = res.email || email;
                             Swal.close();
-                            sesionResultado = await pedirNombreSupervisorPrimerIngreso(res.supervisoresActivos, res.user?.displayName || '');
+                            return;
+                        }
+                        if (res && res.needsSupervisorSelection) {
+                            pendienteSeleccion = res;
+                            Swal.close();
                             return;
                         }
                         saveSession(res);
                         sesionResultado = getSession();
                         Swal.close();
                     } catch (err) {
-                        const msg = (err && err.code === 'auth/popup-closed-by-user')
-                            ? 'Se cerró la ventana de Google antes de completar el acceso.'
-                            : (err?.message || 'No se pudo iniciar sesión con Google.');
-                        if (errEl) {
-                            errEl.textContent = msg;
-                            errEl.style.display = 'block';
+                        showMsg(err?.message || 'No se pudo iniciar sesión.', 'err');
+                        btnSubmit.disabled = false;
+                        if (btnGoogle) btnGoogle.disabled = false;
+                        setModo(modo);
+                    }
+                }
+
+                btnSubmit?.addEventListener('click', ejecutarEmailAuth);
+                passInput?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); ejecutarEmailAuth(); }
+                });
+                emailInput?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); passInput?.focus(); }
+                });
+
+                btnGoogle?.addEventListener('click', async () => {
+                    hideMsg();
+                    btnGoogle.disabled = true;
+                    if (btnSubmit) btnSubmit.disabled = true;
+                    btnGoogle.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
+                    try {
+                        const res = await window.SUPERVISION_FB.iniciarSesionGoogle({});
+                        if (res && res.needsSupervisorSelection) {
+                            pendienteSeleccion = res;
+                            Swal.close();
+                            return;
                         }
-                        btn.disabled = false;
-                        btn.innerHTML = '<i class="fab fa-google" style="color:#ea4335; font-size:1.05rem;"></i><span>Continuar con Google</span>';
+                        saveSession(res);
+                        sesionResultado = getSession();
+                        Swal.close();
+                    } catch (err) {
+                        showMsg(err?.message || 'No se pudo iniciar sesión con Google.', 'err');
+                        btnGoogle.disabled = false;
+                        if (btnSubmit) btnSubmit.disabled = false;
+                        btnGoogle.innerHTML = '<i class="fab fa-google" style="color:#ea4335; font-size:1rem;"></i><span>Continuar con Google</span>';
                     }
                 });
+
+                setTimeout(() => emailInput?.focus(), 60);
             }
         });
+
+        if (avisoVerificacionEmail) {
+            await mostrarAvisoVerificacionAdmin(avisoVerificacionEmail);
+            return null;
+        }
+        if (pendienteSeleccion) {
+            sesionResultado = await pedirNombreSupervisorPrimerIngreso(
+                pendienteSeleccion.supervisoresActivos,
+                pendienteSeleccion.user?.displayName || ''
+            );
+        }
 
         if (sesionResultado) {
             if (typeof onSuccess === 'function') onSuccess(sesionResultado);
@@ -547,8 +883,15 @@ window.SUPERVISION_AUTH = (function () {
         getSession,
         saveSession,
         clearSession,
+        cerrarSesionCompleta,
         ensureFirebaseSession,
         iniciarSesionGoogle,
+        iniciarSesionCorreo,
+        registrarCuentaCorreo,
+        restablecerPasswordCorreo,
+        getPageSnapshotCache,
+        setPageSnapshotCache,
+        clearPageSnapshotCaches,
         getSupervisores,
         getCachedSupervisores,
         setCachedSupervisores,

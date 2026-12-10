@@ -7,6 +7,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -20,12 +21,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.0">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.3">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js"></script>
-    <script src="js/supervision-firebase.js?v=3.0.0"></script>
-    <script src="js/supervision-auth.js?v=3.0.0"></script>
+    <script src="js/supervision-firebase.js?v=3.0.3"></script>
+    <script src="js/supervision-auth.js?v=3.0.3"></script>
 </head>
 
 <body>
@@ -42,16 +43,68 @@
 
     <div class="app-container">
 
-        <!-- ==================== PANTALLA DE INICIO DE SESIÓN CON GOOGLE ==================== -->
+        <!-- ==================== PANTALLA DE INICIO DE SESIÓN ==================== -->
         <div id="menuLoginGate" class="sup-gate-wrap" style="display:none;">
             <div class="sup-gate-card">
                 <div class="sup-gate-icon">
                     <i class="fas fa-user-shield"></i>
                 </div>
                 <h2 class="sup-gate-title">Iniciar sesión</h2>
-                <p class="sup-gate-sub">Ingresa con tu cuenta de Google para acceder en tiempo real al módulo de supervisión.</p>
+                <p class="sup-gate-sub">Ingresa con tu correo de trabajo (<strong>@grupomacdel.com</strong>) o con Google para acceder en tiempo real.</p>
+
+                <div class="sup-gate-tabs" role="tablist">
+                    <button type="button" class="sup-gate-tab active" id="gateTabLogin" onclick="cambiarModoGate('login')">
+                        <i class="fas fa-sign-in-alt"></i><span>Ingresar</span>
+                    </button>
+                    <button type="button" class="sup-gate-tab" id="gateTabRegister" onclick="cambiarModoGate('register')">
+                        <i class="fas fa-user-plus"></i><span>Crear cuenta</span>
+                    </button>
+                </div>
 
                 <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
+                <div id="gateSuccessMsg" class="sup-gate-success" role="status"></div>
+
+                <form id="gateEmailForm" onsubmit="enviarFormularioGate(event)" novalidate>
+                    <div id="gateRegisterFields" style="display:none;">
+                        <div class="sup-gate-field">
+                            <label for="gateSupSelect">Tu nombre de supervisor</label>
+                            <select id="gateSupSelect">
+                                <option value="">Seleccionar de la lista...</option>
+                            </select>
+                        </div>
+                        <div class="sup-gate-field">
+                            <input type="text" id="gateSupCustom" maxlength="80" placeholder="O escribe tu nombre completo">
+                        </div>
+                    </div>
+
+                    <div class="sup-gate-field">
+                        <label for="gateEmailInput">Correo electrónico</label>
+                        <input type="email" id="gateEmailInput" autocomplete="username" placeholder="nombre@grupomacdel.com" required>
+                    </div>
+
+                    <div class="sup-gate-field">
+                        <label for="gatePassInput">Contraseña</label>
+                        <div class="sup-pwd-wrap">
+                            <input type="password" id="gatePassInput" autocomplete="current-password" placeholder="Mínimo 6 caracteres" required>
+                            <button type="button" class="sup-pwd-toggle" id="gateTogglePass" onclick="togglePassGate()" aria-label="Mostrar u ocultar contraseña">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="sup-gate-forgot-wrap" id="gateForgotWrap">
+                        <button type="button" class="sup-gate-forgot-btn" id="gateBtnForgot" onclick="restablecerPassDesdeGate()">
+                            ¿Olvidaste tu contraseña?
+                        </button>
+                    </div>
+
+                    <button type="submit" class="sup-gate-submit" id="gateBtnSubmit">
+                        <i class="fas fa-sign-in-alt"></i>
+                        <span>Ingresar con correo</span>
+                    </button>
+                </form>
+
+                <div class="sup-gate-divider"><span>o continúa con</span></div>
 
                 <button type="button" class="sup-gate-google-btn" id="gateBtnGoogle" onclick="iniciarConGoogleGate()">
                     <i class="fab fa-google"></i>
@@ -105,18 +158,156 @@
         e.preventDefault();
     });
 
+    let modoGateActual = 'login';
+
     function mostrarErrorGate(msg) {
         const el = document.getElementById('gateErrorMsg');
+        const ok = document.getElementById('gateSuccessMsg');
+        if (ok) { ok.textContent = ''; ok.style.display = 'none'; }
         if (!el) return;
         el.textContent = msg;
         el.style.display = 'block';
     }
 
-    function ocultarErrorGate() {
+    function mostrarExitoGate(msg) {
+        const ok = document.getElementById('gateSuccessMsg');
         const el = document.getElementById('gateErrorMsg');
-        if (el) {
-            el.textContent = '';
-            el.style.display = 'none';
+        if (el) { el.textContent = ''; el.style.display = 'none'; }
+        if (!ok) return;
+        ok.textContent = msg;
+        ok.style.display = 'block';
+    }
+
+    function ocultarMensajesGate() {
+        const el = document.getElementById('gateErrorMsg');
+        const ok = document.getElementById('gateSuccessMsg');
+        if (el) { el.textContent = ''; el.style.display = 'none'; }
+        if (ok) { ok.textContent = ''; ok.style.display = 'none'; }
+    }
+
+    function poblarSelectSupervisoresGate() {
+        const sel = document.getElementById('gateSupSelect');
+        if (!sel || !window.SUPERVISION_AUTH) return;
+        const lista = window.SUPERVISION_AUTH.getCachedSupervisores();
+        const prev = sel.value;
+        sel.innerHTML = '<option value="">Seleccionar de la lista...</option>';
+        lista.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s;
+            opt.textContent = s;
+            if (prev === s) opt.selected = true;
+            sel.appendChild(opt);
+        });
+    }
+
+    function cambiarModoGate(modo) {
+        modoGateActual = modo === 'register' ? 'register' : 'login';
+        ocultarMensajesGate();
+        const esReg = modoGateActual === 'register';
+        document.getElementById('gateTabLogin')?.classList.toggle('active', !esReg);
+        document.getElementById('gateTabRegister')?.classList.toggle('active', esReg);
+        const regFields = document.getElementById('gateRegisterFields');
+        const forgotWrap = document.getElementById('gateForgotWrap');
+        const passInput = document.getElementById('gatePassInput');
+        const btnSubmit = document.getElementById('gateBtnSubmit');
+        if (regFields) regFields.style.display = esReg ? 'block' : 'none';
+        if (forgotWrap) forgotWrap.style.display = esReg ? 'none' : 'block';
+        if (passInput) passInput.setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
+        if (btnSubmit) {
+            btnSubmit.innerHTML = esReg
+                ? '<i class="fas fa-user-plus"></i><span>Crear cuenta</span>'
+                : '<i class="fas fa-sign-in-alt"></i><span>Ingresar con correo</span>';
+        }
+    }
+
+    function togglePassGate() {
+        const inp = document.getElementById('gatePassInput');
+        const btn = document.getElementById('gateTogglePass');
+        if (!inp || !btn) return;
+        const mostrar = inp.type === 'password';
+        inp.type = mostrar ? 'text' : 'password';
+        btn.innerHTML = mostrar ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+    }
+
+    async function restablecerPassDesdeGate() {
+        ocultarMensajesGate();
+        const email = (document.getElementById('gateEmailInput')?.value || '').trim();
+        if (!email || !email.includes('@')) {
+            mostrarErrorGate('Escribe primero tu correo electrónico arriba para enviarte el enlace de recuperación.');
+            document.getElementById('gateEmailInput')?.focus();
+            return;
+        }
+        const btn = document.getElementById('gateBtnForgot');
+        if (btn) btn.disabled = true;
+        try {
+            await window.SUPERVISION_AUTH.restablecerPasswordCorreo(email);
+            mostrarExitoGate(`Enviamos un enlace de recuperación a ${email}. Revisa tu bandeja de entrada o Spam.`);
+        } catch (err) {
+            mostrarErrorGate(err?.message || 'No se pudo enviar el correo de recuperación.');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function enviarFormularioGate(ev) {
+        ev.preventDefault();
+        ocultarMensajesGate();
+        const email = (document.getElementById('gateEmailInput')?.value || '').trim();
+        const password = document.getElementById('gatePassInput')?.value || '';
+        const supSel = (document.getElementById('gateSupSelect')?.value || '').trim();
+        const supCustom = (document.getElementById('gateSupCustom')?.value || '').trim();
+        const nombreSupervisor = supSel || supCustom;
+
+        if (!email || !email.includes('@')) {
+            mostrarErrorGate('Ingresa tu correo electrónico válido (ej. usuario@grupomacdel.com).');
+            document.getElementById('gateEmailInput')?.focus();
+            return;
+        }
+        if (password.length < 6) {
+            mostrarErrorGate('La contraseña debe tener al menos 6 caracteres.');
+            document.getElementById('gatePassInput')?.focus();
+            return;
+        }
+        if (modoGateActual === 'register') {
+            const esAdminCorreo = window.SUPERVISION_FB?.esEmailAdminBootstrap?.(email);
+            if (!esAdminCorreo && nombreSupervisor.length < 2) {
+                mostrarErrorGate('Selecciona tu nombre de supervisor o escríbelo arriba.');
+                document.getElementById('gateSupSelect')?.focus();
+                return;
+            }
+        }
+
+        const btnSubmit = document.getElementById('gateBtnSubmit');
+        const btnGoogle = document.getElementById('gateBtnGoogle');
+        if (btnSubmit) {
+            btnSubmit.disabled = true;
+            btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modoGateActual === 'register' ? 'Creando cuenta...' : 'Ingresando...'}</span>`;
+        }
+        if (btnGoogle) btnGoogle.disabled = true;
+
+        try {
+            const nueva = modoGateActual === 'register'
+                ? await window.SUPERVISION_AUTH.registrarCuentaCorreo({ email, password, nombreSupervisor })
+                : await window.SUPERVISION_AUTH.iniciarSesionCorreo({ email, password });
+
+            if (nueva) {
+                sincronizarEstadoSesionMenu();
+                if (window.Swal) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
+                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                    });
+                }
+            }
+        } catch (err) {
+            mostrarErrorGate(err?.message || 'No se pudo iniciar sesión.');
+        } finally {
+            if (btnSubmit) {
+                btnSubmit.disabled = false;
+                cambiarModoGate(modoGateActual);
+            }
+            if (btnGoogle) btnGoogle.disabled = false;
         }
     }
 
@@ -148,12 +339,14 @@
     }
 
     async function iniciarConGoogleGate() {
-        ocultarErrorGate();
+        ocultarMensajesGate();
         const btn = document.getElementById('gateBtnGoogle');
+        const btnSubmit = document.getElementById('gateBtnSubmit');
         if (btn) {
             btn.disabled = true;
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
         }
+        if (btnSubmit) btnSubmit.disabled = true;
         try {
             const nueva = await window.SUPERVISION_AUTH.iniciarSesionGoogle({});
             if (nueva) {
@@ -167,15 +360,13 @@
                 }
             }
         } catch (err) {
-            const msg = (err && err.code === 'auth/popup-closed-by-user')
-                ? 'Se cerró la ventana antes de completar el inicio de sesión.'
-                : (err?.message || 'No se pudo iniciar sesión con Google.');
-            mostrarErrorGate(msg);
+            mostrarErrorGate(err?.message || 'No se pudo iniciar sesión con Google.');
         } finally {
             if (btn) {
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fab fa-google"></i><span>Continuar con Google</span>';
             }
+            if (btnSubmit) btnSubmit.disabled = false;
         }
     }
 
@@ -218,7 +409,7 @@
         } else if (res.isDenied && esAdmin) {
             await window.SUPERVISION_AUTH.abrirModalGestionSupervisores();
         } else if (res.dismiss === Swal.DismissReason.cancel) {
-            window.SUPERVISION_AUTH.clearSession();
+            await window.SUPERVISION_AUTH.cerrarSesionCompleta();
             sincronizarEstadoSesionMenu();
             Swal.fire({
                 icon: 'info',
@@ -228,11 +419,15 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', async () => {
-        sincronizarEstadoSesionMenu();
+    // Pintado instantáneo en 0ms antes de esperar a Firebase ESM
+    poblarSelectSupervisoresGate();
+    sincronizarEstadoSesionMenu();
+
+    document.addEventListener('DOMContentLoaded', () => {
         if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-            await window.SUPERVISION_AUTH.ensureFirebaseSession();
-            sincronizarEstadoSesionMenu();
+            window.SUPERVISION_AUTH.ensureFirebaseSession().then(() => {
+                sincronizarEstadoSesionMenu();
+            }).catch(() => {});
         }
     });
 </script>

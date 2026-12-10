@@ -6,7 +6,7 @@
 // =========================================================================
 
 window.SUPERVISION_FB = (function () {
-    const BOOTSTRAP_ADMIN_EMAILS = ['pibrisadmin@gmail.com', 'jeancarlozelaya@gmail.com'];
+    const BOOTSTRAP_ADMIN_EMAILS = ['pibrisadmin@gmail.com', 'jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
     const SDK_VERSION = '11.4.0';
 
     const OperationType = Object.freeze({
@@ -113,6 +113,11 @@ window.SUPERVISION_FB = (function () {
                 getAuth: authMod.getAuth,
                 GoogleAuthProvider: authMod.GoogleAuthProvider,
                 signInWithPopup: authMod.signInWithPopup,
+                signInWithEmailAndPassword: authMod.signInWithEmailAndPassword,
+                createUserWithEmailAndPassword: authMod.createUserWithEmailAndPassword,
+                sendPasswordResetEmail: authMod.sendPasswordResetEmail,
+                sendEmailVerification: authMod.sendEmailVerification,
+                updateProfile: authMod.updateProfile,
                 signOut: authMod.signOut,
                 onAuthStateChanged: authMod.onAuthStateChanged,
                 getFirestore: fsMod.getFirestore,
@@ -332,9 +337,44 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    function traducirErrorAuth(err) {
+        const code = String((err && err.code) || '').toLowerCase();
+        switch (code) {
+            case 'auth/invalid-credential':
+            case 'auth/wrong-password':
+            case 'auth/user-not-found':
+                return 'Correo o contraseña incorrectos. Verifica tus datos o crea tu cuenta si es tu primer ingreso.';
+            case 'auth/invalid-email':
+                return 'Ingresa un correo electrónico válido (ejemplo: usuario@grupomacdel.com).';
+            case 'auth/email-already-in-use':
+                return 'Este correo ya tiene una cuenta registrada. Usa la opción "Ingresar" o restablece tu contraseña.';
+            case 'auth/weak-password':
+                return 'La contraseña debe tener al menos 6 caracteres.';
+            case 'auth/too-many-requests':
+                return 'Demasiados intentos seguidos. Espera unos minutos e intenta nuevamente.';
+            case 'auth/operation-not-allowed':
+                return 'El acceso con correo y contraseña aún no está activado en Firebase. El administrador debe habilitar "Correo electrónico/contraseña" en Firebase Console.';
+            case 'auth/popup-closed-by-user':
+                return 'Se cerró la ventana de Google antes de completar el inicio de sesión.';
+            case 'auth/popup-blocked':
+                return 'El navegador bloqueó la ventana emergente de Google. Permite ventanas emergentes o ingresa con tu correo y contraseña.';
+            case 'auth/unauthorized-domain':
+                return 'Este dominio aún no está autorizado en Firebase Authentication.';
+            case 'auth/network-request-failed':
+                return 'No se pudo conectar a internet para verificar tu cuenta.';
+            default:
+                return (err && err.message) ? err.message : 'No se pudo completar el acceso.';
+        }
+    }
+
     async function iniciarSesionGoogle({ supervisorSeleccionado = '' } = {}) {
         await ensureInit();
-        const cred = await sdk.signInWithPopup(auth, googleProvider);
+        let cred;
+        try {
+            cred = await sdk.signInWithPopup(auth, googleProvider);
+        } catch (err) {
+            throw new Error(traducirErrorAuth(err));
+        }
         const user = cred && cred.user;
         if (!user) throw new Error('No se pudo completar el inicio de sesión con Google.');
         if (!user.emailVerified) {
@@ -364,7 +404,6 @@ window.SUPERVISION_FB = (function () {
             };
         }
 
-        // Nuevo supervisor sin perfil previo en Firestore
         let nombreFinal = truncar(supervisorSeleccionado, 100);
         if (!nombreFinal) {
             const activos = await listarSupervisoresActivos();
@@ -381,16 +420,140 @@ window.SUPERVISION_FB = (function () {
         return await registrarPerfilSupervisor(user, nombreFinal);
     }
 
+    async function iniciarSesionCorreo({ email = '', password = '' } = {}) {
+        await ensureInit();
+        const emailLimpio = truncar(email, 160).toLowerCase();
+        const pass = String(password || '');
+        if (!emailLimpio || !emailLimpio.includes('@')) {
+            throw new Error('Ingresa un correo electrónico válido.');
+        }
+        if (pass.length < 6) {
+            throw new Error('Ingresa tu contraseña (mínimo 6 caracteres).');
+        }
+
+        let cred;
+        try {
+            cred = await sdk.signInWithEmailAndPassword(auth, emailLimpio, pass);
+        } catch (err) {
+            throw new Error(traducirErrorAuth(err));
+        }
+        const user = cred && cred.user;
+        if (!user) throw new Error('No se pudo iniciar sesión.');
+
+        if (esEmailAdminBootstrap(user.email) && !user.emailVerified) {
+            try { await sdk.sendEmailVerification(user); } catch (e) {}
+            await sdk.signOut(auth);
+            return {
+                needsEmailVerification: true,
+                email: user.email || emailLimpio
+            };
+        }
+
+        const esAdmin = await verificarEsAdmin(user);
+        if (esAdmin) {
+            return await asegurarPerfilAdmin(user);
+        }
+
+        const perfil = await obtenerPerfilUsuario(user.uid);
+        if (perfil) {
+            if (perfil.estado === 'Deshabilitado') {
+                await sdk.signOut(auth);
+                throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
+            }
+            await guardarPerfilPrivado(user.uid, user.email || emailLimpio);
+            return {
+                uid: user.uid,
+                role: perfil.role === 'admin' ? 'admin' : 'supervisor',
+                supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
+                displayName: perfil.nombre,
+                email: user.email || emailLimpio,
+                token: `fb:${user.uid}`
+            };
+        }
+
+        const activos = await listarSupervisoresActivos();
+        return {
+            needsSupervisorSelection: true,
+            user: {
+                uid: user.uid,
+                displayName: user.displayName || '',
+                email: user.email || emailLimpio
+            },
+            supervisoresActivos: activos
+        };
+    }
+
+    async function registrarCuentaCorreo({ email = '', password = '', nombreSupervisor = '' } = {}) {
+        await ensureInit();
+        const emailLimpio = truncar(email, 160).toLowerCase();
+        const pass = String(password || '');
+        const esAdminEmail = esEmailAdminBootstrap(emailLimpio);
+        const nombreLimpio = truncar(nombreSupervisor, 100);
+
+        if (!emailLimpio || !emailLimpio.includes('@')) {
+            throw new Error('Ingresa un correo electrónico válido (ej. nizaguirre@grupomacdel.com).');
+        }
+        if (pass.length < 6) {
+            throw new Error('La contraseña debe tener al menos 6 caracteres.');
+        }
+        if (!esAdminEmail && nombreLimpio.length < 2) {
+            throw new Error('Selecciona o escribe tu nombre de supervisor para crear tu cuenta.');
+        }
+
+        let cred;
+        try {
+            cred = await sdk.createUserWithEmailAndPassword(auth, emailLimpio, pass);
+        } catch (err) {
+            throw new Error(traducirErrorAuth(err));
+        }
+        const user = cred && cred.user;
+        if (!user) throw new Error('No se pudo crear la cuenta.');
+
+        const displayFinal = nombreLimpio || (esAdminEmail ? 'ADMINISTRADOR' : 'Supervisor');
+        try {
+            await sdk.updateProfile(user, { displayName: displayFinal });
+        } catch (e) {}
+
+        if (esAdminEmail && !user.emailVerified) {
+            try { await sdk.sendEmailVerification(user); } catch (e) {}
+            await sdk.signOut(auth);
+            return {
+                needsEmailVerification: true,
+                created: true,
+                email: user.email || emailLimpio
+            };
+        }
+
+        return await registrarPerfilSupervisor(user, displayFinal);
+    }
+
+    async function restablecerPasswordCorreo(email) {
+        await ensureInit();
+        const emailLimpio = truncar(email, 160).toLowerCase();
+        if (!emailLimpio || !emailLimpio.includes('@')) {
+            throw new Error('Escribe primero tu correo electrónico para enviarte el enlace de recuperación.');
+        }
+        try {
+            await sdk.sendPasswordResetEmail(auth, emailLimpio);
+            return { ok: true, email: emailLimpio };
+        } catch (err) {
+            throw new Error(traducirErrorAuth(err));
+        }
+    }
+
     async function completarRegistroSupervisor(nombreSupervisor) {
         await ensureInit();
         const user = auth && auth.currentUser;
-        if (!user) throw new Error('No hay una cuenta de Google activa.');
+        if (!user) throw new Error('No hay una cuenta activa.');
         return await registrarPerfilSupervisor(user, nombreSupervisor);
     }
 
     async function resolverSesionActualFirebase() {
         const user = await waitForAuthReady();
-        if (!user || !user.emailVerified) return null;
+        if (!user) return null;
+        if (esEmailAdminBootstrap(user.email) && !user.emailVerified) {
+            return null;
+        }
         const esAdmin = await verificarEsAdmin(user);
         if (esAdmin) {
             return await asegurarPerfilAdmin(user);
@@ -587,8 +750,7 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function suscribirProgramaciones(anio, sesion, onData, onError) {
-        await ensureInit();
-        const user = auth && auth.currentUser;
+        const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_programaciones';
         const q = sesion.role === 'admin'
@@ -772,8 +934,7 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function suscribirReportes(anio, sesion, onData, onError) {
-        await ensureInit();
-        const user = auth && auth.currentUser;
+        const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_reportes';
         const q = sesion.role === 'admin'
@@ -793,8 +954,7 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function suscribirHallazgos(sesion, onData, onError) {
-        await ensureInit();
-        const user = auth && auth.currentUser;
+        const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_hallazgos';
         const q = sesion.role === 'admin'
@@ -842,9 +1002,8 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function guardarReporteYHallazgos({ reporte, hallazgos = [], programacionId = '' }) {
-        await ensureInit();
-        const user = auth && auth.currentUser;
-        if (!user) throw new Error('Debes iniciar sesión con Google para guardar el reporte.');
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes iniciar sesión para guardar el reporte.');
 
         const reporteId = truncar(reporte.reporteId || generarIdSeguro('SUP'), 128).replace(/[^a-zA-Z0-9_-]/g, '_');
         const fechaIso = truncar(reporte.fechaIso, 10);
@@ -1351,10 +1510,16 @@ window.SUPERVISION_FB = (function () {
         waitForAuthReady,
         onAuthChange,
         handleFirestoreError,
+        traducirErrorAuth,
+        esEmailAdminBootstrap,
         iniciarSesionGoogle,
+        iniciarSesionCorreo,
+        registrarCuentaCorreo,
+        restablecerPasswordCorreo,
         completarRegistroSupervisor,
         resolverSesionActualFirebase,
         cerrarSesionGoogle,
+        cerrarSesion: cerrarSesionGoogle,
         listarSupervisoresActivos,
         listarSupervisoresAdmin,
         agregarSupervisor,

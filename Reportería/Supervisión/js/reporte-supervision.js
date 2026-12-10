@@ -2147,14 +2147,32 @@ document.addEventListener('DOMContentLoaded', async function() {
         $fechaInput = $('#fecha-supervision');
         $btnPag1Siguiente = $('#btn-pag1-siguiente');
         if (window.SUPERVISION_AUTH) {
-            if (typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-                await window.SUPERVISION_AUTH.ensureFirebaseSession();
-            }
-            if (!window.SUPERVISION_AUTH.getSession()) {
-                const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
-                if (!nuevaSesion) {
-                    window.location.href = 'Pag - Reporte de Supervisión.html';
-                    return;
+            const sesionLocal = window.SUPERVISION_AUTH.getSession();
+            if (sesionLocal) {
+                if (typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                    window.SUPERVISION_AUTH.ensureFirebaseSession().then(async (fbSes) => {
+                        if (!fbSes) {
+                            const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                            if (!nuevaSesion) {
+                                window.location.href = 'Pag - Reporte de Supervisión.html';
+                                return;
+                            }
+                            aplicarSupervisorDesdeSesion();
+                        } else if (fbSes.supervisor !== sesionLocal.supervisor || fbSes.role !== sesionLocal.role) {
+                            aplicarSupervisorDesdeSesion();
+                        }
+                    }).catch(() => {});
+                }
+            } else {
+                if (typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                    await window.SUPERVISION_AUTH.ensureFirebaseSession();
+                }
+                if (!window.SUPERVISION_AUTH.getSession()) {
+                    const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                    if (!nuevaSesion) {
+                        window.location.href = 'Pag - Reporte de Supervisión.html';
+                        return;
+                    }
                 }
             }
         }

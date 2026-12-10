@@ -35,7 +35,7 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isVerifiedUser() &&
-        request.auth.token.email in ['pibrisadmin@gmail.com', 'jeancarlozelaya@gmail.com'];
+        request.auth.token.email in ['pibrisadmin@gmail.com', 'jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
     }
 
     function isAdmin() {
@@ -44,7 +44,7 @@ service cloud.firestore {
     }
 
     function isActiveUser() {
-      return isVerifiedUser() &&
+      return isSignedIn() &&
         exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo';
     }
@@ -231,7 +231,7 @@ service cloud.firestore {
     match /sup_usuarios/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerifiedUser() && isValidId(uid) && isValidSupUsuario(incoming()) &&
+      allow create: if isSignedIn() && isValidId(uid) && isValidSupUsuario(incoming()) &&
         incoming().uid == uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -239,7 +239,7 @@ service cloud.firestore {
           isAdmin() ||
           (isOwner(uid) && incoming().role == 'supervisor' && incoming().estado == 'Activo')
         );
-      allow update: if isVerifiedUser() && isValidId(uid) && isValidSupUsuario(incoming()) &&
+      allow update: if isSignedIn() && isValidId(uid) && isValidSupUsuario(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -257,12 +257,12 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isValidId(uid) && docId == 'info' && (isOwner(uid) || isAdmin());
         allow list: if false;
-        allow create: if isVerifiedUser() && isValidId(uid) && docId == 'info' &&
+        allow create: if isSignedIn() && isValidId(uid) && docId == 'info' &&
           isValidSupUsuarioPrivate(incoming()) &&
           incoming().uid == uid &&
           incoming().updatedAt == request.time &&
           (isOwner(uid) || isAdmin());
-        allow update: if isVerifiedUser() && isValidId(uid) && docId == 'info' &&
+        allow update: if isSignedIn() && isValidId(uid) && docId == 'info' &&
           isValidSupUsuarioPrivate(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time &&
@@ -289,14 +289,14 @@ service cloud.firestore {
         (isAdmin() || existing().supervisorUid == request.auth.uid);
       allow list: if isSignedIn() &&
         (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isVerifiedUser() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+      allow create: if isSignedIn() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Programada')
         );
-      allow update: if isVerifiedUser() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+      allow update: if isSignedIn() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
@@ -330,7 +330,7 @@ service cloud.firestore {
         (isAdmin() || existing().supervisorUid == request.auth.uid);
       allow list: if isSignedIn() &&
         (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isVerifiedUser() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+      allow create: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == reporteId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -338,7 +338,7 @@ service cloud.firestore {
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().eliminado == false)
         );
-      allow update: if isVerifiedUser() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+      allow update: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == existing().reporteId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -364,14 +364,14 @@ service cloud.firestore {
         (isAdmin() || existing().supervisorUid == request.auth.uid);
       allow list: if isSignedIn() &&
         (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isVerifiedUser() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+      allow create: if isSignedIn() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto')
         );
-      allow update: if isVerifiedUser() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+      allow update: if isSignedIn() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().idHallazgo == existing().idHallazgo &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&

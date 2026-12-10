@@ -1075,16 +1075,87 @@ window.SUPERVISION_FB = (function () {
         return docData;
     }
 
+    function suscribirConUnionSupervisor({ path, adminQuery, uidQuery, nameQuery, sesion, mapSnap, onData, onError }) {
+        const manejarError = (err) => {
+            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
+                if (typeof onError === 'function') onError(wrapped);
+            }
+        };
+
+        if (sesion.role === 'admin') {
+            return sdk.onSnapshot(adminQuery, (snap) => {
+                onData(mapSnap(snap.docs));
+            }, manejarError);
+        }
+
+        const docsPorUid = new Map();
+        const docsPorNombre = new Map();
+        let uidListo = false;
+        let nombreListo = !nameQuery;
+        let activo = true;
+
+        function emitirUnion() {
+            if (!activo) return;
+            if (!uidListo || !nombreListo) return;
+            const combinados = new Map();
+            docsPorNombre.forEach((docSnap, id) => combinados.set(id, docSnap));
+            docsPorUid.forEach((docSnap, id) => combinados.set(id, docSnap));
+            onData(mapSnap(Array.from(combinados.values())));
+        }
+
+        const unsubUid = sdk.onSnapshot(uidQuery, (snap) => {
+            docsPorUid.clear();
+            snap.docs.forEach(d => docsPorUid.set(d.id, d));
+            uidListo = true;
+            emitirUnion();
+        }, manejarError);
+
+        let unsubNombre = () => {};
+        if (nameQuery) {
+            unsubNombre = sdk.onSnapshot(nameQuery, (snap) => {
+                docsPorNombre.clear();
+                snap.docs.forEach(d => docsPorNombre.set(d.id, d));
+                nombreListo = true;
+                emitirUnion();
+            }, (err) => {
+                // Si el nombre aún no coincide con el allowlist, no bloquear los docs por UID
+                console.warn(`Suscripción secundaria por nombre en ${path}:`, err?.message || err);
+                nombreListo = true;
+                emitirUnion();
+            });
+        }
+
+        return () => {
+            activo = false;
+            try { unsubUid(); } catch (e) {}
+            try { unsubNombre(); } catch (e) {}
+        };
+    }
+
+    async function resolverUidSupervisorPorNombreAdmin(nombreSupervisor) {
+        const limpio = truncar(nombreSupervisor || '', 100);
+        if (!limpio) return slugId('supervisor', 'sup');
+        try {
+            const roster = await listarSupervisoresAdmin();
+            const match = roster.find(r => String(r.nombre || '').trim().toLowerCase() === limpio.toLowerCase());
+            if (match && match.linkedUid) return match.linkedUid;
+        } catch (e) {}
+        return slugId(limpio, 'sup');
+    }
+
     async function suscribirProgramaciones(anio, sesion, onData, onError) {
         const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_programaciones';
-        const q = sesion.role === 'admin'
-            ? sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500))
-            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(300));
+        const supNombre = truncar(sesion.supervisor || '', 100);
 
-        return sdk.onSnapshot(q, (snap) => {
-            const lista = snap.docs.map(d => {
+        return suscribirConUnionSupervisor({
+            path,
+            sesion,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(300)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(300)) : null,
+            mapSnap: (docs) => docs.map(d => {
                 const x = d.data();
                 const horaIni = x.horaProgramada || '08:00';
                 let horaFin = x.horaFin || '';
@@ -1118,12 +1189,9 @@ window.SUPERVISION_FB = (function () {
                     canceladoPor: x.canceladoPor || '',
                     fechaCancelacion: x.fechaCancelacion || ''
                 };
-            });
-            onData(lista);
-        }, (err) => {
-            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
-                if (typeof onError === 'function') onError(wrapped);
-            }
+            }).filter(p => !anio || Number(p.anio) === Number(anio)),
+            onData,
+            onError
         });
     }
 
@@ -1171,8 +1239,11 @@ window.SUPERVISION_FB = (function () {
             const parts = fecha.split('-');
             const anio = parseInt(parts[0], 10) || new Date().getFullYear();
             const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
+            const supNombre = truncar(cambios.supervisor || cambios.colaborador, 100);
+            const supUid = await resolverUidSupervisorPorNombreAdmin(supNombre);
             const updatePayload = {
-                supervisor: truncar(cambios.supervisor || cambios.colaborador, 100),
+                supervisorUid: truncar(supUid, 128),
+                supervisor: supNombre,
                 proyecto: truncar(cambios.proyecto, 120),
                 ubicacion: truncar(cambios.ubicacion || '', 160),
                 subUbicacion: truncar(cambios.subUbicacion || '', 160),
@@ -1263,19 +1334,19 @@ window.SUPERVISION_FB = (function () {
         const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_reportes';
-        const q = sesion.role === 'admin'
-            ? sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500))
-            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400));
+        const supNombre = truncar(sesion.supervisor || '', 100);
 
-        return sdk.onSnapshot(q, (snap) => {
-            const lista = snap.docs
+        return suscribirConUnionSupervisor({
+            path,
+            sesion,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(400)) : null,
+            mapSnap: (docs) => docs
                 .map(d => ({ id: d.id, ...d.data() }))
-                .filter(r => r.eliminado !== true);
-            onData(lista);
-        }, (err) => {
-            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
-                if (typeof onError === 'function') onError(wrapped);
-            }
+                .filter(r => r.eliminado !== true && (!anio || Number(r.anio) === Number(anio))),
+            onData,
+            onError
         });
     }
 
@@ -1283,47 +1354,50 @@ window.SUPERVISION_FB = (function () {
         const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const path = 'sup_hallazgos';
-        const q = sesion.role === 'admin'
-            ? sdk.query(sdk.collection(db, path), sdk.limit(500))
-            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400));
+        const supNombre = truncar(sesion.supervisor || '', 100);
 
-        return sdk.onSnapshot(q, (snap) => {
-            const lista = snap.docs.map(d => {
-                const h = d.data();
-                return {
-                    id: d.id,
-                    idHallazgo: h.idHallazgo || d.id,
-                    reporteId: h.reporteId || '',
-                    supervisorUid: h.supervisorUid || '',
-                    supervisor: h.supervisor || '',
-                    proyecto: h.proyecto || '',
-                    ubicacion: h.ubicacion || '',
-                    subUbicacion: h.subUbicacion || '',
-                    area: h.area || '',
-                    hallazgo: h.hallazgo || '',
-                    observacion: h.observacion || '',
-                    prioridad: h.prioridad || 'Media',
-                    estado: h.estado || 'Abierto',
-                    responsable: h.responsable || '',
-                    fechaCreacion: h.fechaCreacion || '',
-                    fechaCreacionIso: h.fechaCreacionIso || '',
-                    hora: h.hora || '',
-                    fechaLimite: h.fechaLimite || '',
-                    fechaCierre: h.fechaCierre || '',
-                    horasResolucion: h.horasResolucion !== undefined ? h.horasResolucion : null,
-                    accionCorrectiva: h.accionCorrectiva || '',
-                    cerradoPor: h.cerradoPor || '',
-                    fotoAntesUrl: h.fotoAntesUrl || '',
-                    fotoDespuesUrl: h.fotoDespuesUrl || '',
-                    vencido: calcularFechaVencida(h.fechaLimite, h.estado)
-                };
-            });
-            lista.sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')) || String(b.idHallazgo).localeCompare(String(a.idHallazgo)));
-            onData(lista);
-        }, (err) => {
-            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
-                if (typeof onError === 'function') onError(wrapped);
-            }
+        return suscribirConUnionSupervisor({
+            path,
+            sesion,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.limit(500)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(400)) : null,
+            mapSnap: (docs) => {
+                const lista = docs.map(d => {
+                    const h = d.data();
+                    return {
+                        id: d.id,
+                        idHallazgo: h.idHallazgo || d.id,
+                        reporteId: h.reporteId || '',
+                        supervisorUid: h.supervisorUid || '',
+                        supervisor: h.supervisor || '',
+                        proyecto: h.proyecto || '',
+                        ubicacion: h.ubicacion || '',
+                        subUbicacion: h.subUbicacion || '',
+                        area: h.area || '',
+                        hallazgo: h.hallazgo || '',
+                        observacion: h.observacion || '',
+                        prioridad: h.prioridad || 'Media',
+                        estado: h.estado || 'Abierto',
+                        responsable: h.responsable || '',
+                        fechaCreacion: h.fechaCreacion || '',
+                        fechaCreacionIso: h.fechaCreacionIso || '',
+                        hora: h.hora || '',
+                        fechaLimite: h.fechaLimite || '',
+                        fechaCierre: h.fechaCierre || '',
+                        horasResolucion: h.horasResolucion !== undefined ? h.horasResolucion : null,
+                        accionCorrectiva: h.accionCorrectiva || '',
+                        cerradoPor: h.cerradoPor || '',
+                        fotoAntesUrl: h.fotoAntesUrl || '',
+                        fotoDespuesUrl: h.fotoDespuesUrl || '',
+                        vencido: calcularFechaVencida(h.fechaLimite, h.estado)
+                    };
+                });
+                lista.sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')) || String(b.idHallazgo).localeCompare(String(a.idHallazgo)));
+                return lista;
+            },
+            onData,
+            onError
         });
     }
 
@@ -1339,13 +1413,24 @@ window.SUPERVISION_FB = (function () {
         const dia = parseInt(parts[2], 10) || new Date().getDate();
         const fechaDisplay = reporte.fecha || `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`;
 
+        const supNombre = truncar(reporte.supervisor, 100);
+        let targetSupervisorUid = user.uid;
+        try {
+            const esAdmin = await verificarEsAdmin(user);
+            if (esAdmin && supNombre) {
+                targetSupervisorUid = truncar(await resolverUidSupervisorPorNombreAdmin(supNombre), 128);
+            }
+        } catch (e) {
+            targetSupervisorUid = user.uid;
+        }
+
         const path = `sup_reportes/${reporteId}`;
         try {
             const batch = sdk.writeBatch(db);
             batch.set(sdk.doc(db, 'sup_reportes', reporteId), {
                 reporteId: reporteId,
-                supervisorUid: user.uid,
-                supervisor: truncar(reporte.supervisor, 100),
+                supervisorUid: targetSupervisorUid,
+                supervisor: supNombre,
                 proyecto: truncar(reporte.proyecto, 120),
                 ubicacion: truncar(reporte.ubicacion || '', 160),
                 subUbicacion: truncar(reporte.subUbicacion || '', 160),
@@ -1375,8 +1460,8 @@ window.SUPERVISION_FB = (function () {
                 batch.set(sdk.doc(db, 'sup_hallazgos', hid), {
                     idHallazgo: hid,
                     reporteId: reporteId,
-                    supervisorUid: user.uid,
-                    supervisor: truncar(reporte.supervisor, 100),
+                    supervisorUid: targetSupervisorUid,
+                    supervisor: supNombre,
                     proyecto: truncar(reporte.proyecto, 120),
                     ubicacion: truncar(reporte.ubicacion || '', 160),
                     subUbicacion: truncar(reporte.subUbicacion || '', 160),

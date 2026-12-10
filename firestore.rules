@@ -75,6 +75,17 @@ service cloud.firestore {
         get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo';
     }
 
+    function authorizedSupervisorName() {
+      return get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre;
+    }
+
+    function ownsSupervisorRecord(data) {
+      return isActiveUser() && (
+        data.supervisorUid == request.auth.uid ||
+        data.supervisor == authorizedSupervisorName()
+      );
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -407,8 +418,13 @@ service cloud.firestore {
     // 6. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock + Allowlist Gated)
     match /sup_programaciones/{progId} {
       allow get: if isValidId(progId) &&
-        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
-      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+        (isAdmin() || ownsSupervisorRecord(existing()));
+      allow list: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.supervisorUid == request.auth.uid ||
+          resource.data.supervisor == authorizedSupervisorName()
+        )
+      );
       allow create: if isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -422,9 +438,9 @@ service cloud.firestore {
         (
           (isAdmin() && existing().estado != 'Realizada') ||
           (
-            isActiveUser() &&
-            existing().supervisorUid == request.auth.uid &&
+            ownsSupervisorRecord(existing()) &&
             incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisor == existing().supervisor &&
             existing().estado == 'Programada' &&
             (
               (
@@ -445,8 +461,13 @@ service cloud.firestore {
     // 7. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin + Allowlist Gated)
     match /sup_reportes/{reporteId} {
       allow get: if isValidId(reporteId) &&
-        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
-      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+        (isAdmin() || ownsSupervisorRecord(existing()));
+      allow list: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.supervisorUid == request.auth.uid ||
+          resource.data.supervisor == authorizedSupervisorName()
+        )
+      );
       allow create: if isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == reporteId &&
         incoming().createdAt == request.time &&
@@ -462,9 +483,9 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            isActiveUser() &&
-            existing().supervisorUid == request.auth.uid &&
+            ownsSupervisorRecord(existing()) &&
             incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisor == existing().supervisor &&
             existing().eliminado == false &&
             incoming().eliminado == false &&
             incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt'])
@@ -476,8 +497,13 @@ service cloud.firestore {
     // 8. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close + Allowlist Gated)
     match /sup_hallazgos/{hallazgoId} {
       allow get: if isValidId(hallazgoId) &&
-        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
-      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+        (isAdmin() || ownsSupervisorRecord(existing()));
+      allow list: if isAdmin() || (
+        isActiveUser() && (
+          resource.data.supervisorUid == request.auth.uid ||
+          resource.data.supervisor == authorizedSupervisorName()
+        )
+      );
       allow create: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -500,9 +526,9 @@ service cloud.firestore {
         (
           isAdmin() ||
           (
-            isActiveUser() &&
-            existing().supervisorUid == request.auth.uid &&
+            ownsSupervisorRecord(existing()) &&
             incoming().supervisorUid == existing().supervisorUid &&
+            incoming().supervisor == existing().supervisor &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'estado', 'responsable', 'accionCorrectiva', 'cerradoPor',
               'fotoAntesUrl', 'fotoDespuesUrl', 'fechaCierre', 'horasResolucion', 'updatedAt'

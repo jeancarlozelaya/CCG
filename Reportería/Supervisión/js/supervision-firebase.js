@@ -1077,10 +1077,13 @@ window.SUPERVISION_FB = (function () {
     // IMPORTACIÓN HISTÓRICA DESDE GOOGLE SHEETS (SOLO ADMINISTRADOR)
     // =========================================================================
 
-    async function importarHistoricoDesdeSheets({ adminPassword, mes, anio }) {
+    async function importarHistoricoDesdeSheets({ adminPassword, mes, anio, onProgress }) {
         await ensureInit();
         const url = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
         if (!url) throw new Error('Endpoint de Apps Script no configurado.');
+
+        const notify = (msg) => { if (typeof onProgress === 'function') onProgress(msg); };
+        notify('Validando acceso en Google Sheets...');
 
         // 1. Obtener token temporal de admin en Apps Script
         const authResp = await fetch(url, {
@@ -1097,148 +1100,225 @@ window.SUPERVISION_FB = (function () {
         }
         const sheetsToken = authResp.data.token;
 
-        // 2. Descargar reportes, hallazgos y agenda del mes desde Sheets
-        const [datosResp, agendaResp] = await Promise.all([
-            fetch(url, {
-                method: 'POST',
-                body: JSON.stringify({ action: 'obtenerDatosPorSesion', mes: String(mes), anio: String(anio), sessionToken: sheetsToken })
-            }).then(r => r.json()),
-            fetch(url, {
-                method: 'POST',
-                body: JSON.stringify({ action: 'obtenerAgendaSupervisor', mes: Number(mes), anio: Number(anio), sessionToken: sheetsToken })
-            }).then(r => r.json())
-        ]);
-
-        const reportes = (datosResp.status === 'success' && datosResp.data?.listaReportes) ? datosResp.data.listaReportes : [];
-        const hallazgos = (datosResp.status === 'success' && datosResp.data?.hallazgosLista) ? datosResp.data.hallazgosLista : [];
-        const agenda = (agendaResp.status === 'success' && agendaResp.data?.programacion) ? agendaResp.data.programacion : [];
-        const sups = (datosResp.status === 'success' && Array.isArray(datosResp.data?.supervisores)) ? datosResp.data.supervisores : [];
+        const anioNum = parseInt(anio, 10) || new Date().getFullYear();
+        const mesesAImportar = (String(mes).toUpperCase() === 'TODOS')
+            ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            : [parseInt(mes, 10) || (new Date().getMonth() + 1)];
 
         // Resolver mapa de UIDs de supervisores ya registrados en Firestore
         const roster = await listarSupervisoresAdmin();
         const uidPorSup = {};
         roster.forEach(r => { if (r.nombre && r.linkedUid) uidPorSup[r.nombre.toLowerCase()] = r.linkedUid; });
         const resolveUid = (nombre) => uidPorSup[String(nombre || '').trim().toLowerCase()] || slugId(nombre || 'supervisor', 'sup');
+        const ensureMin2 = (val, fallback, maxLen) => {
+            const s = truncar(val || '', maxLen);
+            return s.length >= 2 ? s : fallback;
+        };
 
-        let ops = [];
-        // Supervisores
-        sups.forEach(s => {
-            const limpio = truncar(s, 100);
-            if (limpio.length < 2) return;
-            const id = slugId(limpio, 'sup');
-            ops.push({
-                col: 'sup_supervisores',
-                id,
-                data: { nombre: limpio, estado: 'Activo', linkedUid: uidPorSup[limpio.toLowerCase()] || '', createdAt: sdk.serverTimestamp(), updatedAt: sdk.serverTimestamp() }
+        const opsMap = new Map();
+        const hallazgosVistosPorId = new Map();
+        let totalReportes = 0;
+        let totalHallazgos = 0;
+        let totalProgramaciones = 0;
+        let hallazgosYaRecolectados = false;
+
+        for (let mIdx = 0; mIdx < mesesAImportar.length; mIdx++) {
+            const mNum = mesesAImportar[mIdx];
+            notify(`Leyendo Google Sheets (${mIdx + 1}/${mesesAImportar.length}) — Mes ${String(mNum).padStart(2, '0')}/${anioNum}...`);
+
+            const [datosResp, agendaResp] = await Promise.all([
+                fetch(url, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'obtenerDatosPorSesion',
+                        mes: String(mNum).padStart(2, '0'),
+                        anio: String(anioNum),
+                        sessionToken: sheetsToken
+                    })
+                }).then(r => r.json()),
+                fetch(url, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'obtenerAgendaSupervisor',
+                        mes: mNum,
+                        anio: anioNum,
+                        sessionToken: sheetsToken
+                    })
+                }).then(r => r.json())
+            ]);
+
+            const reportes = (datosResp.status === 'success' && Array.isArray(datosResp.data?.listaReportes)) ? datosResp.data.listaReportes : [];
+            const hallazgos = (!hallazgosYaRecolectados && datosResp.status === 'success' && Array.isArray(datosResp.data?.hallazgosLista))
+                ? datosResp.data.hallazgosLista
+                : [];
+            if (hallazgos.length > 0) hallazgosYaRecolectados = true;
+            const agenda = (agendaResp.status === 'success' && Array.isArray(agendaResp.data?.programacion)) ? agendaResp.data.programacion : [];
+            const sups = (datosResp.status === 'success' && Array.isArray(datosResp.data?.supervisores)) ? datosResp.data.supervisores : [];
+
+            totalReportes += reportes.length;
+            totalHallazgos += hallazgos.length;
+            totalProgramaciones += agenda.length;
+
+            // Supervisores
+            sups.forEach(s => {
+                const limpio = truncar(s, 100);
+                if (limpio.length < 2) return;
+                const id = slugId(limpio, 'sup');
+                opsMap.set(`sup_supervisores/${id}`, {
+                    col: 'sup_supervisores',
+                    id,
+                    data: {
+                        nombre: limpio,
+                        estado: 'Activo',
+                        linkedUid: uidPorSup[limpio.toLowerCase()] || '',
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    }
+                });
             });
-        });
-        // Reportes
-        reportes.forEach((r, idx) => {
-            const fechaIso = /^\d{4}-\d{2}-\d{2}$/.test(String(r.fechaIso || ''))
-                ? r.fechaIso
-                : `${anio}-${String(mes).padStart(2, '0')}-${String(r.dia || 1).padStart(2, '0')}`;
-            const p = fechaIso.split('-');
-            const repId = truncar(r.reporteId || slugId(`${r.proyecto}_${fechaIso}_${r.supervisor}_${idx}`, 'imp'), 128).replace(/[^a-zA-Z0-9_-]/g, '_');
-            ops.push({
-                col: 'sup_reportes',
-                id: repId,
-                data: {
-                    reporteId: repId,
-                    supervisorUid: resolveUid(r.supervisor),
-                    supervisor: truncar(r.supervisor || 'Sin asignar', 100),
-                    proyecto: truncar(r.proyecto || 'Proyecto', 120),
-                    ubicacion: truncar(r.ubicacion || '', 160),
-                    subUbicacion: truncar(r.subUbicacion || '', 160),
-                    fecha: truncar(r.fecha || `${p[2]}/${p[1]}/${p[0]}`, 20),
-                    fechaIso: fechaIso,
-                    hora: truncar(r.hora || '', 20),
-                    dia: parseInt(p[2], 10) || 1,
-                    mes: parseInt(p[1], 10) || Number(mes),
-                    anio: parseInt(p[0], 10) || Number(anio),
-                    puntaje: r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje)) ? Number(r.puntaje) : null,
-                    hallazgos: parseInt(r.hallazgos, 10) || 0,
-                    url: truncar(r.url || '', 500),
-                    seleccionMultiple: truncar(r.seleccionMultiple || '', 300),
-                    programacionId: '',
-                    eliminado: false,
-                    fechaEliminacion: '',
-                    horaEliminacion: '',
-                    eliminadoPor: '',
-                    createdAt: sdk.serverTimestamp(),
-                    updatedAt: sdk.serverTimestamp()
+
+            // Reportes
+            reportes.forEach((r, idx) => {
+                let fechaIso = '';
+                if (/^\d{4}-\d{2}-\d{2}$/.test(String(r.fechaIso || ''))) {
+                    fechaIso = String(r.fechaIso);
+                } else {
+                    const dm = String(r.fecha || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                    if (dm) fechaIso = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+                    else fechaIso = `${anioNum}-${String(mNum).padStart(2, '0')}-${String(Math.min(28, Math.max(1, parseInt(r.dia, 10) || 1))).padStart(2, '0')}`;
                 }
+                const p = fechaIso.split('-');
+                const supNombre = ensureMin2(r.supervisor, 'Sin asignar', 100);
+                const proyNombre = ensureMin2(r.proyecto, 'Proyecto', 120);
+                const repId = truncar(
+                    r.reporteId || slugId(`${proyNombre}_${fechaIso}_${supNombre}_${mNum}_${idx}`, 'imp'),
+                    128
+                ).replace(/[^a-zA-Z0-9_-]/g, '_');
+                const fechaDisplay = truncar(r.fecha || `${p[2]}/${p[1]}/${p[0]}`, 20);
+                opsMap.set(`sup_reportes/${repId}`, {
+                    col: 'sup_reportes',
+                    id: repId,
+                    data: {
+                        reporteId: repId,
+                        supervisorUid: resolveUid(supNombre),
+                        supervisor: supNombre,
+                        proyecto: proyNombre,
+                        ubicacion: truncar(r.ubicacion || '', 160),
+                        subUbicacion: truncar(r.subUbicacion || '', 160),
+                        fecha: fechaDisplay.length >= 8 ? fechaDisplay : `${p[2]}/${p[1]}/${p[0]}`,
+                        fechaIso: fechaIso,
+                        hora: truncar(r.hora || '', 20),
+                        dia: parseInt(p[2], 10) || 1,
+                        mes: parseInt(p[1], 10) || mNum,
+                        anio: parseInt(p[0], 10) || anioNum,
+                        puntaje: r.puntaje !== null && r.puntaje !== undefined && r.puntaje !== '' && !isNaN(Number(r.puntaje)) ? Number(r.puntaje) : null,
+                        hallazgos: Math.max(0, parseInt(r.hallazgos, 10) || 0),
+                        url: truncar(r.url || '', 500),
+                        seleccionMultiple: truncar(r.seleccionMultiple || '', 300),
+                        programacionId: '',
+                        eliminado: false,
+                        fechaEliminacion: '',
+                        horaEliminacion: '',
+                        eliminadoPor: '',
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    }
+                });
             });
-        });
-        // Hallazgos
-        hallazgos.forEach((h, idx) => {
-            const hid = truncar(h.idHallazgo || `HAL-IMP-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
-            const dm = String(h.fechaCreacion || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-            const fIso = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : String(h.fechaCreacion || '').slice(0, 10);
-            ops.push({
-                col: 'sup_hallazgos',
-                id: hid,
-                data: {
-                    idHallazgo: hid,
-                    reporteId: truncar(h.reporteId || '', 128),
-                    supervisorUid: resolveUid(h.supervisor),
-                    supervisor: truncar(h.supervisor || 'Sin asignar', 100),
-                    proyecto: truncar(h.proyecto || 'Proyecto', 120),
-                    ubicacion: truncar(h.ubicacion || '', 160),
-                    subUbicacion: truncar(h.subUbicacion || '', 160),
-                    area: truncar(h.area || 'General', 120),
-                    hallazgo: truncar(h.hallazgo || 'Hallazgo', 500),
-                    observacion: truncar(h.observacion || '', 1000),
-                    prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
-                    estado: ['Abierto', 'En Proceso', 'Cerrado'].includes(h.estado) ? h.estado : 'Abierto',
-                    responsable: truncar(h.responsable || '', 120),
-                    fechaCreacion: truncar(h.fechaCreacion || '', 20),
-                    fechaCreacionIso: truncar(fIso, 20),
-                    hora: truncar(h.hora || '', 20),
-                    fechaLimite: truncar(h.fechaLimite || '', 20),
-                    fechaCierre: truncar(h.fechaCierre || '', 20),
-                    horasResolucion: h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion)) ? Number(h.horasResolucion) : null,
-                    accionCorrectiva: truncar(h.accionCorrectiva || '', 1000),
-                    cerradoPor: truncar(h.cerradoPor || '', 120),
-                    fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
-                    fotoDespuesUrl: truncar(h.fotoDespuesUrl || '', 500),
-                    createdAt: sdk.serverTimestamp(),
-                    updatedAt: sdk.serverTimestamp()
+
+            // Hallazgos (todos los proyectos, evitando colisión si dos proyectos comparten HAL-2026-0001)
+            hallazgos.forEach((h, idx) => {
+                const proyNombre = ensureMin2(h.proyecto, 'Proyecto', 120);
+                const supNombre = ensureMin2(h.supervisor, 'Sin asignar', 100);
+                const rawHid = truncar(h.idHallazgo || `HAL-IMP-${idx + 1}`, 48).replace(/[^a-zA-Z0-9_-]/g, '-');
+                let hid = rawHid;
+                if (hallazgosVistosPorId.has(hid) && hallazgosVistosPorId.get(hid) !== proyNombre) {
+                    const pSlug = proyNombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 10) || 'p';
+                    hid = truncar(`${rawHid}-${pSlug}`, 64);
                 }
+                hallazgosVistosPorId.set(hid, proyNombre);
+                const dm = String(h.fechaCreacion || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                const fIso = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : String(h.fechaCreacion || '').slice(0, 10);
+                opsMap.set(`sup_hallazgos/${hid}`, {
+                    col: 'sup_hallazgos',
+                    id: hid,
+                    data: {
+                        idHallazgo: hid,
+                        reporteId: truncar(h.reporteId || '', 128),
+                        supervisorUid: resolveUid(supNombre),
+                        supervisor: supNombre,
+                        proyecto: proyNombre,
+                        ubicacion: truncar(h.ubicacion || '', 160),
+                        subUbicacion: truncar(h.subUbicacion || '', 160),
+                        area: truncar(h.area || 'General', 120),
+                        hallazgo: ensureMin2(h.hallazgo, 'Hallazgo registrado', 500),
+                        observacion: truncar(h.observacion || '', 1000),
+                        prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
+                        estado: ['Abierto', 'En Proceso', 'Cerrado'].includes(h.estado) ? h.estado : 'Abierto',
+                        responsable: truncar(h.responsable || '', 120),
+                        fechaCreacion: truncar(h.fechaCreacion || '', 20),
+                        fechaCreacionIso: truncar(fIso, 20),
+                        hora: truncar(h.hora || '', 20),
+                        fechaLimite: truncar(h.fechaLimite || '', 20),
+                        fechaCierre: truncar(h.fechaCierre || '', 20),
+                        horasResolucion: h.horasResolucion !== null && h.horasResolucion !== undefined && h.horasResolucion !== '' && !isNaN(Number(h.horasResolucion))
+                            ? Math.max(0, Number(h.horasResolucion))
+                            : null,
+                        accionCorrectiva: truncar(h.accionCorrectiva || '', 1000),
+                        cerradoPor: truncar(h.cerradoPor || '', 120),
+                        fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
+                        fotoDespuesUrl: truncar(h.fotoDespuesUrl || '', 500),
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    }
+                });
             });
-        });
-        // Agenda
-        agenda.forEach((a, idx) => {
-            const fecha = truncar(a.fechaProgramada || `${anio}-${String(mes).padStart(2, '0')}-01`, 10);
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return;
-            const p = fecha.split('-');
-            const pid = truncar(a.id || `prg_imp_${idx + 1}`, 128).replace(/[^a-zA-Z0-9_-]/g, '_');
-            const est = ['Programada', 'Realizada', 'Cancelada'].includes(a.estado) ? a.estado : 'Programada';
-            ops.push({
-                col: 'sup_programaciones',
-                id: pid,
-                data: {
-                    supervisorUid: resolveUid(a.supervisor),
-                    supervisor: truncar(a.supervisor || 'Sin asignar', 100),
-                    proyecto: truncar(a.proyecto || 'Proyecto', 120),
+
+            // Agenda / Programación
+            agenda.forEach((a, idx) => {
+                const fecha = truncar(a.fechaProgramada || `${anioNum}-${String(mNum).padStart(2, '0')}-01`, 10);
+                if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return;
+                const p = fecha.split('-');
+                const supNombre = ensureMin2(a.colaborador || a.supervisor, 'Sin asignar', 100);
+                const proyNombre = ensureMin2(a.proyecto, 'Proyecto', 120);
+                const pid = truncar(a.id || `prg_imp_${anioNum}_${mNum}_${idx + 1}`, 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+                const estRaw = a.cancelada ? 'Cancelada' : (a.realizada ? 'Realizada' : (a.estado || 'Programada'));
+                const est = ['Programada', 'Realizada', 'Cancelada'].includes(estRaw) ? estRaw : 'Programada';
+                const horaIni = /^\d{2}:\d{2}$/.test(String(a.horaInicio || a.horaProgramada || ''))
+                    ? String(a.horaInicio || a.horaProgramada)
+                    : '08:00';
+                const horaFin = /^\d{2}:\d{2}$/.test(String(a.horaFin || '')) ? String(a.horaFin) : '';
+                const docData = {
+                    supervisorUid: resolveUid(supNombre),
+                    supervisor: supNombre,
+                    proyecto: proyNombre,
                     ubicacion: truncar(a.ubicacion || '', 160),
                     subUbicacion: truncar(a.subUbicacion || '', 160),
                     fechaProgramada: fecha,
-                    horaProgramada: /^\d{2}:\d{2}$/.test(String(a.horaProgramada || '')) ? a.horaProgramada : '08:00',
-                    mes: parseInt(p[1], 10) || Number(mes),
-                    anio: parseInt(p[0], 10) || Number(anio),
+                    horaProgramada: horaIni,
+                    mes: parseInt(p[1], 10) || mNum,
+                    anio: parseInt(p[0], 10) || anioNum,
                     notas: truncar(a.notas || '', 500),
                     estado: est,
-                    fechaRealizada: truncar(a.fechaRealizada || '', 30),
-                    motivoCancelacion: est === 'Cancelada' ? truncar(a.motivoCancelacion || 'Cancelada (histórico)', 500) : '',
+                    fechaRealizada: truncar(a.fechaRealizacion || a.fechaRealizada || '', 30),
+                    motivoCancelacion: est === 'Cancelada' ? ensureMin2(a.motivoCancelacion, 'Cancelada (histórico)', 500) : '',
                     canceladoPor: truncar(a.canceladoPor || '', 100),
                     fechaCancelacion: truncar(a.fechaCancelacion || '', 30),
                     createdAt: sdk.serverTimestamp(),
                     updatedAt: sdk.serverTimestamp()
-                }
+                };
+                if (horaFin) docData.horaFin = horaFin;
+                opsMap.set(`sup_programaciones/${pid}`, {
+                    col: 'sup_programaciones',
+                    id: pid,
+                    data: docData
+                });
             });
-        });
+        }
 
         // Commit en lotes de 400 (solo documentos que aún no existen para evitar sobrescribir cambios en vivo)
+        const ops = Array.from(opsMap.values());
+        notify(`Guardando ${ops.length} registros en Firebase...`);
         let importados = 0;
         for (let i = 0; i < ops.length; i += 400) {
             const chunk = ops.slice(i, i + 400);
@@ -1257,9 +1337,10 @@ window.SUPERVISION_FB = (function () {
         }
 
         return {
-            reportes: reportes.length,
-            hallazgos: hallazgos.length,
-            agenda: agenda.length,
+            reportes: totalReportes,
+            hallazgos: totalHallazgos,
+            programaciones: totalProgramaciones,
+            agenda: totalProgramaciones,
             importados
         };
     }

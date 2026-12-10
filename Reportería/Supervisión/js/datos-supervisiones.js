@@ -1249,8 +1249,9 @@
                         </p>
                         <div class="row g-2 mb-3">
                             <div class="col-7">
-                                <label class="form-label small fw-semibold mb-1" for="impMes">Mes</label>
+                                <label class="form-label small fw-semibold mb-1" for="impMes">Periodo</label>
                                 <select id="impMes" class="form-select form-select-sm">
+                                    <option value="TODOS">Todo el año (Ene – Dic)</option>
                                     ${mesesNombres.map((m, i) => `<option value="${i + 1}" ${i + 1 === mesActual ? 'selected' : ''}>${m}</option>`).join('')}
                                 </select>
                             </div>
@@ -1286,7 +1287,8 @@
                     }
                 },
                 preConfirm: () => {
-                    const mes = parseInt(document.getElementById('impMes').value, 10);
+                    const mesRaw = document.getElementById('impMes').value;
+                    const mes = mesRaw === 'TODOS' ? 'TODOS' : parseInt(mesRaw, 10);
                     const anio = parseInt(document.getElementById('impAnio').value, 10);
                     const adminPassword = String(document.getElementById('impPwd').value || '').trim();
                     if (!adminPassword) {
@@ -1298,16 +1300,22 @@
             });
             if (!isConfirmed || !formValues) return;
 
+            const loadingSub = document.querySelector('#loadingMessage p');
             showLoading();
             try {
-                const res = await window.SUPERVISION_FB.importarHistoricoDesdeSheets(formValues);
+                const res = await window.SUPERVISION_FB.importarHistoricoDesdeSheets({
+                    ...formValues,
+                    onProgress: (txt) => { if (loadingSub) loadingSub.textContent = txt; }
+                });
+                if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
                 Swal.fire({
                     icon: 'success',
                     title: 'Importación completada',
-                    html: `Se sincronizaron a tiempo real:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.`
+                    html: `Se sincronizaron a tiempo real:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.<br><span class="small text-muted">(${res.importados || 0} registros nuevos guardados en Firebase)</span>`
                 });
             } catch (err) {
+                if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
                 console.error(err);
                 Swal.fire('Error al importar', err.message || 'Verifica la contraseña e intenta de nuevo.', 'error');

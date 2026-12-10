@@ -143,6 +143,18 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSupEditorConfig(data) {
+      return data.keys().hasAll(['version', 'payloadJson', 'updatedBy', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['version', 'payloadJson', 'updatedBy', 'updatedByUid', 'updatedAt']) &&
+        data.version is int &&
+        data.version >= 1 &&
+        data.version <= 100000 &&
+        isValidString(data.payloadJson, 2, 350000) &&
+        isValidString(data.updatedBy, 2, 100) &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidSupProgramacion(data) {
       return data.keys().hasAll([
           'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
@@ -311,6 +323,21 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(configId) && isValidSupConfig(incoming()) &&
         incoming().updatedAt == request.time && isAdmin();
       allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // 3b. Live Supervision Form & Catalog Editor Configuration (Admin Write, Active Team Read)
+    match /sup_editor/{docId} {
+      allow get: if isValidId(docId) && docId == 'catalogos' && (isAdmin() || isAuthorizedSupervisor());
+      allow list: if false;
+      allow create: if isVerifiedUser() && isAdmin() && isValidId(docId) && docId == 'catalogos' &&
+        isValidSupEditorConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isAdmin() && isValidId(docId) && docId == 'catalogos' &&
+        isValidSupEditorConfig(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(docId) && docId == 'catalogos';
     }
 
     // 4. Non-PII User Profiles + Isolated PII Subcollection (Allowlist Gated)

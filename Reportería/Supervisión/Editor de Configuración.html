@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0f172a">
+    <title>Editor de Configuración | Supervisión</title>
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <script data-pb-theme-boot>
+        (function () {
+            try {
+                var t = localStorage.getItem('pibrisa_theme');
+                var legacy = localStorage.getItem('modoOscuro');
+                var isDark = (t === 'oscuro') || (!t && legacy === 'true') || (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                if (isDark) {
+                    document.documentElement.classList.add('modo-oscuro');
+                }
+            } catch (e) {}
+        })();
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+    <link rel="stylesheet" href="css/editor-supervision.css?v=3.1.0">
+</head>
+<body>
+    <!-- Overlay de carga -->
+    <div id="overlay">
+        <div class="spinner"></div>
+        <div id="loadingMessage">
+            <h4>Cargando configuración...</h4>
+            <p>Sincronizando con Firebase</p>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="app-header">
+        <div class="header-left">
+            <a href="Pag - Reporte de Supervisión.html" class="header-btn" title="Volver al Menú de Supervisión" aria-label="Volver al Menú">
+                <i class="fas fa-arrow-left"></i>
+            </a>
+        </div>
+        <div class="header-title">Editor de Configuración</div>
+        <div class="header-actions">
+            <button type="button" class="header-btn" id="btnToggleTheme" title="Cambiar tema" aria-label="Cambiar tema">
+                <i class="fas fa-moon" id="themeIcon"></i>
+            </button>
+        </div>
+    </header>
+
+    <main class="container-main">
+        <!-- Gate de acceso (si no hay sesión o no es admin) -->
+        <section id="gateContainer" class="gate-card" style="display:none;"></section>
+
+        <!-- Contenido principal del Editor (solo Administrador) -->
+        <section id="editorApp" style="display:none;">
+            <!-- Barra de sesión -->
+            <div class="session-bar">
+                <div class="session-info">
+                    <span class="role-badge"><i class="fas fa-user-shield"></i> Administrador</span>
+                    <strong id="lblAdminNombre">—</strong>
+                    <span class="text-muted small" id="lblAdminEmail"></span>
+                </div>
+                <div class="session-actions">
+                    <a href="Reporte de Supervisión.html" class="btn btn-sm btn-outline-primary">
+                        <i class="fas fa-clipboard-check me-1"></i>Ver Formulario
+                    </a>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btnCerrarSesion">
+                        <i class="fas fa-sign-out-alt me-1"></i>Salir
+                    </button>
+                </div>
+            </div>
+
+            <!-- Barra fija de publicación en Firebase -->
+            <div class="publish-bar" id="publishBar">
+                <div class="publish-status">
+                    <span class="status-dot"></span>
+                    <div>
+                        <div class="publish-status-title" id="lblSyncTitle">Sincronizado en Firebase</div>
+                        <div class="publish-status-sub" id="lblSyncSub">Los cambios publicados se aplican al instante en todos los dispositivos.</div>
+                    </div>
+                </div>
+                <div class="publish-actions">
+                    <button type="button" class="btn btn-primary fw-bold" id="btnPublicarFirebase">
+                        <i class="fas fa-cloud-upload-alt me-1"></i>Publicar cambios
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary" id="btnDescartarCambios" disabled>
+                        <i class="fas fa-rotate-left me-1"></i>Descartar
+                    </button>
+                    <div class="btn-group">
+                        <button type="button" class="btn btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="fas fa-ellipsis-v me-1"></i>Más
+                        </button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li>
+                                <button type="button" class="dropdown-item" id="btnExportarJson">
+                                    <i class="fas fa-download me-2 text-primary"></i>Descargar respaldo JSON
+                                </button>
+                            </li>
+                            <li>
+                                <button type="button" class="dropdown-item" id="btnImportarJson">
+                                    <i class="fas fa-upload me-2 text-success"></i>Importar respaldo JSON
+                                </button>
+                            </li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li>
+                                <button type="button" class="dropdown-item text-danger" id="btnRestaurarBase">
+                                    <i class="fas fa-undo-alt me-2"></i>Restaurar valores de fábrica
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                    <input type="file" id="inputImportJson" accept=".json,application/json" style="display:none;">
+                </div>
+            </div>
+
+            <!-- Resumen numérico rápido -->
+            <div class="stats-strip">
+                <div class="stat-tile">
+                    <div class="stat-icon"><i class="fas fa-building"></i></div>
+                    <div>
+                        <div class="stat-val" id="statProyectos">0</div>
+                        <div class="stat-lbl">Proyectos</div>
+                    </div>
+                </div>
+                <div class="stat-tile">
+                    <div class="stat-icon"><i class="fas fa-map-marker-alt"></i></div>
+                    <div>
+                        <div class="stat-val" id="statUbicaciones">0</div>
+                        <div class="stat-lbl">Ubicaciones</div>
+                    </div>
+                </div>
+                <div class="stat-tile">
+                    <div class="stat-icon"><i class="fas fa-file-lines"></i></div>
+                    <div>
+                        <div class="stat-val" id="statPaginas">0</div>
+                        <div class="stat-lbl">Páginas</div>
+                    </div>
+                </div>
+                <div class="stat-tile">
+                    <div class="stat-icon"><i class="fas fa-list-check"></i></div>
+                    <div>
+                        <div class="stat-val" id="statPreguntas">0</div>
+                        <div class="stat-lbl">Preguntas</div>
+                    </div>
+                </div>
+                <div class="stat-tile">
+                    <div class="stat-icon"><i class="fas fa-filter"></i></div>
+                    <div>
+                        <div class="stat-val" id="statFiltros">0</div>
+                        <div class="stat-lbl">Reglas de filtro</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Navegación de pestañas -->
+            <div class="editor-tabs-wrap">
+                <div class="editor-tabs" role="tablist">
+                    <button type="button" class="editor-tab-btn active" data-tab="proyectos">
+                        <i class="fas fa-building"></i>Proyectos y Ubicaciones
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="sububicaciones">
+                        <i class="fas fa-sitemap"></i>Sub-Ubicaciones
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="paginas">
+                        <i class="fas fa-layer-group"></i>Páginas
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="preguntas">
+                        <i class="fas fa-list-check"></i>Preguntas
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="filtros">
+                        <i class="fas fa-filter"></i>Filtros
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="listas">
+                        <i class="fas fa-sliders"></i>Listas y Modo Múltiple
+                    </button>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 1: PROYECTOS Y UBICACIONES ==================== -->
+            <div class="editor-tab-pane active" id="tab-proyectos">
+                <div class="editor-grid-2">
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-building"></i>Proyectos</h2>
+                            <button type="button" class="btn btn-sm btn-primary" id="btnNuevoProyecto">
+                                <i class="fas fa-plus me-1"></i>Nuevo proyecto
+                            </button>
+                        </div>
+                        <div class="mb-3">
+                            <input type="search" class="form-control form-control-sm" id="buscarProyectoInput" placeholder="Buscar proyecto...">
+                        </div>
+                        <div class="item-list scrollable" id="listaProyectos"></div>
+                    </div>
+
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title">
+                                <i class="fas fa-map-marker-alt"></i>
+                                <span id="tituloUbicaciones">Ubicaciones</span>
+                            </h2>
+                        </div>
+                        <div id="panelUbicacionesEmpty" class="empty-state">
+                            <i class="fas fa-hand-pointer"></i>
+                            Selecciona un proyecto a la izquierda para administrar sus ubicaciones.
+                        </div>
+                        <div id="panelUbicacionesContent" style="display:none;">
+                            <form id="formAgregarUbicacion" class="input-group mb-3">
+                                <input type="text" class="form-control" id="inputNuevaUbicacion" placeholder="Nombre de la nueva ubicación..." maxlength="120" required>
+                                <button type="submit" class="btn btn-primary">
+                                    <i class="fas fa-plus me-1"></i>Agregar
+                                </button>
+                            </form>
+                            <div class="item-list scrollable" id="listaUbicaciones"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 2: SUB-UBICACIONES ==================== -->
+            <div class="editor-tab-pane" id="tab-sububicaciones">
+                <div class="editor-grid-2">
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-sitemap"></i>Editar Sub-Ubicaciones</h2>
+                        </div>
+                        <p class="helper-text">
+                            Define áreas internas dentro de una ubicación (ej. <em>Administración</em>, <em>Planta Baja</em>). Puedes arrastrar para ordenarlas.
+                        </p>
+                        <div class="row g-2 mb-3">
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="subProyectoSelect">Proyecto</label>
+                                <select class="form-select" id="subProyectoSelect"></select>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="subUbicacionSelect">Ubicación</label>
+                                <select class="form-select" id="subUbicacionSelect"></select>
+                            </div>
+                        </div>
+
+                        <div id="panelSubUbiEditor" style="display:none;">
+                            <form id="formAgregarSubUbicacion" class="input-group mb-2">
+                                <input type="text" class="form-control" id="inputNuevaSubUbicacion" placeholder="Ej. Primer Nivel, Torre A..." maxlength="120" required>
+                                <button type="submit" class="btn btn-primary">
+                                    <i class="fas fa-plus me-1"></i>Agregar
+                                </button>
+                            </form>
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="small text-muted">Arrastra <i class="fas fa-grip-vertical"></i> para cambiar el orden</span>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnOrdenarSubUbiAZ">
+                                    <i class="fas fa-arrow-down-a-z me-1"></i>Ordenar A-Z
+                                </button>
+                            </div>
+                            <div class="item-list" id="listaSubUbicacionesActual"></div>
+                        </div>
+                    </div>
+
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-list"></i>Configuraciones activas</h2>
+                        </div>
+                        <div class="item-list scrollable" id="resumenSubUbicaciones"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 3: PÁGINAS ==================== -->
+            <div class="editor-tab-pane" id="tab-paginas">
+                <div class="editor-card">
+                    <div class="editor-card-head">
+                        <div>
+                            <h2 class="editor-card-title"><i class="fas fa-layer-group"></i>Páginas del Formulario</h2>
+                            <div class="small text-muted mt-1">
+                                Arrastra <i class="fas fa-grip-vertical"></i> para cambiar el orden en que aparecen al supervisor. La portada y la página final son fijas.
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm" id="btnNuevaPagina">
+                            <i class="fas fa-plus me-1"></i>Nueva página
+                        </button>
+                    </div>
+                    <div class="item-list" id="listaPaginas"></div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 4: PREGUNTAS ==================== -->
+            <div class="editor-tab-pane" id="tab-preguntas">
+                <div class="editor-card">
+                    <div class="editor-card-head">
+                        <h2 class="editor-card-title"><i class="fas fa-list-check"></i>Preguntas por Área</h2>
+                        <button type="button" class="btn btn-primary btn-sm" id="btnNuevaPregunta">
+                            <i class="fas fa-plus me-1"></i>Nueva pregunta
+                        </button>
+                    </div>
+                    <div class="row g-2 align-items-end mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold" for="pregAreaSelect">Selecciona la página / área</label>
+                            <select class="form-select" id="pregAreaSelect"></select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold" for="buscarPreguntaInput">Filtrar preguntas</label>
+                            <input type="search" class="form-control" id="buscarPreguntaInput" placeholder="Buscar texto de pregunta...">
+                        </div>
+                    </div>
+                    <div class="small text-muted mb-2">
+                        <i class="fas fa-grip-vertical me-1"></i>Arrastra las preguntas para reordenarlas (cuando no haya texto en el buscador).
+                    </div>
+                    <div class="item-list" id="listaPreguntas"></div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 5: FILTROS ==================== -->
+            <div class="editor-tab-pane" id="tab-filtros">
+                <div class="editor-card">
+                    <div class="editor-card-head">
+                        <div>
+                            <h2 class="editor-card-title"><i class="fas fa-filter"></i>Filtros de Páginas por Proyecto / Ubicación</h2>
+                            <div class="small text-muted mt-1">
+                                Si un proyecto o ubicación no tiene filtro, mostrará todas las páginas. Prioridad: <strong>Sub-Ubicación</strong> &gt; <strong>Ubicación</strong> &gt; <strong>Proyecto general (*)</strong>.
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm" id="btnNuevoFiltro">
+                            <i class="fas fa-plus me-1"></i>Nueva regla de filtro
+                        </button>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label small fw-bold" for="filtroProyectoSelect">Proyecto</label>
+                            <select class="form-select" id="filtroProyectoSelect"></select>
+                        </div>
+                    </div>
+                    <div class="item-list" id="listaFiltrosProyecto"></div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 6: LISTAS Y MODO MÚLTIPLE ==================== -->
+            <div class="editor-tab-pane" id="tab-listas">
+                <div class="editor-grid-2">
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-sliders"></i>Configurar Lista o Modo Abierto</h2>
+                        </div>
+                        <p class="helper-text">
+                            Para páginas de tipo <strong>Múltiple</strong> (ej. Baños, Elevadores, Pasillos), define si el supervisor elige de una lista fija o escribe un nombre libre por cada elemento.
+                        </p>
+                        <div class="row g-2 mb-2">
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="listaProyectoSelect">Proyecto</label>
+                                <select class="form-select" id="listaProyectoSelect"></select>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="listaUbicacionSelect">Ubicación</label>
+                                <select class="form-select" id="listaUbicacionSelect"></select>
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="listaSubUbicacionSelect">Sub-Ubicación (opcional)</label>
+                                <select class="form-select" id="listaSubUbicacionSelect"></select>
+                            </div>
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="listaPaginaSelect">Página múltiple</label>
+                                <select class="form-select" id="listaPaginaSelect"></select>
+                            </div>
+                        </div>
+
+                        <div id="panelListaConfig" style="display:none;">
+                            <div class="mode-switch-cards">
+                                <div class="mode-card active" id="modeCardLista" data-mode="lista">
+                                    <div class="mode-card-title"><i class="fas fa-list-ul text-primary"></i>Lista fija</div>
+                                    <div class="mode-card-desc">El supervisor selecciona elementos predefinidos (ej. Hombres, Mujeres).</div>
+                                </div>
+                                <div class="mode-card" id="modeCardAbierto" data-mode="abierto">
+                                    <div class="mode-card-title"><i class="fas fa-keyboard text-success"></i>Campo abierto</div>
+                                    <div class="mode-card-desc">El supervisor escribe el nombre libre de cada elemento al agregarlo.</div>
+                                </div>
+                            </div>
+
+                            <div id="panelModoListaItems">
+                                <form id="formAgregarOpcionLista" class="input-group mb-2">
+                                    <input type="text" class="form-control" id="inputNuevaOpcionLista" placeholder="Ej. Hombres, Nivel 1, Elevador A..." maxlength="120" required>
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="fas fa-plus me-1"></i>Agregar
+                                    </button>
+                                </form>
+                                <div class="item-list mb-3" id="listaOpcionesEspecificas"></div>
+                            </div>
+
+                            <div id="panelModoAbiertoInfo" class="alert alert-success py-2 px-3 small mb-3" style="display:none;">
+                                <i class="fas fa-check-circle me-1"></i>
+                                En modo <strong>campo abierto</strong>, el supervisor podrá agregar tantos elementos como necesite escribiendo su nombre libremente.
+                            </div>
+
+                            <div class="d-flex gap-2 flex-wrap">
+                                <button type="button" class="btn btn-primary btn-sm" id="btnGuardarReglaLista">
+                                    <i class="fas fa-check me-1"></i>Aplicar regla
+                                </button>
+                                <button type="button" class="btn btn-outline-danger btn-sm" id="btnEliminarReglaLista" style="display:none;">
+                                    <i class="fas fa-trash me-1"></i>Quitar regla
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-table-list"></i>Reglas configuradas</h2>
+                            <select class="form-select form-select-sm" id="filtroResumenListasProyecto" style="width:auto; min-width:170px;"></select>
+                        </div>
+                        <div class="item-list scrollable" id="resumenListasEspecificas"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ==================== MODAL: AGREGAR / EDITAR PÁGINA ==================== -->
+    <div class="modal fade" id="modalPagina" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="modalPaginaTitle">Nueva página</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <form id="formModalPagina">
+                    <div class="modal-body">
+                        <input type="hidden" id="editPaginaIndex" value="-1">
+
+                        <div class="mb-3">
+                            <label class="form-label fw-bold small" for="pagTituloInput">Título visible de la página</label>
+                            <input type="text" class="form-control" id="pagTituloInput" placeholder="Ej. Comedor y Cafetería" maxlength="120" required>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label fw-bold small" for="pagTipoSelect">Tipo de evaluación</label>
+                            <select class="form-select" id="pagTipoSelect">
+                                <option value="simple">Simple (una sola calificación del área)</option>
+                                <option value="multiple">Múltiple (permite agregar varios elementos como baños, pasillos, oficinas...)</option>
+                            </select>
+                        </div>
+
+                        <div class="mb-3" id="pagNombreItemWrap" style="display:none;">
+                            <label class="form-label fw-bold small" for="pagNombreItemInput">Nombre del elemento (singular)</label>
+                            <input type="text" class="form-control" id="pagNombreItemInput" placeholder="Ej. Baño, Elevador, Pasillo, Oficina" maxlength="80">
+                            <div class="form-text">Se muestra en los botones como "Agregar Baño" o "Agregar Oficina".</div>
+                        </div>
+
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="pagManualIdSwitch">
+                            <label class="form-check-label small fw-semibold" for="pagManualIdSwitch">Personalizar identificadores técnicos (opcional)</label>
+                        </div>
+
+                        <div id="pagPreviewAuto" class="preview-id-box mb-2">
+                            ID: <code id="prevPagId">—</code> · Área: <code id="prevPagArea">—</code>
+                        </div>
+
+                        <div id="pagManualIdFields" style="display:none;">
+                            <div class="row g-2">
+                                <div class="col-sm-6">
+                                    <label class="form-label small fw-bold" for="pagIdInput">ID de página</label>
+                                    <input type="text" class="form-control form-control-sm" id="pagIdInput" placeholder="pagina-ejemplo">
+                                </div>
+                                <div class="col-sm-6">
+                                    <label class="form-label small fw-bold" for="pagAreaKeyInput">Clave de área (areaKey)</label>
+                                    <input type="text" class="form-control form-control-sm" id="pagAreaKeyInput" placeholder="ejemplo">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-primary fw-bold">
+                            <i class="fas fa-check me-1"></i>Guardar página
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL: AGREGAR / EDITAR FILTRO ==================== -->
+    <div class="modal fade" id="modalFiltro" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold" id="modalFiltroTitle">Regla de filtro de páginas</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <form id="formModalFiltro">
+                    <div class="modal-body">
+                        <input type="hidden" id="editFiltroKeyOriginal" value="">
+
+                        <div class="mb-3">
+                            <label class="form-label fw-bold small">Alcance de esta regla</label>
+                            <div class="d-flex flex-wrap gap-3">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceProyecto" value="proyecto">
+                                    <label class="form-check-label small fw-semibold" for="alcanceProyecto">Todo el proyecto (*)</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceUbicacion" value="ubicacion" checked>
+                                    <label class="form-check-label small fw-semibold" for="alcanceUbicacion">Ubicación específica</label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceSubUbicacion" value="sububicacion">
+                                    <label class="form-check-label small fw-semibold" for="alcanceSubUbicacion">Ubicación + Sub-Ubicación</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-2 mb-3" id="filtroUbicacionRow">
+                            <div class="col-sm-6">
+                                <label class="form-label small fw-bold" for="filtroModalUbicacion">Ubicación</label>
+                                <select class="form-select" id="filtroModalUbicacion"></select>
+                            </div>
+                            <div class="col-sm-6" id="filtroModalSubUbiWrap" style="display:none;">
+                                <label class="form-label small fw-bold" for="filtroModalSubUbicacion">Sub-Ubicación</label>
+                                <select class="form-select" id="filtroModalSubUbicacion"></select>
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <label class="form-label fw-bold small mb-0">Páginas habilitadas para este destino</label>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnFiltroMarcarTodas">Todas</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFiltroDesmarcarTodas">Ninguna</button>
+                            </div>
+                        </div>
+                        <div class="pages-check-grid" id="filtroPaginasCheckboxes"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                        <button type="submit" class="btn btn-primary fw-bold">
+                            <i class="fas fa-check me-1"></i>Guardar regla
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../../js/endpoints.js?v=3.1.0"></script>
+    <script src="../../js/pibrisa-core.js?v=3.1.0"></script>
+    <script src="js/supervision-catalogos.js?v=3.1.0"></script>
+    <script src="js/supervision-firebase.js?v=3.1.0"></script>
+    <script src="js/supervision-auth.js?v=3.1.0"></script>
+    <script src="js/editor-supervision.js?v=3.1.0"></script>
+</body>
+</html>

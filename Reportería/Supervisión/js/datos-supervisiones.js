@@ -290,6 +290,12 @@
             });
         }
 
+        window.addEventListener('pibrisa:catalogo-actualizado', () => {
+            const proyectosLive = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getCachedProyectos() : [];
+            const combinados = Array.from(new Set([...(listaProyectosDisponibles || []), ...proyectosLive]));
+            poblarSelectProyectosDashboard(combinados);
+        });
+
         function poblarSelectSupervisoresDashboard(lista) {
             const select = document.getElementById('filtroSupervisor');
             if (!select) return;

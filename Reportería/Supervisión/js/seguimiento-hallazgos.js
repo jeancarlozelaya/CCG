@@ -249,6 +249,18 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 window.addEventListener('beforeunload', detenerSuscripcionHallazgosFB);
+window.addEventListener('pibrisa:catalogo-actualizado', () => {
+    const proyectosLive = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getCachedProyectos() : [];
+    if (proyectosLive.length) {
+        proyectosDisponibles = Array.from(new Set([...proyectosLive, ...(proyectosDisponibles || [])]))
+            .sort((a, b) => a.localeCompare(b, 'es'));
+        const selSetupVal = document.getElementById('setupProyectoSelect')?.value || configProyecto?.proyecto || '';
+        const selCfgVal = document.getElementById('cfgProyectoSelect')?.value || configProyecto?.proyecto || '';
+        poblarSelectProyectos('setupProyectoSelect', selSetupVal);
+        poblarSelectProyectos('cfgProyectoSelect', selCfgVal);
+        poblarSelectWorkspaceSesion();
+    }
+});
 
 async function cargarListaProyectos() {
     try {

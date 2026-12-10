@@ -1832,6 +1832,197 @@ window.SUPERVISION_FB = (function () {
         };
     }
 
+    // =========================================================================
+    // CONFIGURACIÓN DINÁMICA DEL EDITOR (sup_editor/catalogos)
+    // =========================================================================
+    let _configSyncDone = false;
+    let _configSyncPromise = null;
+
+    function _parsearTimestampMs(ts) {
+        if (!ts) return 0;
+        if (typeof ts.toMillis === 'function') return ts.toMillis();
+        if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+        if (typeof ts === 'number') return ts;
+        return 0;
+    }
+
+    async function obtenerConfigEditor() {
+        await ensureInit();
+        const path = 'sup_editor/catalogos';
+        try {
+            const ref = sdk.doc(db, 'sup_editor', 'catalogos');
+            const snap = await sdk.getDoc(ref);
+            if (!snap.exists()) {
+                return {
+                    exists: false,
+                    config: window.SUPERVISION_CATALOGOS ? window.SUPERVISION_CATALOGOS.getDefaults() : null,
+                    version: 0,
+                    updatedBy: '',
+                    updatedAtMs: 0
+                };
+            }
+            const data = snap.data() || {};
+            let parsed = null;
+            if (typeof data.payloadJson === 'string' && data.payloadJson.trim()) {
+                parsed = JSON.parse(data.payloadJson);
+            }
+            const meta = {
+                version: Number(data.version) || 1,
+                updatedBy: String(data.updatedBy || ''),
+                updatedAtMs: _parsearTimestampMs(data.updatedAt) || Date.now()
+            };
+            const aplicada = window.SUPERVISION_CATALOGOS
+                ? window.SUPERVISION_CATALOGOS.aplicarConfigRemota(parsed, meta)
+                : parsed;
+            return {
+                exists: true,
+                config: aplicada,
+                version: meta.version,
+                updatedBy: meta.updatedBy,
+                updatedAtMs: meta.updatedAtMs
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.GET, path);
+        }
+    }
+
+    async function guardarConfigEditor(configObj, updatedByNombre = '') {
+        await ensureInit();
+        if (!auth.currentUser) {
+            throw new Error('Debes iniciar sesión como Administrador para publicar cambios.');
+        }
+        const path = 'sup_editor/catalogos';
+        const normalizada = window.SUPERVISION_CATALOGOS
+            ? window.SUPERVISION_CATALOGOS.normalizarConfig(configObj)
+            : configObj;
+        const payloadJson = JSON.stringify(normalizada);
+        if (payloadJson.length < 2) {
+            throw new Error('La configuración generada está vacía.');
+        }
+        if (payloadJson.length > 345000) {
+            throw new Error(`La configuración excede el límite permitido (${Math.round(payloadJson.length / 1024)} KB / 340 KB máx.).`);
+        }
+
+        const ref = sdk.doc(db, 'sup_editor', 'catalogos');
+        let nextVersion = 1;
+        try {
+            const prevSnap = await sdk.getDoc(ref);
+            if (prevSnap.exists()) {
+                const prevVer = parseInt(prevSnap.data()?.version, 10);
+                if (!isNaN(prevVer) && prevVer >= 1) nextVersion = prevVer + 1;
+            }
+        } catch (e) {
+            nextVersion = 1;
+        }
+
+        const rawActor = String(updatedByNombre || auth.currentUser.displayName || auth.currentUser.email || 'Administrador').trim();
+        const updatedBy = (rawActor.length >= 2 ? rawActor : 'Administrador').slice(0, 120);
+
+        const docData = {
+            version: nextVersion,
+            payloadJson: payloadJson,
+            updatedBy: updatedBy,
+            updatedByUid: auth.currentUser.uid,
+            updatedAt: sdk.serverTimestamp()
+        };
+
+        try {
+            await sdk.setDoc(ref, docData);
+            const meta = {
+                version: nextVersion,
+                updatedBy: updatedBy,
+                updatedAtMs: Date.now()
+            };
+            if (window.SUPERVISION_CATALOGOS) {
+                window.SUPERVISION_CATALOGOS.aplicarConfigRemota(normalizada, meta);
+            }
+            _configSyncDone = true;
+            return {
+                version: nextVersion,
+                updatedBy: updatedBy,
+                updatedAtMs: meta.updatedAtMs,
+                sizeBytes: payloadJson.length
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    function suscribirConfigEditor(onData, onError) {
+        let unsub = null;
+        let cancelled = false;
+        ensureInit().then(() => {
+            if (cancelled) return;
+            const ref = sdk.doc(db, 'sup_editor', 'catalogos');
+            unsub = sdk.onSnapshot(ref, (snap) => {
+                if (!snap.exists()) {
+                    if (typeof onData === 'function') {
+                        onData({
+                            exists: false,
+                            config: window.SUPERVISION_CATALOGOS ? window.SUPERVISION_CATALOGOS.getDefaults() : null,
+                            version: 0,
+                            updatedBy: '',
+                            updatedAtMs: 0
+                        });
+                    }
+                    return;
+                }
+                try {
+                    const data = snap.data() || {};
+                    const parsed = typeof data.payloadJson === 'string' ? JSON.parse(data.payloadJson) : null;
+                    const meta = {
+                        version: Number(data.version) || 1,
+                        updatedBy: String(data.updatedBy || ''),
+                        updatedAtMs: _parsearTimestampMs(data.updatedAt) || Date.now()
+                    };
+                    const aplicada = window.SUPERVISION_CATALOGOS
+                        ? window.SUPERVISION_CATALOGOS.aplicarConfigRemota(parsed, meta)
+                        : parsed;
+                    if (typeof onData === 'function') {
+                        onData({
+                            exists: true,
+                            config: aplicada,
+                            version: meta.version,
+                            updatedBy: meta.updatedBy,
+                            updatedAtMs: meta.updatedAtMs
+                        });
+                    }
+                } catch (parseErr) {
+                    console.warn('Error interpretando configuración remota:', parseErr);
+                }
+            }, (err) => {
+                if (typeof onError === 'function') onError(err);
+                else console.warn('Error en suscripción de configuración:', err);
+            });
+        }).catch((err) => {
+            if (typeof onError === 'function') onError(err);
+        });
+
+        return () => {
+            cancelled = true;
+            if (typeof unsub === 'function') unsub();
+        };
+    }
+
+    async function sincronizarConfigCatalogos(forzar = false) {
+        if (_configSyncDone && !forzar) return true;
+        if (_configSyncPromise && !forzar) return _configSyncPromise;
+        _configSyncPromise = (async () => {
+            try {
+                await ensureInit();
+                if (!auth || !auth.currentUser) return false;
+                const res = await obtenerConfigEditor();
+                _configSyncDone = true;
+                return !!(res && res.exists);
+            } catch (e) {
+                return false;
+            } finally {
+                _configSyncPromise = null;
+            }
+        })();
+        return _configSyncPromise;
+    }
+
     return {
         OperationType,
         ensureInit,
@@ -1875,6 +2066,10 @@ window.SUPERVISION_FB = (function () {
         obtenerPapeleraGeneral,
         restaurarReporteDePapelera,
         eliminarReporteDefinitivo,
-        importarHistoricoDesdeSheets
+        importarHistoricoDesdeSheets,
+        obtenerConfigEditor,
+        guardarConfigEditor,
+        suscribirConfigEditor,
+        sincronizarConfigCatalogos
     };
 })();

@@ -424,20 +424,29 @@ function refrescarSelectsSupervisores(listaPersonalizada) {
     });
 }
 
-function inicializarCatalogosYFiltros() {
-    const proyectos = Object.keys(UBICACIONES_POR_PROYECTO);
-    refrescarSelectsSupervisores();
-
+function refrescarSelectProyectosModal() {
+    const proyectos = Object.keys(UBICACIONES_POR_PROYECTO).sort((a, b) => a.localeCompare(b, 'es'));
     const selMpProy = document.getElementById('mpProyecto');
     if (selMpProy) {
+        const prev = selMpProy.value;
         selMpProy.innerHTML = '<option value="">Seleccionar Proyecto...</option>';
         proyectos.forEach(p => {
             const opt = document.createElement('option');
             opt.value = p;
             opt.textContent = p;
+            if (prev && prev === p) opt.selected = true;
             selMpProy.appendChild(opt);
         });
     }
+}
+
+window.addEventListener('pibrisa:catalogo-actualizado', () => {
+    refrescarSelectProyectosModal();
+});
+
+function inicializarCatalogosYFiltros() {
+    refrescarSelectsSupervisores();
+    refrescarSelectProyectosModal();
 
     const selMes = document.getElementById('filtroMes');
     selMes.innerHTML = '';

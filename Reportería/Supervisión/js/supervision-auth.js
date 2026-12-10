@@ -58,6 +58,11 @@ window.SUPERVISION_AUTH = (function () {
     }
 
     function getCachedProyectos() {
+        if (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos) {
+            const listaLive = Object.keys(window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos)
+                .sort((a, b) => a.localeCompare(b, 'es'));
+            if (listaLive.length > 0) return listaLive;
+        }
         try {
             const raw = sessionStorage.getItem(PROYECTOS_CACHE_KEY);
             if (raw) {
@@ -67,9 +72,6 @@ window.SUPERVISION_AUTH = (function () {
                 }
             }
         } catch (e) {}
-        if (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos) {
-            return Object.keys(window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS.proyectos).sort();
-        }
         return [];
     }
 
@@ -171,6 +173,9 @@ window.SUPERVISION_AUTH = (function () {
             const fbSes = await window.SUPERVISION_FB.resolverSesionActualFirebase();
             if (fbSes && fbSes.uid) {
                 saveSession(fbSes);
+                if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+                    window.SUPERVISION_FB.sincronizarConfigCatalogos().catch(() => {});
+                }
                 return getSession();
             }
             localStorage.removeItem(STORAGE_KEY);
@@ -220,6 +225,9 @@ window.SUPERVISION_AUTH = (function () {
             return null;
         }
         saveSession(res);
+        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+            window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
+        }
         return getSession();
     }
 
@@ -233,6 +241,9 @@ window.SUPERVISION_AUTH = (function () {
             return null;
         }
         saveSession(res);
+        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+            window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
+        }
         return getSession();
     }
 
@@ -602,6 +613,9 @@ window.SUPERVISION_AUTH = (function () {
                             return;
                         }
                         saveSession(res);
+                        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+                            window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
+                        }
                         sesionResultado = getSession();
                         Swal.close();
                     } catch (err) {

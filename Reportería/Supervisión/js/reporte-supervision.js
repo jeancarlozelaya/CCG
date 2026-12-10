@@ -3,355 +3,9 @@
 // CONFIGURACIÓN CENTRALIZADA
 // =========================================================================
 
-const PAGES_CONFIG = [
-  { "id": "pagina-1", "tipo": "fija", "titulo": "Ubicación", "orden": 1 },
-  {
-    "id": "pagina-lobbys-atencion-al-publico", "tipo": "simple",
-    "titulo": "Lobbys / Atención al Público", "orden": 2,
-    "areaKey": "lobbys_atencion_al_publico",
-    "preguntaToggle": "¿Desea calificar: Lobbys / Atención al Público?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-banos", "tipo": "multiple", "titulo": "Baños", "orden": 3,
-    "areaKey": "banos", "preguntaToggle": "¿Desea calificar: Baños?",
-    "nombreItem": "Baño", "inputPlaceholder": "Número/Nombre de Baño",
-    "previewId": "preview-banos", "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-oficinas", "tipo": "multiple", "titulo": "Oficinas", "orden": 4,
-    "areaKey": "oficinas", "preguntaToggle": "¿Desea calificar: Oficinas?",
-    "nombreItem": "Oficina", "inputPlaceholder": "Número/Nombre de Oficina",
-    "previewId": "preview-oficinas", "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-sala-de-juntas", "tipo": "multiple", "titulo": "Sala de Juntas", "orden": 5,
-    "areaKey": "sala_de_juntas", "preguntaToggle": "¿Desea calificar: Sala de Juntas?",
-    "nombreItem": "Sala", "inputPlaceholder": "Número/Nombre de Sala de Juntas",
-    "previewId": "preview-sala_de_juntas", "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-pasillos", "tipo": "simple", "titulo": "Pasillos", "orden": 6,
-    "areaKey": "pasillos", "preguntaToggle": "¿Desea calificar: Pasillos?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-espacios", "tipo": "simple", "titulo": "Espacios Abiertos", "orden": 7,
-    "areaKey": "espacios", "preguntaToggle": "¿Desea calificar: Espacios Abiertos?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-sala-de-ventas", "tipo": "simple", "titulo": "Sala de Ventas", "orden": 8,
-    "areaKey": "sala_de_ventas", "preguntaToggle": "¿Desea calificar: Sala de Ventas?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-area-de-caja-atencion-al-cliente", "tipo": "simple",
-    "titulo": "Caja / Atención al Cliente", "orden": 9,
-    "areaKey": "area_de_caja_atencion_al_cliente",
-    "preguntaToggle": "¿Desea calificar: Caja / Atención al Cliente?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-centro-comercial", "tipo": "simple",
-    "titulo": "Centro Comercial / Áreas Comunes", "orden": 10,
-    "areaKey": "centro_comercial",
-    "preguntaToggle": "¿Desea calificar: Centro Comercial / Áreas Comunes?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-comedor", "tipo": "simple", "titulo": "Comedor", "orden": 11,
-    "areaKey": "comedor", "preguntaToggle": "¿Desea calificar: Comedor?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-elevadores", "tipo": "multiple", "titulo": "Elevadores", "orden": 12,
-    "areaKey": "elevadores", "preguntaToggle": "¿Desea calificar: Elevadores?",
-    "nombreItem": "Elevador", "inputPlaceholder": "Número/Nombre de Elevador",
-    "previewId": "preview-elevadores", "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-cuarto-de-aseo", "tipo": "simple", "titulo": "Cuarto de Aseo", "orden": 13,
-    "areaKey": "cuarto_de_aseo", "preguntaToggle": "¿Desea calificar: Cuarto de Aseo?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-secciones-de-parqueos", "tipo": "multiple",
-    "titulo": "Secciones de Parqueos", "orden": 14,
-    "areaKey": "secciones_de_parqueos",
-    "preguntaToggle": "¿Desea calificar: Secciones de Parqueos?",
-    "nombreItem": "Sección de Parqueo",
-    "inputPlaceholder": "Número/Nombre de Sección de Parqueo",
-    "previewId": "preview-secciones_de_parqueos",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-plazas", "tipo": "multiple", "titulo": "Secciones de Plazas", "orden": 15,
-    "areaKey": "plazas", "preguntaToggle": "¿Desea calificar: Secciones de Plazas?",
-    "nombreItem": "Sección de Plaza", "inputPlaceholder": "Número/Nombre de Sección de Plaza",
-    "previewId": "preview-plazas", "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-secciones-de-exteriores", "tipo": "multiple",
-    "titulo": "Secciones de Exteriores", "orden": 16,
-    "areaKey": "secciones_de_exteriores",
-    "preguntaToggle": "¿Desea calificar: Secciones de Exteriores?",
-    "nombreItem": "Sección de Exterior",
-    "inputPlaceholder": "Número/Nombre de Sección de Exterior",
-    "previewId": "preview-secciones_de_exteriores",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-alrededores", "tipo": "simple", "titulo": "Alrededores", "orden": 17,
-    "areaKey": "alrededores", "preguntaToggle": "¿Desea calificar: Alrededores?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  {
-    "id": "pagina-buenaspracticas", "tipo": "simple", "titulo": "Buenas Prácticas", "orden": 18,
-    "areaKey": "buenaspracticas", "preguntaToggle": "¿Desea calificar: Buenas Prácticas?",
-    "icono": "fa-check-circle", "fotosRequeridas": true
-  },
-  { "id": "pagina-final", "tipo": "fija", "titulo": "Comentarios Finales", "orden": 19 }
-];
-
-const QUESTIONS_CONFIG = {
-  "lobbys_atencion_al_publico": [
-    "¿Pisos y alfombras se encuentran limpios, aspirados y sin residuos?",
-    "¿Las sillas (tanto de trabajo como de espera) están limpias y en buen estado?",
-    "¿Los escritorios, mobiliario en general (estantes, archivadores) y superficies de metal están limpios y libres de polvo?",
-    "¿Los dispositivos electrónicos (computadoras, teclados, pantallas, teléfonos) están limpios y libres de polvo?",
-    "¿Puertas corredizas de vidrio (interiores) y sus marcos están limpios y sin huellas?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa, sin rebosar y sin malos olores?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?",
-    "¿El área se encuentra libre de malos olores y/o \nadecuadamente aromatizada?"
-  ],
-  "banos": [
-    "¿El área se encuentra libre de malos olores y/o está aromatizada?",
-    "¿Se observa presencia de telas de araña?",
-    "¿Pisos limpios, secos y sin basura?",
-    "¿Paredes/azulejos se encuentran limpios y sin manchas visibles?",
-    "¿Las divisiones (puertas / acrílicos, etc) se encuentran limpias y sin manchas visibles?",
-    "¿Los lavamanos están limpios, libres de sarro y en funcionamiento?",
-    "¿Los espejos están limpios y sin presencia de manchas?",
-    "¿Los sanitarios están limpios, libres de sarro y en funcionamiento?",
-    "¿Los urinarios están limpios, libres de sarro y en funcionamiento?",
-    "¿Las griferías están limpias y sin manchas visibles?",
-    "¿Las duchas están limpias, libres de sarro y en funcionamiento?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa y sin malos olores?",
-    "¿Las puertas se encuentran limpias y sin manchas visibles?",
-    "¿Cristales de ventanas limpios y sin manchas visibles?",
-    "¿Los dispensadores (papel toalla y jabón) están limpios, abastecidos y en funcionamiento?"
-  ],
-  "oficinas": [
-    "¿El piso se observa limpio, sin manchas visibles, y las orillas (rodapiés) están libres de polvo acumulado?",
-    "¿Las sillas están limpias (asiento, respaldo y patas sin polvo ni manchas)?",
-    "¿Los escritorios, mobiliario en general (estantes, archivadores) y superficies de metal están limpios y libres de polvo?",
-    "¿Los dispositivos electrónicos (computadoras, teclados, pantallas, teléfonos) están limpios y libres de polvo?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa, sin rebosar y sin malos olores?",
-    "¿Los dispensadores de agua (Oasis) se encuentran limpios por fuera y fueron desconectados/limpiados según el procedimiento?",
-    "¿Los vidrios, marcos de ventanas y puertas de vidrio están limpios y sin manchas visibles (dedos, grasa o polvo)?",
-    "¿Las paredes y paredes modulares se encuentran limpias, sin manchas, golpes o rayones visibles?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Las puertas (incluyendo manijas) se encuentran limpias, en buen estado y en correcto funcionamiento?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "sala_de_juntas": [
-    "¿El piso se observa limpio, sin manchas visibles, y las orillas (rodapiés) están libres de polvo acumulado?",
-    "¿Las sillas están limpias (asiento, respaldo y patas sin polvo ni manchas)?",
-    "¿La mesa de reunión / mobiliario en general (estantes, archivadores) y superficies de metal están limpios y libres de polvo?",
-    "¿Los dispositivos electrónicos (computadoras, teclados, pantallas, teléfonos) están limpios y libres de polvo?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa, sin rebosar y sin malos olores?",
-    "¿Los dispensadores de agua (Oasis) se encuentran limpios por fuera y fueron desconectados/limpiados según el procedimiento?",
-    "¿Los vidrios, marcos de ventanas y puertas de vidrio están limpios y sin manchas visibles (dedos, grasa o polvo)?",
-    "¿Las paredes se encuentran limpias y sin manchas visibles?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Las puertas (incluyendo manijas) se encuentran limpias, en buen estado y en correcto funcionamiento?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "pasillos": [
-    "¿El piso se observa limpio, sin manchas visibles, y las orillas (rodapiés) están libres de polvo acumulado?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa, sin rebosar y sin malos olores?",
-    "¿Los dispensadores de agua (Oasis) se encuentran limpios por fuera y fueron desconectados/limpiados según el procedimiento?",
-    "¿Los vidrios, marcos de ventanas y puertas de vidrio están limpios y sin manchas visibles (dedos, grasa o polvo)?",
-    "¿Las paredes se encuentran limpias y sin manchas visibles?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Los extintores se encuentran limpios?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "espacios": [
-    "¿El piso/alfombra, se observa limpio, sin manchas visibles, y las orillas (rodapiés) están libres de polvo acumulado?",
-    "¿Las sillas están limpias (asiento, respaldo y patas sin polvo ni manchas)?",
-    "¿Los escritorios, mobiliario en general (estantes, archivadores) y superficies de metal están limpios y libres de polvo?",
-    "¿Los dispositivos electrónicos (computadoras, teclados, pantallas, teléfonos) están limpios y libres de polvo?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa, sin rebosar y sin malos olores?",
-    "¿Los dispensadores de agua (Oasis) se encuentran limpios por fuera y fueron desconectados/limpiados según el procedimiento?",
-    "¿Los vidrios, marcos de ventanas y puertas de vidrio están limpios y sin manchas visibles (dedos, grasa o polvo)",
-    "¿Las paredes y paredes modulares se encuentran limpias, sin manchas, golpes o rayones visibles?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Los extintores se encuentran limpios?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "sala_de_ventas": [
-    "¿El piso de la sala de ventas se encuentra limpio, sin basura, residuos sólidos, manchas, derrames ni ceras de chicle?",
-    "¿Las orillas, esquinas, rodapiés y zonas debajo de góndolas/estanterías están libres de polvo, pelusa o suciedad acumulada?",
-    "¿Los pasillos y áreas de circulación entre góndolas se encuentran limpios y despejados?",
-    "¿El piso en entradas, salidas y zona de cajas de cobro se mantiene limpio durante la supervisión?",
-    "¿El piso alrededor de las cajas de cobro (bandas transportadoras) se encuentra libre de tickets, basura o manchas?",
-    "¿Las cajas de cobro (banda transportadora y estructura exterior) se encuentran limpias y sin residuos visibles?",
-    "¿El piso frente a los lockers se encuentra limpio, sin basura, tickets, residuos ni manchas?",
-    "¿Los lockers se encuentran limpios por fuera, sin polvo ni suciedad adherida en puertas, manijas y parte superior?",
-    "¿Los extintores se encuentran limpios, visibles, señalizados y libres de polvo o suciedad acumulada?",
-    "¿Se observa presencia de telarañas en esquinas, techos o zonas cercanas al piso?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "area_de_caja_atencion_al_cliente": [
-    "¿El piso del área de caja/atención al cliente se encuentra limpio, sin basura, residuos sólidos, manchas, derrames ni ceras de chicle?",
-    "¿Las orillas, esquinas, rodapiés y zonas debajo de mostradores/mobiliario están libres de polvo, pelusa o suciedad acumulada?",
-    "¿Las sillas (tanto de trabajo como de espera) están limpias y en buen estado?",
-    "¿Los escritorios, mostradores y mobiliario (archivos, estantes) están limpios y libres de polvo?",
-    "¿Los equipos electrónicos (computadoras, teclados, teléfonos, teclados de cajero) están limpios y desinfectados?",
-    "¿Los vidrios, mamparas, espejos y marcos están limpios, sin manchas de dedos ni polvo?",
-    "¿Las paredes están limpias y sin manchas visibles?",
-    "¿Las puertas (acceso y salida) y sus manijas están limpias y funcionan correctamente?",
-    "¿Los basureros están limpios, con bolsa, sin rebosar y sin malos olores?",
-    "¿Los cajeros automáticos (ATM) se encuentran limpios en su superficie, pantalla y área circundante?",
-    "¿Los extintores se encuentran limpios, y libres de polvo o suciedad acumulada?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Se observa presencia de telarañas en esquinas, techos o detrás de muebles?"
-  ],
-  "centro_comercial": [
-    "¿El piso de las áreas comunes (pasillos, plazas internas, accesos) se encuentra limpio, sin basura, residuos, manchas ni ceras de chicle?",
-    "¿El piso se mantiene seco, sin charcos ni acumulación de agua, especialmente en zonas de mayor tránsito?",
-    "¿Las orillas, esquinas, rodapiés y zonas alrededor de jardineras/fuentes están libres de polvo, pelusa o suciedad acumulada?",
-    "¿Los pasillos centrales y áreas de circulación se encuentran limpios y despejados?",
-    "¿Las escaleras eléctricas y/o mecánicas (peldaños, barandales exteriores y áreas de acceso) se encuentran limpias y sin residuos?",
-    "¿Los basureros de áreas comunes se encuentran limpios, con bolsa, sin rebosar y sin malos olores?",
-    "¿Los extintores en áreas comunes se encuentran limpios?",
-    "¿Se observa presencia de telarañas en esquinas, techos o zonas cercanas al piso?",
-    "¿El área se encuentra libre de malos olores?"
-  ],
-  "comedor": [
-    "¿El piso, orillas y rodapiés están limpios, sin manchas, migas ni residuos de alimentos?",
-    "¿Las sillas y mesas están limpias (sin migas, sin residuos de comida y patas limpias)?",
-    "¿Los vidrios, marcos y puertas están limpios y sin manchas visibles?",
-    "¿Las paredes están limpias y sin salpicaduras o manchas?",
-    "¿Los basureros se encuentran limpios, con bolsa, sin rebosar y sin malos olores (especialmente de desechos orgánicos)?",
-    "¿La cafetería en general (horno, microondas, refrigerador) se encuentran limpios (interna y externamente) y en funcionamiento?",
-    "¿Los dispensadores de agua (Oasis) se encuentran limpios por fuera y fueron desconectados/limpiados según el procedimiento?",
-    "¿Los dispensadores (papel toalla, gel) están limpios, abastecidos y en funcionamiento?",
-    "¿Las superficies de contacto frecuente (manijas, interruptores, pasamanos) están limpias y en funcionamiento?",
-    "En caso de haber alfombra, ¿se encuentra limpia y sin manchas visibles?",
-    "¿Se observa presencia de telarañas en techos o esquinas?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "elevadores": [
-    "¿El piso se observa limpio, sin manchas visibles, y las orillas (rodapiés) están libres de polvo acumulado?",
-    "¿Paredes y puertas de acero inoxidable limpias y sin huellas?",
-    "¿Botoneras limpias y funcionando correctamente?",
-    "¿Parrillas de ventilación limpias y libres de polvo?",
-    "¿Rieles de puerta limpios y sin obstrucciones?",
-    "¿Se observa presencia de telarañas en esquinas?",
-    "¿El área se encuentra libre de malos olores y/o adecuadamente aromatizada?"
-  ],
-  "cuarto_de_aseo": [
-    "¿El piso del cuarto de aseo se encuentra limpio, seco y sin residuos, manchas ni derrames?",
-    "¿Las paredes, esquinas y techos se encuentran limpios, sin telarañas, polvo ni manchas visibles?",
-    "¿El cuarto de aseo se encuentra ordenado, con los implementos en su lugar designado?",
-    "¿Los estantes, repisas o ganchos donde se almacenan los implementos se encuentran limpios y en buen estado?",
-    "¿Todos los envases de productos químicos cuentan con un etiquetado claro y legible, además se encuentran en sus envases originales y claramente identificados?",
-    "¿Se cuenta con la hoja de seguridad (MSDS/FDS) de los productos químicos disponibles en el cuarto?",
-    "¿Los extintores (si aplican) y equipo de emergencia se encuentran limpios, visibles y señalizados?",
-    "¿Se almacena correctamente el equipo de limpieza, ordenado y sin restos de suciedad?\n",
-    "¿Hay alguna herramienta que muestre signos de deterioro o desgaste que puedan afectar su funcionamiento?",
-    "¿Las máquinas de limpieza (pulidora, autoscrubber, barredora, aspiradora, etc.) se encuentran limpias, en buen estado de funcionamiento y almacenadas correctamente?",
-    "¿El área se encuentra libre de malos olores?"
-  ],
-  "secciones_de_parqueos": [
-    "¿El piso del parqueo se encuentra limpio, seco y libre de basura, residuos o manchas visibles (incluyendo manchas de aceite)?",
-    "¿El piso se mantiene libre de charcos, acumulación de agua o derrames de líquidos?",
-    "¿Los espacios de parqueo (líneas, señalización horizontal) se encuentran limpios y visibles?",
-    "¿Las rejillas de drenaje, canales y sumideros están libres de tierra, basura u obstrucciones visibles?",
-    "¿Las paredes y columnas se encuentran limpias, libres de polvo, hollín o manchas visibles?",
-    "¿Los topes, bolardos o barreras de parqueo (si aplican) se encuentran limpios y en buen estado?",
-    "¿Los extintores y equipo de emergencia se encuentran limpios, visibles y señalizados?",
-    "¿Se observa presencia de telarañas en tuberías, techos o esquinas?",
-    "¿El área se encuentra libre de malos olores?"
-  ],
-  "plazas": [
-    "¿Están las plazas, jardineras y caminos visiblemente libres de basura y desechos (papeles, botellas, colillas, etc.)?",
-    "¿El piso se encuentra libre de manchas visibles (grasa, derrames, chicles)?",
-    "¿Los basureros se encuentran limpios, con su respectiva bolsa y sin malos olores?",
-    "¿Se observan las superficies y rincones libres de acumulación de polvo, tierra o basura pequeña?",
-    "¿Están las rejillas y sumideros limpios, sin basura ni obstrucciones visibles en la superficie?",
-    "¿Las áreas de tránsito están libres de charcos o acumulación de agua?",
-    "¿Se observan limpias las paredes, columnas y zócalos (en la altura accesible) de polvo, telarañas o manchas?",
-    "¿Se observan los vidrios de locales (a nivel de plaza) libres de huellas, polvo y manchas?",
-    "¿Están las bases y postes de las luminarias limpios, sin polvo ni suciedad adherida?"
-  ],
-  "secciones_de_exteriores": [
-    "¿Están los caminos y zonas de paso libres de basura, desechos o colillas?",
-    "¿El piso se encuentra libre de manchas visibles (grasa, derrames, chicles)?",
-    "¿Se observan las superficies barridas, sin acumulación de polvo, tierra o suciedad focalizada?",
-    "¿Las cunetas se encuentran limpias, libres de basura, tierra acumulada o maleza?",
-    "¿Están las rejillas y sumideros limpios, sin basura ni obstrucciones visibles en la superficie?",
-    "¿Las áreas de tránsito están libres de charcos o acumulación de agua?",
-    "¿Están las gradas (escalones) limpias, barridas y sin manchas notorias?",
-    "¿Están los barandales (pasamanos) de las escaleras limpios (sin polvo, suciedad o pegotes)?",
-    "¿Se observan los portones de acceso vehicular, limpios y libres de polvo o telarañas?"
-  ],
-  "alrededores": [
-    "¿Las aceras, entradas peatonales y accesos al edificio/local se encuentran limpios, sin basura ni residuos?",
-    "¿El piso exterior (concreto, adoquín, banqueta, etc.) se encuentra libre de manchas visibles, derrames o ceras de chicle?",
-    "¿El piso exterior se mantiene seco, sin charcos ni acumulación de agua estancada?",
-    "¿Los parqueos y áreas de circulación vehicular se encuentran limpios y libres de basura, hojas u otros desechos?",
-    "¿Las áreas verdes, jardines o macetas (si aplican) se encuentran libres de basura y residuos visibles?",
-    "¿Las pilas / piletas exteriores (si aplican) se encuentran limpias, sin residuos ni agua estancada?",
-    "¿Los contenedores y basureros exteriores se encuentran limpios, sin rebosar, con su respectiva bolsa/tapa y sin malos olores?",
-    "¿Las rejillas, drenajes o sumideros exteriores están limpios y libres de obstrucciones visibles?",
-    "¿Los extintores exteriores (si aplican) se encuentran limpios, visibles y señalizados?",
-    "¿Se observa presencia de telarañas en esquinas, techos o zonas bajas del área exterior?",
-    "¿El área exterior se encuentra libre de malos olores?"
-  ],
-  "buenaspracticas": [
-    "¿El personal está cumpliendo con la ejecución y el llenado de los reportes diarios?",
-    "¿El personal asignado está haciendo buen uso del equipo de protección?",
-    "¿El personal asignado está utilizando correctamente el rótulo de \"Limpieza en progreso\" durante sus actividades?",
-    "¿Se respeta la codificación de colores en los paños de microfibra para evitar la contaminación cruzada?",
-    "¿Se respeta la codificación de colores en las mechas de trapeador para evitar la contaminación cruzada?",
-    "¿El personal asignado está utilizando adecuadamente las herramientas de limpieza durante su manipulación?",
-    "¿El personal asignado está utilizando los productos químicos de forma segura?"
-  ]
-};
-
-const LISTAS_ESPECIFICAS = {
-  "ARGOS": {
-    "ARPIA||Administración": {
-      "banos": ["Gerencia","Hombres","Mujeres","Sala de Reuniones (Principal)","Visitas"],
-      "oficinas": ["Biblioteca","Compras","Contabilidad","Coordinación de Ejecución Eléctrica","Coordinación de Ejecución Mecánica","Dirección de Optimización","Ejecutores de Mantenimiento","Gerencia","Gerencia de Calidad","Gerencia de Mantenimiento","Gerencia de Materias Primas","Gerencia de Procesos","Gestión Humana","Informática","Inspectores de Mantenimiento","Materias Primas","Oficina 121","Oficina de Supervisión","Oficina de Visitas","Pasillos","Procesos","Producción","Profesionales Eléctricos","Proyectos","SISO"],
-      "sala_de_juntas": ["CRO","Educa","Sala de Reuniones (Principal)"]
-    },
-    "ARPIA||Camerinos": { "banos": ["Camerinos Contratistas","Camerinos Permanentes"] }
-  },
-  "CCG": {
-    "CBA": { "elevadores": ["L21 - L24"], "oficinas": {"tipo":"abierto"}, "sala_de_juntas": {"tipo":"abierto"} },
-    "CBB": { "elevadores": ["L25 - L30"], "oficinas": {"tipo":"abierto"}, "sala_de_juntas": {"tipo":"abierto"} },
-    "CBC": { "elevadores": ["L31 - L35"], "oficinas": {"tipo":"abierto"}, "sala_de_juntas": {"tipo":"abierto"} },
-    "EXTERIORES": { "secciones_de_exteriores": {"tipo":"abierto"} },
-    "PLAZAS": { "elevadores": ["L40 - L42","L43 - L45","L46","L47"], "plazas": ["Democracia","Etnias"] },
-    "SÓTANOS": {
-      "banos": ["S0B","S0D","S1A","S1C","S1H","S2C","S2H","S3C","S3H","S4C"],
-      "elevadores": ["L40 - L42","L43 - L45","L46","L47"],
-      "secciones_de_parqueos": {"tipo":"abierto"}
-    },
-    "TORRE #1": { "elevadores": ["L1 - L10"], "oficinas": {"tipo":"abierto"}, "sala_de_juntas": {"tipo":"abierto"} },
-    "TORRE #2": { "elevadores": ["L11 - L20"], "oficinas": {"tipo":"abierto"}, "sala_de_juntas": {"tipo":"abierto"} }
-  }
-};
-
+const PAGES_CONFIG = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.PAGES_CONFIG) || [];
+const QUESTIONS_CONFIG = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.QUESTIONS_CONFIG) || {};
+const LISTAS_ESPECIFICAS = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.LISTAS_ESPECIFICAS) || {};
 const CONFIG_SUB_UBICACIONES = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_SUB_UBICACIONES) || {};
 const CONFIG_PROYECTOS = (window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS) || { proyectos: {}, filtros: {} };
 
@@ -699,11 +353,32 @@ async function restoreProgress(progressData) {
 // =========================================================================
 
 function inicializarProyectosUbicaciones() {
+    const prevProy = $selectProyecto ? $selectProyecto.val() : '';
     ubicacionesPorProyecto = { ...CONFIG_PROYECTOS.proyectos };
     $selectProyecto.empty();
     $selectProyecto.append('<option value="">Seleccionar...</option>');
-    Object.keys(ubicacionesPorProyecto).forEach(proyecto => $selectProyecto.append(`<option value="${proyecto}">${proyecto}</option>`));
+    Object.keys(ubicacionesPorProyecto)
+        .sort((a, b) => a.localeCompare(b, 'es'))
+        .forEach(proyecto => {
+            const opt = document.createElement('option');
+            opt.value = proyecto;
+            opt.textContent = proyecto;
+            $selectProyecto.append(opt);
+        });
+    if (prevProy && Object.prototype.hasOwnProperty.call(ubicacionesPorProyecto, prevProy)) {
+        $selectProyecto.val(prevProy);
+    }
 }
+
+window.addEventListener('pibrisa:catalogo-actualizado', () => {
+    if (!$selectProyecto || !$selectProyecto.length) return;
+    inicializarProyectosUbicaciones();
+    const enPagina1 = $('.pagina.active').attr('id') === 'pagina-1';
+    if (enPagina1) {
+        paginasDisponibles = [...PAGES_CONFIG];
+        window.paginasYaGeneradas = false;
+    }
+});
 
 function filtrarPaginasDisponibles(proyecto, ubicacion, subUbicacion = null) {
     const configFiltro = CONFIG_PROYECTOS.filtros[proyecto];

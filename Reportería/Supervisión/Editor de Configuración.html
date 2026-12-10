@@ -25,10 +25,10 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 
-    <link rel="stylesheet" href="css/editor-supervision.css?v=3.1.3">
+    <link rel="stylesheet" href="css/editor-supervision.css?v=3.2.0">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.1.1"></script>
+    <script src="js/supervision-firebase.js?v=3.2.0"></script>
     <script src="js/supervision-auth.js?v=3.1.0"></script>
 </head>
 <body>
@@ -52,12 +52,19 @@
 
         <!-- Contenido principal del Editor (solo Administrador) -->
         <section id="editorApp" style="display:none;">
-            <!-- Barra de sesión -->
+            <!-- Barra de sesión + búsqueda rápida global -->
             <div class="session-bar">
                 <div class="session-info">
                     <span class="role-badge"><i class="fas fa-user-shield"></i> Administrador</span>
                     <strong id="lblAdminNombre">—</strong>
                     <span class="text-muted small" id="lblAdminEmail"></span>
+                </div>
+                <div class="global-search-wrap">
+                    <div class="global-search-input-box">
+                        <i class="fas fa-search"></i>
+                        <input type="search" id="globalEditorSearch" class="form-control form-control-sm" placeholder="Buscar proyecto, página, pregunta o filtro..." autocomplete="off">
+                    </div>
+                    <div class="global-search-results" id="globalSearchResults" style="display:none;"></div>
                 </div>
             </div>
 
@@ -71,14 +78,22 @@
                     </div>
                 </div>
                 <div class="publish-actions">
+                    <div class="btn-group" role="group" aria-label="Deshacer y rehacer">
+                        <button type="button" class="btn btn-outline-secondary" id="btnUndo" title="Deshacer (Ctrl+Z)" disabled>
+                            <i class="fas fa-undo"></i>
+                        </button>
+                        <button type="button" class="btn btn-outline-secondary" id="btnRedo" title="Rehacer (Ctrl+Y)" disabled>
+                            <i class="fas fa-redo"></i>
+                        </button>
+                    </div>
                     <button type="button" class="btn btn-primary fw-bold" id="btnPublicarFirebase">
                         <i class="fas fa-cloud-upload-alt me-1"></i>Publicar cambios
                     </button>
                     <button type="button" class="btn btn-outline-primary" id="btnGuardarProgreso" title="Guardar un punto de progreso local para restaurarlo después">
                         <i class="fas fa-bookmark me-1"></i>Guardar progreso
                     </button>
-                    <button type="button" class="btn btn-outline-secondary" id="btnRestaurarProgreso" title="Ver y restaurar puntos de progreso guardados">
-                        <i class="fas fa-clock-rotate-left me-1"></i>Restaurar <span class="progress-badge" id="badgeProgresoCount" style="display:none;">0</span>
+                    <button type="button" class="btn btn-outline-secondary" id="btnRestaurarProgreso" title="Ver historial en la nube y progreso guardado">
+                        <i class="fas fa-clock-rotate-left me-1"></i>Historial <span class="progress-badge" id="badgeProgresoCount" style="display:none;">0</span>
                     </button>
                     <button type="button" class="btn btn-outline-secondary" id="btnDescartarCambios" disabled>
                         <i class="fas fa-rotate-left me-1"></i>Descartar
@@ -169,6 +184,9 @@
                     </button>
                     <button type="button" class="editor-tab-btn" data-tab="listas">
                         <i class="fas fa-sliders"></i>Listas y Modo Múltiple
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="simulador">
+                        <i class="fas fa-eye"></i>Simulador
                     </button>
                 </div>
             </div>
@@ -314,9 +332,14 @@
                                 Si un proyecto o ubicación no tiene filtro, mostrará todas las páginas. Prioridad: <strong>Sub-Ubicación</strong> &gt; <strong>Ubicación</strong> &gt; <strong>Proyecto general (*)</strong>.
                             </div>
                         </div>
-                        <button type="button" class="btn btn-primary btn-sm" id="btnNuevoFiltro">
-                            <i class="fas fa-plus me-1"></i>Nueva regla de filtro
-                        </button>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <button type="button" class="btn btn-outline-primary btn-sm" id="btnClonarFiltrosProyecto" title="Copiar filtros y listas de este proyecto a otro">
+                                <i class="fas fa-copy me-1"></i>Clonar a otro proyecto
+                            </button>
+                            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoFiltro">
+                                <i class="fas fa-plus me-1"></i>Nueva regla de filtro
+                            </button>
+                        </div>
                     </div>
                     <div class="row g-2 mb-3">
                         <div class="col-md-6">
@@ -404,6 +427,38 @@
                         </div>
                         <div class="item-list scrollable" id="resumenListasEspecificas"></div>
                     </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 7: SIMULADOR DE FILTROS ==================== -->
+            <div class="editor-tab-pane" id="tab-simulador">
+                <div class="editor-card">
+                    <div class="editor-card-head">
+                        <div>
+                            <h2 class="editor-card-title"><i class="fas fa-eye"></i>Simulador de Formulario y Filtros</h2>
+                            <div class="small text-muted mt-1">
+                                Elige un destino para ver en tiempo real qué páginas, listas y preguntas verá el supervisor (incluye tus cambios sin publicar).
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold" for="simProyectoSelect">Proyecto</label>
+                            <select class="form-select" id="simProyectoSelect"></select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold" for="simUbicacionSelect">Ubicación</label>
+                            <select class="form-select" id="simUbicacionSelect"></select>
+                        </div>
+                        <div class="col-md-4" id="simSubUbiWrap">
+                            <label class="form-label small fw-bold" for="simSubUbicacionSelect">Sub-Ubicación</label>
+                            <select class="form-select" id="simSubUbicacionSelect"></select>
+                        </div>
+                    </div>
+
+                    <div id="simReglaBanner" class="sim-rule-banner mb-3"></div>
+                    <div id="simPreviewLista" class="sim-pages-grid"></div>
                 </div>
             </div>
         </section>
@@ -534,32 +589,83 @@
         </div>
     </div>
 
-    <!-- Modal: Puntos de progreso guardados -->
+    <!-- Modal: Resumen de cambios antes de publicar -->
+    <div class="modal fade" id="modalPublicarResumen" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">
+                        <i class="fas fa-cloud-upload-alt me-2 text-primary"></i>Resumen antes de publicar
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="diffResumenStats" class="diff-summary-strip mb-3"></div>
+                    <div id="diffResumenLista" class="diff-list mb-3"></div>
+                    <div>
+                        <label class="form-label small fw-bold" for="inputNotaPublicacion">Nota de versión (se guarda en el historial de la nube)</label>
+                        <input type="text" class="form-control" id="inputNotaPublicacion" maxlength="200" placeholder="Ej. Se agregaron filtros para nueva sucursal...">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-primary fw-bold" id="btnConfirmarPublicacion">
+                        <i class="fas fa-cloud-upload-alt me-1"></i>Confirmar y publicar en Firebase
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Historial en la nube y progreso local -->
     <div class="modal fade" id="modalProgreso" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold">
-                        <i class="fas fa-clock-rotate-left me-2 text-primary"></i>Progreso guardado en este dispositivo
+                        <i class="fas fa-clock-rotate-left me-2 text-primary"></i>Historial de versiones y progreso
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="autosave-info-banner" id="autosaveInfoBanner">
-                        <i class="fas fa-shield-halved text-primary"></i>
-                        <div>
-                            <div class="fw-semibold small">Autoguardado activo</div>
-                            <div class="text-muted small" id="autosaveBannerSub">Cada cambio que realices se guarda automáticamente aunque no lo publiques en Firebase.</div>
-                        </div>
-                    </div>
-
-                    <div class="d-flex justify-content-between align-items-center mb-2 mt-3">
-                        <h6 class="fw-bold mb-0 small text-uppercase text-muted">Puntos de progreso guardados</h6>
-                        <button type="button" class="btn btn-sm btn-primary fw-semibold" id="btnGuardarProgresoDesdeModal">
-                            <i class="fas fa-bookmark me-1"></i>Guardar progreso actual
+                    <div class="history-modal-tabs mb-3" role="tablist">
+                        <button type="button" class="history-tab-btn active" data-history-tab="nube">
+                            <i class="fas fa-cloud me-1"></i>Versiones en la nube (Firebase)
+                        </button>
+                        <button type="button" class="history-tab-btn" data-history-tab="local">
+                            <i class="fas fa-bookmark me-1"></i>Progreso local (este dispositivo)
                         </button>
                     </div>
-                    <div class="item-list" id="listaCheckpointsProgreso"></div>
+
+                    <!-- Panel Nube -->
+                    <div id="historyPanelNube">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small text-muted">Cada publicación crea un respaldo accesible desde cualquier dispositivo.</span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRefrescarHistorialNube">
+                                <i class="fas fa-sync-alt me-1"></i>Actualizar
+                            </button>
+                        </div>
+                        <div class="item-list" id="listaHistorialNube"></div>
+                    </div>
+
+                    <!-- Panel Local -->
+                    <div id="historyPanelLocal" style="display:none;">
+                        <div class="autosave-info-banner" id="autosaveInfoBanner">
+                            <i class="fas fa-shield-halved text-primary"></i>
+                            <div>
+                                <div class="fw-semibold small">Autoguardado activo</div>
+                                <div class="text-muted small" id="autosaveBannerSub">Cada cambio que realices se guarda automáticamente aunque no lo publiques en Firebase.</div>
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mb-2 mt-3">
+                            <h6 class="fw-bold mb-0 small text-uppercase text-muted">Puntos de progreso guardados</h6>
+                            <button type="button" class="btn btn-sm btn-primary fw-semibold" id="btnGuardarProgresoDesdeModal">
+                                <i class="fas fa-bookmark me-1"></i>Guardar progreso actual
+                            </button>
+                        </div>
+                        <div class="item-list" id="listaCheckpointsProgreso"></div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button>
@@ -569,6 +675,6 @@
     </div>
 
     <!-- Script principal del Editor -->
-    <script src="js/editor-supervision.js?v=3.1.3" defer></script>
+    <script src="js/editor-supervision.js?v=3.2.0" defer></script>
 </body>
 </html>

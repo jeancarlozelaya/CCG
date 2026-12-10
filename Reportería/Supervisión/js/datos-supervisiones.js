@@ -3,6 +3,7 @@
         let chartMensual = null;
         let chartAnual = null;
         let chartUbicaciones = null;
+        let chartCumplimientoSup = null;
         let datosTablaGlobal = [];
         let datosPapeleraGlobal = [];
         let modalPDF = null;
@@ -25,8 +26,10 @@
         // Estado en tiempo real (Firestore onSnapshot)
         let rawReportesAnioFB = [];
         let rawHallazgosTodosFB = [];
+        let rawProgramacionesAnioFB = [];
         let unsubReportesFB = null;
         let unsubHallazgosFB = null;
+        let unsubProgramacionesFB = null;
         let anioSuscritoFB = null;
         let uidSuscritoFB = null;
         let primerSnapshotDashRecibido = false;
@@ -34,8 +37,10 @@
         function detenerSuscripcionesDashboard() {
             try { if (typeof unsubReportesFB === 'function') unsubReportesFB(); } catch (e) {}
             try { if (typeof unsubHallazgosFB === 'function') unsubHallazgosFB(); } catch (e) {}
+            try { if (typeof unsubProgramacionesFB === 'function') unsubProgramacionesFB(); } catch (e) {}
             unsubReportesFB = null;
             unsubHallazgosFB = null;
+            unsubProgramacionesFB = null;
             anioSuscritoFB = null;
             uidSuscritoFB = null;
             primerSnapshotDashRecibido = false;
@@ -387,6 +392,12 @@
 
             const reportesAnio = rawReportesAnioFB.filter(r => Number(r.anio) === anioNum && r.eliminado !== true);
             const reportesMes = reportesAnio.filter(r => Number(r.mes) === mesNum);
+            const programacionesMes = rawProgramacionesAnioFB.filter(p => {
+                if (!p) return false;
+                const pAnio = Number(p.anio) || parseInt(String(p.fechaProgramada || '').slice(0, 4), 10);
+                const pMes = Number(p.mes) || parseInt(String(p.fechaProgramada || '').slice(5, 7), 10);
+                return pAnio === anioNum && pMes === mesNum;
+            });
 
             const anualRegistros = reportesAnio.map(r => ({
                 m: Number(r.mes) || 1,
@@ -398,6 +409,7 @@
             const proySet = new Set(listaProyectosDisponibles);
             reportesAnio.forEach(r => { if (r.proyecto) proySet.add(r.proyecto); });
             rawHallazgosTodosFB.forEach(h => { if (h.proyecto) proySet.add(h.proyecto); });
+            programacionesMes.forEach(p => { if (p.proyecto) proySet.add(p.proyecto); });
 
             const supSet = new Set(
                 (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
@@ -406,11 +418,13 @@
             );
             reportesAnio.forEach(r => { if (r.supervisor) supSet.add(r.supervisor); });
             rawHallazgosTodosFB.forEach(h => { if (h.supervisor) supSet.add(h.supervisor); });
+            programacionesMes.forEach(p => { if (p.supervisor) supSet.add(p.supervisor); });
 
             rawDatasetMes = {
                 listaReportes: reportesMes,
                 anualRegistros: anualRegistros,
                 hallazgosLista: rawHallazgosTodosFB,
+                programacionesMes: programacionesMes,
                 proyectos: Array.from(proySet),
                 supervisores: Array.from(supSet)
             };
@@ -455,6 +469,7 @@
             if (cachedSnap && Array.isArray(cachedSnap.reportes)) {
                 rawReportesAnioFB = cachedSnap.reportes;
                 rawHallazgosTodosFB = Array.isArray(cachedSnap.hallazgos) ? cachedSnap.hallazgos : [];
+                rawProgramacionesAnioFB = Array.isArray(cachedSnap.programaciones) ? cachedSnap.programaciones : [];
                 reconstruirDatasetDashboardDesdeSnapshots();
             } else {
                 showLoadingDelayed(400);
@@ -465,7 +480,8 @@
                 if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
                     window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, {
                         reportes: rawReportesAnioFB,
-                        hallazgos: rawHallazgosTodosFB
+                        hallazgos: rawHallazgosTodosFB,
+                        programaciones: rawProgramacionesAnioFB
                     });
                 }
             }
@@ -501,6 +517,19 @@
                     },
                     (err) => console.warn('Error suscripción hallazgos:', err)
                 );
+
+                if (typeof window.SUPERVISION_FB.suscribirProgramaciones === 'function') {
+                    unsubProgramacionesFB = await window.SUPERVISION_FB.suscribirProgramaciones(
+                        anioNum,
+                        sesionActual,
+                        (lista) => {
+                            rawProgramacionesAnioFB = Array.isArray(lista) ? lista : [];
+                            guardarDashSnap();
+                            reconstruirDatasetDashboardDesdeSnapshots();
+                        },
+                        (err) => console.warn('Error suscripción programaciones:', err)
+                    );
+                }
             } catch (err) {
                 hideLoading();
                 setRefreshSpin(false);
@@ -778,6 +807,21 @@
             }
 
             renderizarDashboard(dataCompuesta, mesVal, anio);
+            renderizarTableroEjecutivo({
+                mesVal,
+                anio,
+                proyFiltro,
+                supFiltro,
+                reportesMes: listaReportes,
+                hallazgosFiltrados: hallazgosLista,
+                hallazgosTodosSup: (rawDatasetMes.hallazgosLista || []).filter(h =>
+                    supFiltro === 'TODOS' || norm(h.supervisor) === norm(supFiltro)
+                ),
+                programacionesMes: (rawDatasetMes.programacionesMes || []).filter(p =>
+                    (proyFiltro === 'TODOS' || norm(p.proyecto) === norm(proyFiltro)) &&
+                    (supFiltro === 'TODOS' || norm(p.supervisor) === norm(supFiltro))
+                )
+            });
         }
 
         function renderizarDashboard(data, mesVal, anio) {
@@ -1589,6 +1633,488 @@
             });
 
             if (tab === 'hallazgos') renderizarHallazgos();
+            if (tab === 'ejecutivo') {
+                if (ultimoContextoEjecutivo) {
+                    renderizarGraficoCumplimientoEjecutivo(ultimoContextoEjecutivo.filasSup, ultimoContextoEjecutivo.periodoTexto);
+                }
+            }
+        }
+
+        // =========================================================
+        // TABLERO DE INDICADORES EJECUTIVOS
+        // =========================================================
+        let ultimoContextoEjecutivo = null;
+
+        function filtrarPorProyectoDesdeEjecutivo(proyecto) {
+            const sel = document.getElementById('filtroProyecto');
+            if (!sel || !proyecto) return;
+            sel.value = proyecto;
+            aplicarFiltrosLocalesYRenderizar();
+            cambiarTabDashboard('hallazgos');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function obtenerFechaHoyIsoLocal() {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+
+        function renderizarGraficoCumplimientoEjecutivo(filasSup, periodoTexto) {
+            const wrap = document.getElementById('execChartCumplimientoWrap');
+            const emptyBox = document.getElementById('execChartEmpty');
+            const canvas = document.getElementById('chartCumplimientoSup');
+            if (!wrap || !canvas) return;
+
+            const conActividad = (filasSup || []).filter(s => s.programadas > 0 || s.reportesMes > 0);
+            if (conActividad.length === 0) {
+                wrap.style.display = 'none';
+                if (emptyBox) emptyBox.style.display = 'block';
+                if (chartCumplimientoSup) {
+                    chartCumplimientoSup.destroy();
+                    chartCumplimientoSup = null;
+                }
+                return;
+            }
+
+            wrap.style.display = 'block';
+            if (emptyBox) emptyBox.style.display = 'none';
+
+            if (typeof Chart === 'undefined') return;
+            const esOscuro = document.documentElement.classList.contains('modo-oscuro');
+            const textColor = esOscuro ? '#cbd5e1' : '#475569';
+            const gridColor = esOscuro ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+
+            if (chartCumplimientoSup) chartCumplimientoSup.destroy();
+            chartCumplimientoSup = new Chart(canvas, {
+                type: 'bar',
+                data: {
+                    labels: conActividad.map(s => s.supervisor),
+                    datasets: [
+                        {
+                            label: 'Programadas',
+                            data: conActividad.map(s => s.programadas),
+                            backgroundColor: '#3b82f6',
+                            borderRadius: 5,
+                            maxBarThickness: 28
+                        },
+                        {
+                            label: 'Realizadas (Agenda)',
+                            data: conActividad.map(s => s.realizadas),
+                            backgroundColor: '#22c55e',
+                            borderRadius: 5,
+                            maxBarThickness: 28
+                        },
+                        {
+                            label: 'Reportes enviados',
+                            data: conActividad.map(s => s.reportesMes),
+                            backgroundColor: '#f59e0b',
+                            borderRadius: 5,
+                            maxBarThickness: 28
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: `Agenda vs. Ejecución por Supervisor · ${periodoTexto}`,
+                            color: esOscuro ? '#f1f5f9' : '#1e293b',
+                            font: { size: 12, weight: 'bold' }
+                        },
+                        legend: {
+                            position: 'bottom',
+                            labels: { color: textColor, boxWidth: 12, padding: 14, font: { size: 11 } }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            ticks: { color: textColor, font: { size: 11 } },
+                            grid: { display: false }
+                        },
+                        y: {
+                            beginAtZero: true,
+                            ticks: { precision: 0, color: textColor, font: { size: 10 } },
+                            grid: { color: gridColor }
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderizarTableroEjecutivo(ctx) {
+            const { mesVal, anio, proyFiltro, supFiltro, reportesMes, hallazgosFiltrados, hallazgosTodosSup, programacionesMes } = ctx;
+            const nombreMes = mesesNombres[parseInt(mesVal, 10) - 1] || '';
+            const periodoTexto = `${nombreMes} ${anio}`;
+            const hoyIso = obtenerFechaHoyIsoLocal();
+
+            const chipPeriodo = document.getElementById('execPeriodoChip');
+            if (chipPeriodo) chipPeriodo.textContent = periodoTexto;
+
+            // 1. Consolidar por supervisor: Programadas (no canceladas), Realizadas, Pendientes, Reportes, Hallazgos y Cierre
+            const progActivas = (programacionesMes || []).filter(p => p.estado !== 'Cancelada');
+            const totalProgramadas = progActivas.length;
+            const totalRealizadas = progActivas.filter(p => p.estado === 'Realizada').length;
+            const totalPendientesAgenda = progActivas.filter(p => p.estado === 'Programada').length;
+            const pctCumplimientoGlobal = totalProgramadas > 0
+                ? Number(((totalRealizadas / totalProgramadas) * 100).toFixed(1))
+                : null;
+
+            const resumenHal = resumirHallazgosLocal(hallazgosFiltrados);
+
+            // KPI 1: Cumplimiento de Agenda
+            const elCump = document.getElementById('execKpiCumplimiento');
+            const elCumpSub = document.getElementById('execKpiCumplimientoSub');
+            if (elCump) {
+                elCump.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                if (pctCumplimientoGlobal !== null) {
+                    elCump.textContent = `${pctCumplimientoGlobal.toFixed(0)}%`;
+                    if (pctCumplimientoGlobal >= 85) elCump.classList.add('kpi-ok');
+                    else if (pctCumplimientoGlobal >= 60) elCump.classList.add('kpi-warn');
+                    else elCump.classList.add('kpi-danger');
+                } else {
+                    elCump.textContent = '—';
+                }
+            }
+            if (elCumpSub) {
+                elCumpSub.textContent = totalProgramadas > 0
+                    ? `${totalRealizadas} de ${totalProgramadas} realizadas · ${totalPendientesAgenda} pend.`
+                    : `Sin visitas programadas en ${nombreMes}`;
+            }
+
+            // KPI 2: Tiempo Promedio de Cierre
+            const elCierre = document.getElementById('execKpiCierreProm');
+            const elCierreSub = document.getElementById('execKpiCierrePromSub');
+            if (elCierre) {
+                elCierre.textContent = formatearHorasCierre(resumenHal.promedioHorasCierre);
+            }
+            if (elCierreSub) {
+                if (resumenHal.cerrados > 0) {
+                    const slaTxt = resumenHal.cumplimientoSlaPct !== null
+                        ? ` · ${resumenHal.cumplimientoSlaPct.toFixed(0)}% a tiempo`
+                        : '';
+                    elCierreSub.textContent = `${resumenHal.cerrados} cerrados${slaTxt}`;
+                } else {
+                    elCierreSub.textContent = 'Sin hallazgos cerrados aún';
+                }
+            }
+
+            // Agrupar incidencias abiertas por proyecto (usando hallazgosTodosSup si no hay filtro de proyecto, o hallazgosFiltrados si lo hay)
+            const fuenteProyHal = proyFiltro === 'TODOS' ? hallazgosTodosSup : hallazgosFiltrados;
+            const mapaProy = {};
+            (fuenteProyHal || []).forEach(h => {
+                const proy = String(h.proyecto || 'Sin proyecto').trim() || 'Sin proyecto';
+                if (!mapaProy[proy]) {
+                    mapaProy[proy] = {
+                        proyecto: proy,
+                        activos: 0,
+                        abiertos: 0,
+                        enProceso: 0,
+                        criticos: 0,
+                        vencidos: 0,
+                        cerrados: 0,
+                        sumaHoras: 0,
+                        conteoHoras: 0
+                    };
+                }
+                const row = mapaProy[proy];
+                if (h.estado === 'Cerrado') {
+                    row.cerrados++;
+                    if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                        row.sumaHoras += Number(h.horasResolucion);
+                        row.conteoHoras++;
+                    }
+                } else {
+                    row.activos++;
+                    if (h.estado === 'En Proceso') row.enProceso++;
+                    else row.abiertos++;
+                    if (h.prioridad === 'Crítica') row.criticos++;
+                    if (h.vencido) row.vencidos++;
+                }
+            });
+
+            const rankingProy = Object.values(mapaProy)
+                .filter(p => p.activos > 0)
+                .sort((a, b) => b.activos - a.activos || b.vencidos - a.vencidos || b.criticos - a.criticos || a.proyecto.localeCompare(b.proyecto, 'es'));
+
+            // KPI 3: Proyectos con Incidencias Abiertas
+            const elProyInc = document.getElementById('execKpiProyIncidencias');
+            const elProyIncSub = document.getElementById('execKpiProyIncidenciasSub');
+            if (elProyInc) {
+                elProyInc.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                elProyInc.textContent = String(rankingProy.length);
+                if (rankingProy.length === 0) elProyInc.classList.add('kpi-ok');
+                else if (rankingProy.some(p => p.vencidos > 0)) elProyInc.classList.add('kpi-danger');
+                else elProyInc.classList.add('kpi-warn');
+            }
+            if (elProyIncSub) {
+                elProyIncSub.classList.toggle('kpi-sub-danger', rankingProy.length > 0 && rankingProy[0].vencidos > 0);
+                elProyIncSub.textContent = rankingProy.length > 0
+                    ? `Mayor foco: ${rankingProy[0].proyecto} (${rankingProy[0].activos})`
+                    : 'Todos los proyectos sin pendientes';
+            }
+
+            // KPI 4: Tasa de Resolución
+            const elTasa = document.getElementById('execKpiTasaResolucion');
+            const elTasaSub = document.getElementById('execKpiTasaResolucionSub');
+            if (elTasa) {
+                elTasa.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                if (resumenHal.tasaCierrePct !== null) {
+                    elTasa.textContent = `${resumenHal.tasaCierrePct.toFixed(0)}%`;
+                    if (resumenHal.tasaCierrePct >= 80) elTasa.classList.add('kpi-ok');
+                    else if (resumenHal.tasaCierrePct >= 50) elTasa.classList.add('kpi-warn');
+                    else elTasa.classList.add('kpi-danger');
+                } else {
+                    elTasa.textContent = '—';
+                }
+            }
+            if (elTasaSub) {
+                const activosTot = resumenHal.abiertos + resumenHal.enProceso;
+                elTasaSub.textContent = `${resumenHal.cerrados} cerrados · ${activosTot} pendientes`;
+            }
+
+            // 2. Tabla + Gráfico Programadas vs Realizadas por Supervisor
+            const mapaSup = {};
+            const asegurarSup = (nombre) => {
+                const key = String(nombre || 'Sin asignar').trim() || 'Sin asignar';
+                if (!mapaSup[key]) {
+                    mapaSup[key] = {
+                        supervisor: key,
+                        programadas: 0,
+                        realizadas: 0,
+                        pendientes: 0,
+                        pendientesVencidas: 0,
+                        reportesMes: 0,
+                        hallazgosActivos: 0,
+                        hallazgosVencidos: 0,
+                        cerrados: 0,
+                        sumaHoras: 0,
+                        conteoHoras: 0
+                    };
+                }
+                return mapaSup[key];
+            };
+
+            if (modoAdmin && supFiltro === 'TODOS') {
+                (rawDatasetMes?.supervisores || []).forEach(s => asegurarSup(s));
+            } else if (!modoAdmin && sesionActual && sesionActual.supervisor) {
+                asegurarSup(sesionActual.supervisor);
+            } else if (supFiltro !== 'TODOS') {
+                asegurarSup(supFiltro);
+            }
+
+            progActivas.forEach(p => {
+                const row = asegurarSup(p.supervisor);
+                row.programadas++;
+                if (p.estado === 'Realizada') row.realizadas++;
+                else if (p.estado === 'Programada') {
+                    row.pendientes++;
+                    if (p.fechaProgramada && String(p.fechaProgramada) < hoyIso) row.pendientesVencidas++;
+                }
+            });
+
+            (reportesMes || []).forEach(r => {
+                const row = asegurarSup(r.supervisor);
+                row.reportesMes++;
+            });
+
+            (hallazgosFiltrados || []).forEach(h => {
+                const row = asegurarSup(h.supervisor);
+                if (h.estado === 'Cerrado') {
+                    row.cerrados++;
+                    if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                        row.sumaHoras += Number(h.horasResolucion);
+                        row.conteoHoras++;
+                    }
+                } else {
+                    row.hallazgosActivos++;
+                    if (h.vencido) row.hallazgosVencidos++;
+                }
+            });
+
+            const filasSup = Object.values(mapaSup).sort((a, b) =>
+                b.programadas - a.programadas ||
+                b.reportesMes - a.reportesMes ||
+                a.supervisor.localeCompare(b.supervisor, 'es')
+            );
+
+            ultimoContextoEjecutivo = { filasSup, periodoTexto };
+
+            const colAccionTh = document.querySelector('#panel-ejecutivo .exec-col-accion');
+            if (colAccionTh) colAccionTh.style.display = modoAdmin ? '' : 'none';
+
+            const tbodySup = document.getElementById('tablaCumplimientoSup');
+            if (tbodySup) {
+                if (filasSup.length === 0) {
+                    tbodySup.innerHTML = `<tr><td colspan="${modoAdmin ? 9 : 8}" class="text-center text-muted py-4">Sin datos de supervisores para los filtros seleccionados.</td></tr>`;
+                } else {
+                    tbodySup.innerHTML = filasSup.map(s => {
+                        const pct = s.programadas > 0
+                            ? Math.round((s.realizadas / s.programadas) * 100)
+                            : null;
+                        const fillCls = pct === null ? 'neutral' : (pct >= 85 ? 'ok' : (pct >= 60 ? 'warn' : 'danger'));
+                        const pctText = pct !== null ? `${pct}%` : '—';
+                        const fillWidth = pct !== null ? Math.min(100, Math.max(0, pct)) : 0;
+
+                        const pendHtml = s.pendientes > 0
+                            ? `<span class="fw-semibold ${s.pendientesVencidas > 0 ? 'text-danger' : 'text-warning'} num-tabular">${s.pendientes}</span>${s.pendientesVencidas > 0 ? ` <small class="text-danger">(${s.pendientesVencidas} atr.)</small>` : ''}`
+                            : '<span class="text-muted num-tabular">0</span>';
+
+                        const promCierre = s.conteoHoras > 0 ? (s.sumaHoras / s.conteoHoras) : null;
+                        const promCierreHtml = promCierre !== null
+                            ? `<span class="fw-semibold num-tabular">${formatearHorasCierre(promCierre)}</span>`
+                            : '<span class="text-muted small">—</span>';
+
+                        const halHtml = s.hallazgosActivos > 0
+                            ? `<span class="fw-bold ${s.hallazgosVencidos > 0 ? 'text-danger' : 'text-warning'} num-tabular">${s.hallazgosActivos}</span>${s.hallazgosVencidos > 0 ? ` <small class="text-danger">(${s.hallazgosVencidos} venc.)</small>` : ''}`
+                            : '<span class="text-success fw-semibold num-tabular">0</span>';
+
+                        const supEsc = escapeHtml(s.supervisor);
+                        const supJs = supEsc.replace(/'/g, '&#39;');
+                        const accionTd = modoAdmin
+                            ? `<td class="text-center"><button type="button" class="btn-filtrar-sup" onclick="filtrarPorSupervisorDesdeResumen('${supJs}')"><i class="fas fa-filter me-1"></i>Ver</button></td>`
+                            : '';
+
+                        return `
+                            <tr>
+                                <td><span class="badge badge-supervisor">${supEsc}</span></td>
+                                <td class="text-center fw-bold num-tabular">${s.programadas}</td>
+                                <td class="text-center text-success fw-bold num-tabular">${s.realizadas}</td>
+                                <td class="text-center">${pendHtml}</td>
+                                <td>
+                                    <div class="exec-progress-cell">
+                                        <div class="exec-progress-track">
+                                            <div class="exec-progress-fill ${fillCls}" style="width:${fillWidth}%"></div>
+                                        </div>
+                                        <span class="exec-progress-pct">${pctText}</span>
+                                    </div>
+                                </td>
+                                <td class="text-center fw-semibold num-tabular">${s.reportesMes}</td>
+                                <td class="text-center">${promCierreHtml}</td>
+                                <td class="text-center">${halHtml}</td>
+                                ${accionTd}
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            }
+
+            if (tabDashboardActual === 'ejecutivo') {
+                renderizarGraficoCumplimientoEjecutivo(filasSup, periodoTexto);
+            }
+
+            // 3. Ranking de Proyectos con Más Incidencias Abiertas
+            const contRanking = document.getElementById('rankingProyectosHallazgos');
+            const totalActivosSpan = document.getElementById('execTotalActivosProy');
+            const sumaActivosProy = rankingProy.reduce((acc, p) => acc + p.activos, 0);
+            if (totalActivosSpan) {
+                totalActivosSpan.textContent = `${sumaActivosProy} incidencia${sumaActivosProy === 1 ? '' : 's'} abierta${sumaActivosProy === 1 ? '' : 's'}`;
+            }
+
+            if (contRanking) {
+                if (rankingProy.length === 0) {
+                    contRanking.innerHTML = `
+                        <div class="exec-empty-box">
+                            <i class="fas fa-check-circle text-success me-2"></i>
+                            ¡Excelente! No hay incidencias abiertas en los proyectos del filtro actual.
+                        </div>
+                    `;
+                } else {
+                    const maxActivos = Math.max(1, rankingProy[0].activos);
+                    contRanking.innerHTML = rankingProy.slice(0, 10).map((p, idx) => {
+                        const pctBar = Math.max(10, Math.round((p.activos / maxActivos) * 100));
+                        const topCls = idx === 0 ? 'top1' : (idx === 1 ? 'top2' : (idx === 2 ? 'top3' : ''));
+                        const promH = p.conteoHoras > 0 ? formatearHorasCierre(p.sumaHoras / p.conteoHoras) : '—';
+                        const proyEsc = escapeHtml(p.proyecto);
+                        const proyJs = proyEsc.replace(/'/g, '&#39;');
+                        return `
+                            <div class="exec-rank-item" role="button" tabindex="0" onclick="filtrarPorProyectoDesdeEjecutivo('${proyJs}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();filtrarPorProyectoDesdeEjecutivo('${proyJs}');}">
+                                <div class="exec-rank-top">
+                                    <div class="exec-rank-title">
+                                        <span class="exec-rank-num ${topCls}">#${idx + 1}</span>
+                                        <span>${proyEsc}</span>
+                                    </div>
+                                    <div class="exec-rank-counts">
+                                        <span class="exec-count-chip ${p.vencidos > 0 ? 'danger' : 'warn'}">${p.activos} abierta${p.activos === 1 ? '' : 's'}</span>
+                                        ${p.criticos > 0 ? `<span class="exec-count-chip danger"><i class="fas fa-fire me-1"></i>${p.criticos} crít.</span>` : ''}
+                                        ${p.vencidos > 0 ? `<span class="exec-count-chip danger"><i class="fas fa-clock me-1"></i>${p.vencidos} venc.</span>` : ''}
+                                        ${p.enProceso > 0 ? `<span class="exec-count-chip info">${p.enProceso} en proc.</span>` : ''}
+                                    </div>
+                                </div>
+                                <div class="exec-rank-bar">
+                                    <div class="exec-rank-bar-fill" style="width:${pctBar}%"></div>
+                                </div>
+                                <div class="exec-rank-meta">
+                                    <span>Cerrados históricos: <strong>${p.cerrados}</strong></span>
+                                    <span>Prom. cierre: <strong>${promH}</strong></span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                }
+            }
+
+            // 4. Desglose de Tiempo de Cierre por Prioridad y Velocidad por Supervisor
+            const contPrio = document.getElementById('execCierrePorPrioridad');
+            if (contPrio) {
+                const prioridades = [
+                    { key: 'Crítica', cls: 'prio-critica', icon: 'fa-exclamation-circle' },
+                    { key: 'Media', cls: 'prio-media', icon: 'fa-exclamation-triangle' },
+                    { key: 'Baja', cls: 'prio-baja', icon: 'fa-info-circle' }
+                ];
+                contPrio.innerHTML = prioridades.map(pr => {
+                    const sub = (hallazgosFiltrados || []).filter(h => (h.prioridad || 'Media') === pr.key);
+                    const cerrados = sub.filter(h => h.estado === 'Cerrado');
+                    const activos = sub.length - cerrados.length;
+                    let sumH = 0, cntH = 0, aTiempo = 0, conLim = 0;
+                    cerrados.forEach(h => {
+                        if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                            sumH += Number(h.horasResolucion);
+                            cntH++;
+                        }
+                        const lim = normalizarFechaClave(h.fechaLimite);
+                        const cie = normalizarFechaClave(h.fechaCierre);
+                        if (lim && cie) {
+                            conLim++;
+                            if (cie <= lim) aTiempo++;
+                        }
+                    });
+                    const promStr = cntH > 0 ? formatearHorasCierre(sumH / cntH) : '—';
+                    const slaStr = conLim > 0 ? `${Math.round((aTiempo / conLim) * 100)}% a tiempo` : 'Sin fecha límite';
+                    return `
+                        <div class="exec-prio-row">
+                            <div class="exec-prio-head">
+                                <span class="exec-prio-name ${pr.cls}"><i class="fas ${pr.icon} me-1"></i>Prioridad ${pr.key}</span>
+                                <span class="exec-prio-time">${promStr}</span>
+                            </div>
+                            <div class="exec-prio-meta">
+                                <span>${cerrados.length} cerrados · ${activos} activos</span>
+                                <span>${slaStr}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            const contSpeed = document.getElementById('execCierrePorSupervisor');
+            if (contSpeed) {
+                const conCierre = filasSup
+                    .filter(s => s.conteoHoras > 0)
+                    .map(s => ({ supervisor: s.supervisor, promedio: s.sumaHoras / s.conteoHoras, cerrados: s.cerrados }))
+                    .sort((a, b) => a.promedio - b.promedio);
+
+                if (conCierre.length === 0) {
+                    contSpeed.innerHTML = '<div class="small text-muted">Aún no hay hallazgos cerrados con tiempo registrado.</div>';
+                } else {
+                    contSpeed.innerHTML = conCierre.map(s => `
+                        <div class="exec-speed-row">
+                            <span class="exec-speed-name">${escapeHtml(s.supervisor)} <small class="text-muted">(${s.cerrados})</small></span>
+                            <span class="exec-speed-val">${formatearHorasCierre(s.promedio)}</span>
+                        </div>
+                    `).join('');
+                }
+            }
         }
 
         // =========================================================

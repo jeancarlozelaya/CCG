@@ -20,11 +20,11 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.1.0">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.2.0">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.1.1"></script>
+    <script src="js/supervision-firebase.js?v=3.2.0"></script>
     <script src="js/supervision-auth.js?v=3.1.0"></script>
 </head>
 
@@ -86,6 +86,35 @@
 
         <!-- ==================== CONTENIDO DEL MENÚ (SOLO CON SESIÓN ACTIVA) ==================== -->
         <div class="menu-container" id="menuSupervisionContenido" style="display:none;">
+
+            <!-- Resumen rápido del día (Supervisor o Equipo para Admin) -->
+            <div class="menu-summary-card" id="menuResumenRapido" style="display:none;">
+                <div class="menu-summary-head">
+                    <div class="menu-summary-title">
+                        <i class="fas fa-bolt"></i>
+                        <span id="resumenRapidoTitulo">Resumen de hoy</span>
+                    </div>
+                    <span class="menu-summary-date" id="resumenRapidoFecha"></span>
+                </div>
+                <div class="menu-summary-grid">
+                    <button type="button" class="menu-summary-tile" id="tileHoyProg" onclick="window.location.href='Programación de Supervisiones.html';">
+                        <div class="menu-summary-val" id="resumenHoyProg">—</div>
+                        <div class="menu-summary-lbl">Para hoy</div>
+                        <div class="menu-summary-sub" id="resumenHoyProgSub">Programadas</div>
+                    </button>
+                    <button type="button" class="menu-summary-tile" id="tilePorVencer" onclick="window.location.href='Seguimiento de Hallazgos.html';">
+                        <div class="menu-summary-val" id="resumenPorVencer">—</div>
+                        <div class="menu-summary-lbl">Urgentes</div>
+                        <div class="menu-summary-sub" id="resumenPorVencerSub">Vencidos / 48h</div>
+                    </button>
+                    <button type="button" class="menu-summary-tile" id="tileActivos" onclick="window.location.href='Seguimiento de Hallazgos.html';">
+                        <div class="menu-summary-val" id="resumenActivos">—</div>
+                        <div class="menu-summary-lbl">Hallazgos</div>
+                        <div class="menu-summary-sub" id="resumenActivosSub">Activos totales</div>
+                    </button>
+                </div>
+                <div class="menu-summary-next" id="resumenProximaVisita" style="display:none;"></div>
+            </div>
 
             <div class="menu-item" onclick="window.location.href='Reporte de Supervisión.html';">
                 <span><i class="fa-solid fa-clipboard-check"></i></span>
@@ -258,7 +287,9 @@
                 btn.title = sesion.role === 'admin' ? 'Sesión activa: Administrador' : 'Sesión activa: ' + sesion.supervisor;
                 if (icon) icon.className = sesion.role === 'admin' ? 'fas fa-user-shield' : 'fas fa-user-check';
             }
+            iniciarResumenRapidoMenu(sesion);
         } else {
+            detenerResumenRapidoMenu();
             if (contenido) contenido.style.display = 'none';
             if (itemEditor) itemEditor.style.display = 'none';
             if (gate) gate.style.display = 'flex';
@@ -339,6 +370,171 @@
                 toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
             });
         }
+    }
+
+    // ==================== RESUMEN RÁPIDO EN TIEMPO REAL ====================
+    let _menuUnsubProg = null;
+    let _menuUnsubHal = null;
+    let _menuResumenUid = '';
+    let _menuProgsRaw = [];
+    let _menuHalsRaw = [];
+
+    function detenerResumenRapidoMenu() {
+        try { if (typeof _menuUnsubProg === 'function') _menuUnsubProg(); } catch (e) {}
+        try { if (typeof _menuUnsubHal === 'function') _menuUnsubHal(); } catch (e) {}
+        _menuUnsubProg = null;
+        _menuUnsubHal = null;
+        _menuResumenUid = '';
+        const card = document.getElementById('menuResumenRapido');
+        if (card) card.style.display = 'none';
+    }
+    window.addEventListener('beforeunload', detenerResumenRapidoMenu);
+
+    function _obtenerHoyIsoLocal() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function _parseFechaIso(str) {
+        if (!str) return '';
+        const s = String(str).trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+        const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+        if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+        return '';
+    }
+
+    function _pintarResumenRapidoUI(sesion, data) {
+        const card = document.getElementById('menuResumenRapido');
+        if (!card || !sesion) return;
+        card.style.display = 'block';
+
+        const esAdmin = sesion.role === 'admin';
+        const tituloEl = document.getElementById('resumenRapidoTitulo');
+        const fechaEl = document.getElementById('resumenRapidoFecha');
+        if (tituloEl) {
+            const primerNombre = (sesion.supervisor || '').split(' ')[0] || 'Supervisor';
+            tituloEl.textContent = esAdmin ? 'Resumen global del equipo' : `Resumen de hoy · ${primerNombre}`;
+        }
+        if (fechaEl) {
+            try {
+                const txt = new Date().toLocaleDateString('es-HN', { weekday: 'short', day: '2-digit', month: 'short' });
+                fechaEl.textContent = txt.charAt(0).toUpperCase() + txt.slice(1);
+            } catch (e) {}
+        }
+
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
+        setTxt('resumenHoyProg', data.hoyPendientes);
+        setTxt('resumenHoyProgSub', data.hoyRealizadas > 0 ? `${data.hoyRealizadas} realizada${data.hoyRealizadas === 1 ? '' : 's'} hoy` : 'Pendientes hoy');
+        setTxt('resumenPorVencer', data.urgentes);
+        setTxt('resumenPorVencerSub', data.vencidos > 0 ? `${data.vencidos} vencido${data.vencidos === 1 ? '' : 's'}` : 'Próximos 48h');
+        setTxt('resumenActivos', data.activos);
+        setTxt('resumenActivosSub', esAdmin ? 'Equipo completo' : 'Asignados a ti');
+
+        const tileUrg = document.getElementById('tilePorVencer');
+        if (tileUrg) {
+            tileUrg.classList.toggle('is-alert', data.vencidos > 0);
+            tileUrg.classList.toggle('is-warn', data.vencidos === 0 && data.urgentes > 0);
+        }
+
+        const nextEl = document.getElementById('resumenProximaVisita');
+        if (nextEl) {
+            if (data.proximaTexto) {
+                nextEl.style.display = 'flex';
+                nextEl.innerHTML = `<i class="fas fa-clock"></i><span>${data.proximaTexto}</span>`;
+            } else {
+                nextEl.style.display = 'none';
+                nextEl.innerHTML = '';
+            }
+        }
+    }
+
+    function _recalcularResumenMenu(sesion) {
+        const hoyIso = _obtenerHoyIsoLocal();
+        const en48hDate = new Date();
+        en48hDate.setDate(en48hDate.getDate() + 2);
+        const en48hIso = `${en48hDate.getFullYear()}-${String(en48hDate.getMonth() + 1).padStart(2, '0')}-${String(en48hDate.getDate()).padStart(2, '0')}`;
+
+        const progsHoy = _menuProgsRaw.filter(p => p.fechaProgramada === hoyIso && p.estado !== 'Cancelada');
+        const hoyPendientes = progsHoy.filter(p => p.estado === 'Programada');
+        const hoyRealizadas = progsHoy.filter(p => p.estado === 'Realizada').length;
+
+        hoyPendientes.sort((a, b) => String(a.horaProgramada || '').localeCompare(String(b.horaProgramada || '')));
+        let proximaTexto = '';
+        if (hoyPendientes.length > 0) {
+            const p0 = hoyPendientes[0];
+            const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const extra = hoyPendientes.length > 1 ? ` (+${hoyPendientes.length - 1} más hoy)` : '';
+            const supPref = sesion.role === 'admin' && p0.supervisor ? `${esc(p0.supervisor.split(' ')[0])}: ` : '';
+            proximaTexto = `<strong>Próxima hoy (${esc(p0.horaProgramada || '')}):</strong> ${supPref}${esc(p0.proyecto)}${p0.ubicacion ? ' · ' + esc(p0.ubicacion) : ''}${extra}`;
+        }
+
+        const activosList = _menuHalsRaw.filter(h => h.estado !== 'Cerrado');
+        let vencidos = 0;
+        let porVencer = 0;
+        activosList.forEach(h => {
+            const lim = _parseFechaIso(h.fechaLimite);
+            if (!lim) return;
+            if (lim < hoyIso) vencidos++;
+            else if (lim <= en48hIso) porVencer++;
+        });
+
+        const resumen = {
+            hoyPendientes: hoyPendientes.length,
+            hoyRealizadas,
+            vencidos,
+            urgentes: vencidos + porVencer,
+            activos: activosList.length,
+            proximaTexto
+        };
+
+        try {
+            sessionStorage.setItem(`pibrisa_menu_summary_${sesion.uid || sesion.role}`, JSON.stringify(resumen));
+        } catch (e) {}
+        _pintarResumenRapidoUI(sesion, resumen);
+    }
+
+    async function iniciarResumenRapidoMenu(sesion) {
+        if (!sesion || !window.SUPERVISION_FB) return;
+        const uidKey = `${sesion.uid || ''}_${sesion.role || ''}`;
+
+        // Pintado inmediato desde caché para evitar saltos visuales
+        try {
+            const cached = sessionStorage.getItem(`pibrisa_menu_summary_${sesion.uid || sesion.role}`);
+            if (cached) {
+                _pintarResumenRapidoUI(sesion, JSON.parse(cached));
+            } else {
+                _pintarResumenRapidoUI(sesion, { hoyPendientes: '—', hoyRealizadas: 0, vencidos: 0, urgentes: '—', activos: '—', proximaTexto: '' });
+            }
+        } catch (e) {}
+
+        if (_menuResumenUid === uidKey && _menuUnsubProg && _menuUnsubHal) return;
+
+        detenerResumenRapidoMenu();
+        _menuResumenUid = uidKey;
+        const card = document.getElementById('menuResumenRapido');
+        if (card) card.style.display = 'block';
+
+        try {
+            const anioActual = new Date().getFullYear();
+            _menuUnsubProg = await window.SUPERVISION_FB.suscribirProgramaciones(
+                anioActual,
+                sesion,
+                (lista) => {
+                    _menuProgsRaw = Array.isArray(lista) ? lista : [];
+                    _recalcularResumenMenu(sesion);
+                },
+                () => {}
+            );
+            _menuUnsubHal = await window.SUPERVISION_FB.suscribirHallazgos(
+                sesion,
+                (lista) => {
+                    _menuHalsRaw = Array.isArray(lista) ? lista : [];
+                    _recalcularResumenMenu(sesion);
+                },
+                () => {}
+            );
+        } catch (e) {}
     }
 
     // Pintado instantáneo en 0ms antes de esperar a Firebase ESM

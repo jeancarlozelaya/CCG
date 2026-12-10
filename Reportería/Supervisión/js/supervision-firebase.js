@@ -1971,7 +1971,31 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function guardarConfigEditor(configObj, updatedByNombre = '') {
+    function _calcularStatsEditorConfig(cfg) {
+        const safe = cfg || {};
+        const proyectos = Object.keys(safe.proyectos || {}).length;
+        const paginas = Array.isArray(safe.pages)
+            ? safe.pages.filter(p => p && p.id !== 'pagina-1' && p.id !== 'pagina-final').length
+            : 0;
+        let preguntas = 0;
+        Object.values(safe.questions || {}).forEach(arr => {
+            if (Array.isArray(arr)) preguntas += arr.length;
+        });
+        let filtros = 0;
+        Object.keys(safe.filtros || {}).forEach(p => {
+            const val = safe.filtros[p];
+            if (Array.isArray(val)) filtros += val.length;
+            else if (val && typeof val === 'object' && Array.isArray(val.paginas)) filtros += 1;
+        });
+        return {
+            statsProyectos: Math.min(5000, Math.max(0, proyectos)),
+            statsPaginas: Math.min(500, Math.max(0, paginas)),
+            statsPreguntas: Math.min(20000, Math.max(0, preguntas)),
+            statsFiltros: Math.min(5000, Math.max(0, filtros))
+        };
+    }
+
+    async function guardarConfigEditor(configObj, updatedByNombre = '', resumenCambios = '') {
         await ensureInit();
         if (!auth.currentUser) {
             throw new Error('Debes iniciar sesión como Administrador para publicar cambios.');
@@ -2001,7 +2025,10 @@ window.SUPERVISION_FB = (function () {
         }
 
         const rawActor = String(updatedByNombre || auth.currentUser.displayName || auth.currentUser.email || 'Administrador').trim();
-        const updatedBy = (rawActor.length >= 2 ? rawActor : 'Administrador').slice(0, 120);
+        const updatedBy = (rawActor.length >= 2 ? rawActor : 'Administrador').slice(0, 100);
+        const resumen = String(resumenCambios || '').trim().slice(0, 500);
+        const stats = _calcularStatsEditorConfig(normalizada);
+        const versionDocId = `v${nextVersion}_${Date.now()}`;
 
         const docData = {
             version: nextVersion,
@@ -2011,8 +2038,24 @@ window.SUPERVISION_FB = (function () {
             updatedAt: sdk.serverTimestamp()
         };
 
+        const histData = {
+            version: nextVersion,
+            resumen: resumen,
+            payloadJson: payloadJson,
+            statsProyectos: stats.statsProyectos,
+            statsPaginas: stats.statsPaginas,
+            statsPreguntas: stats.statsPreguntas,
+            statsFiltros: stats.statsFiltros,
+            updatedBy: updatedBy,
+            updatedByUid: auth.currentUser.uid,
+            createdAt: sdk.serverTimestamp()
+        };
+
         try {
-            await sdk.setDoc(ref, docData);
+            const batch = sdk.writeBatch(db);
+            batch.set(ref, docData);
+            batch.set(sdk.doc(db, 'sup_editor_historial', versionDocId), histData);
+            await batch.commit();
             const meta = {
                 version: nextVersion,
                 updatedBy: updatedBy,
@@ -2024,12 +2067,59 @@ window.SUPERVISION_FB = (function () {
             _configSyncDone = true;
             return {
                 version: nextVersion,
+                versionDocId: versionDocId,
                 updatedBy: updatedBy,
                 updatedAtMs: meta.updatedAtMs,
                 sizeBytes: payloadJson.length
             };
         } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function listarHistorialEditor(limite = 25) {
+        await ensureInit();
+        const path = 'sup_editor_historial';
+        try {
+            const q = sdk.query(sdk.collection(db, path), sdk.limit(Math.min(50, Math.max(1, Number(limite) || 25))));
+            const snap = await sdk.getDocs(q);
+            const items = [];
+            snap.forEach((docSnap) => {
+                const d = docSnap.data() || {};
+                let parsed = null;
+                try {
+                    if (typeof d.payloadJson === 'string') parsed = JSON.parse(d.payloadJson);
+                } catch (e) {}
+                items.push({
+                    id: docSnap.id,
+                    version: Number(d.version) || 1,
+                    resumen: String(d.resumen || ''),
+                    updatedBy: String(d.updatedBy || 'Administrador'),
+                    createdAtMs: _parsearTimestampMs(d.createdAt),
+                    statsProyectos: Number(d.statsProyectos) || 0,
+                    statsPaginas: Number(d.statsPaginas) || 0,
+                    statsPreguntas: Number(d.statsPreguntas) || 0,
+                    statsFiltros: Number(d.statsFiltros) || 0,
+                    config: parsed
+                });
+            });
+            items.sort((a, b) => (b.version - a.version) || (b.createdAtMs - a.createdAtMs));
+            return items;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function eliminarVersionHistorialEditor(versionId) {
+        await ensureInit();
+        const safeId = truncar(versionId, 128);
+        if (!safeId) throw new Error('ID de versión inválido.');
+        const path = `sup_editor_historial/${safeId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_editor_historial', safeId));
+            return { id: safeId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
         }
     }
 
@@ -2154,6 +2244,8 @@ window.SUPERVISION_FB = (function () {
         importarHistoricoDesdeSheets,
         obtenerConfigEditor,
         guardarConfigEditor,
+        listarHistorialEditor,
+        eliminarVersionHistorialEditor,
         suscribirConfigEditor,
         sincronizarConfigCatalogos
     };

@@ -33,7 +33,14 @@
     let modalPaginaBs = null;
     let modalFiltroBs = null;
     let modalProgresoBs = null;
+    let modalPublicarBs = null;
     let overlayDelayTimer = null;
+
+    const MAX_UNDO_STEPS = 30;
+    let undoStack = [];
+    let redoStack = [];
+    let lastDraftJsonForUndo = '';
+    let historialNubeCache = [];
 
     // ==================== UTILIDADES ====================
     function escapeHtml(str) {
@@ -400,7 +407,201 @@
         toast('info', 'Punto de progreso eliminado');
     }
 
-    function marcarCambios(dirty = true) {
+    // ==================== DESHACER / REHACER ====================
+    function actualizarBotonesUndoRedo() {
+        const bUndo = document.getElementById('btnUndo');
+        const bRedo = document.getElementById('btnRedo');
+        if (bUndo) bUndo.disabled = undoStack.length === 0;
+        if (bRedo) bRedo.disabled = redoStack.length === 0;
+    }
+
+    function reiniciarHistorialUndo() {
+        undoStack = [];
+        redoStack = [];
+        lastDraftJsonForUndo = configDraft ? JSON.stringify(configDraft) : '';
+        actualizarBotonesUndoRedo();
+    }
+
+    function deshacerCambio() {
+        if (!undoStack.length || !configDraft) return;
+        const actualJson = JSON.stringify(configDraft);
+        redoStack.push(actualJson);
+        if (redoStack.length > MAX_UNDO_STEPS) redoStack.shift();
+        const prevJson = undoStack.pop();
+        try {
+            configDraft = window.SUPERVISION_CATALOGOS.normalizarConfig(JSON.parse(prevJson));
+            lastDraftJsonForUndo = JSON.stringify(configDraft);
+            const igualRemoto = configSnapshotRemoto && (lastDraftJsonForUndo === JSON.stringify(configSnapshotRemoto));
+            marcarCambios(!igualRemoto, { skipHistory: true });
+            renderTodo();
+            toast('info', 'Cambio deshecho');
+        } catch (e) {}
+        actualizarBotonesUndoRedo();
+    }
+
+    function rehacerCambio() {
+        if (!redoStack.length || !configDraft) return;
+        const actualJson = JSON.stringify(configDraft);
+        undoStack.push(actualJson);
+        if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+        const nextJson = redoStack.pop();
+        try {
+            configDraft = window.SUPERVISION_CATALOGOS.normalizarConfig(JSON.parse(nextJson));
+            lastDraftJsonForUndo = JSON.stringify(configDraft);
+            const igualRemoto = configSnapshotRemoto && (lastDraftJsonForUndo === JSON.stringify(configSnapshotRemoto));
+            marcarCambios(!igualRemoto, { skipHistory: true });
+            renderTodo();
+            toast('info', 'Cambio rehecho');
+        } catch (e) {}
+        actualizarBotonesUndoRedo();
+    }
+
+    // ==================== HISTORIAL EN LA NUBE (FIREBASE) ====================
+    function cambiarTabHistorialModal(tab) {
+        const esNube = tab === 'nube';
+        document.querySelectorAll('.history-tab-btn').forEach(btn => {
+            btn.classList.toggle('active', btn.getAttribute('data-history-tab') === tab);
+        });
+        const pNube = document.getElementById('historyPanelNube');
+        const pLocal = document.getElementById('historyPanelLocal');
+        if (pNube) pNube.style.display = esNube ? 'block' : 'none';
+        if (pLocal) pLocal.style.display = esNube ? 'none' : 'block';
+        if (esNube) cargarHistorialNube();
+        else renderListaProgreso();
+    }
+
+    async function cargarHistorialNube() {
+        const cont = document.getElementById('listaHistorialNube');
+        if (!cont || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.listarHistorialEditor !== 'function') return;
+        cont.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i>Cargando versiones desde Firebase...</div>`;
+        try {
+            const lista = await window.SUPERVISION_FB.listarHistorialEditor(25);
+            historialNubeCache = Array.isArray(lista) ? lista : [];
+            renderHistorialNube();
+        } catch (err) {
+            console.warn('Error cargando historial en la nube:', err);
+            cont.innerHTML = `<div class="empty-state"><i class="fas fa-cloud"></i>No se pudo cargar el historial en la nube. Verifica tu conexión o publica una primera versión.</div>`;
+        }
+    }
+
+    function renderHistorialNube() {
+        const cont = document.getElementById('listaHistorialNube');
+        if (!cont) return;
+        if (!historialNubeCache.length) {
+            cont.innerHTML = `<div class="empty-state"><i class="fas fa-cloud"></i>Aún no hay versiones guardadas en el historial en la nube.<br><small>Cada vez que presiones "Publicar cambios" se creará una versión recuperable desde cualquier dispositivo.</small></div>`;
+            return;
+        }
+        cont.innerHTML = historialNubeCache.map((v, idx) => {
+            const fecha = formatFechaCorta(v.createdAtMs);
+            const esActual = idx === 0 && remoteMeta.version && Number(v.version) === Number(remoteMeta.version);
+            return `
+                <div class="item-row">
+                    <div class="item-main">
+                        <div class="item-text">
+                            <div class="item-title">
+                                Versión v${escapeHtml(v.version)}
+                                ${esActual ? '<span class="tag-chip tag-green ms-1">Actual en nube</span>' : ''}
+                            </div>
+                            ${v.resumen ? `<div class="small text-muted mb-1">${escapeHtml(v.resumen)}</div>` : ''}
+                            <div class="item-meta">
+                                ${fecha ? `<span class="tag-chip tag-slate"><i class="far fa-clock"></i> ${escapeHtml(fecha)}</span>` : ''}
+                                <span class="tag-chip tag-slate"><i class="far fa-user"></i> ${escapeHtml(v.updatedBy)}</span>
+                                <span class="tag-chip tag-blue">${v.statsProyectos} proy.</span>
+                                <span class="tag-chip tag-purple">${v.statsPaginas} pág.</span>
+                                <span class="tag-chip tag-green">${v.statsPreguntas} preg.</span>
+                                <span class="tag-chip tag-amber">${v.statsFiltros} filtros</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="item-actions">
+                        <button type="button" class="btn btn-sm btn-primary fw-semibold" data-restore-cloud="${escapeHtml(v.id)}">
+                            <i class="fas fa-rotate-left me-1"></i>Cargar
+                        </button>
+                        <button type="button" class="btn-icon" data-download-cloud="${escapeHtml(v.id)}" title="Descargar JSON">
+                            <i class="fas fa-download"></i>
+                        </button>
+                        <button type="button" class="btn-icon danger" data-delete-cloud="${escapeHtml(v.id)}" title="Eliminar del historial">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    async function restaurarVersionNubePorId(id) {
+        const item = historialNubeCache.find(x => x.id === id);
+        if (!item || !item.config) {
+            toast('warning', 'Esta versión no contiene datos recuperables.');
+            return;
+        }
+        const conf = await Swal.fire({
+            icon: 'question',
+            title: `¿Cargar versión v${item.version} en el editor?`,
+            html: `Se cargará la configuración publicada por <strong>${escapeHtml(item.updatedBy)}</strong>.<br><small class="text-muted">No cambiará lo que ven los supervisores hasta que presiones "Publicar cambios".</small>`,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, cargar en editor',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#2563eb'
+        });
+        if (!conf.isConfirmed) return;
+
+        configDraft = window.SUPERVISION_CATALOGOS.normalizarConfig(deepClone(item.config));
+        marcarCambios(true);
+        renderTodo();
+        if (modalProgresoBs) modalProgresoBs.hide();
+        toast('success', `Versión v${item.version} cargada en el editor`);
+    }
+
+    function descargarVersionNubePorId(id) {
+        const item = historialNubeCache.find(x => x.id === id);
+        if (!item || !item.config) return;
+        const normalizada = window.SUPERVISION_CATALOGOS.normalizarConfig(item.config);
+        const blob = new Blob([JSON.stringify(normalizada, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `supervision-config-v${item.version}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('success', `Respaldo v${item.version} descargado`);
+    }
+
+    async function eliminarVersionNubePorId(id) {
+        const item = historialNubeCache.find(x => x.id === id);
+        if (!item) return;
+        const conf = await Swal.fire({
+            icon: 'warning',
+            title: `¿Eliminar versión v${item.version} del historial?`,
+            text: 'Esto no afecta la configuración publicada actualmente, solo borra este respaldo antiguo.',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, eliminar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc2626'
+        });
+        if (!conf.isConfirmed) return;
+        try {
+            await window.SUPERVISION_FB.eliminarVersionHistorialEditor(id);
+            historialNubeCache = historialNubeCache.filter(x => x.id !== id);
+            renderHistorialNube();
+            toast('info', `Versión v${item.version} eliminada del historial`);
+        } catch (err) {
+            Swal.fire('Error', err?.message || 'No se pudo eliminar esa versión.', 'error');
+        }
+    }
+
+    function marcarCambios(dirty = true, { skipHistory = false } = {}) {
+        if (!skipHistory && configDraft) {
+            const nuevoJson = JSON.stringify(configDraft);
+            if (lastDraftJsonForUndo && lastDraftJsonForUndo !== nuevoJson) {
+                undoStack.push(lastDraftJsonForUndo);
+                if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+                redoStack = [];
+            }
+            lastDraftJsonForUndo = nuevoJson;
+        }
         hasUnsavedChanges = dirty;
         if (dirty) {
             guardarBorradorAutomatico();
@@ -410,6 +611,7 @@
         actualizarBarraPublicacion();
         actualizarResumenStats();
         actualizarBadgeProgreso();
+        actualizarBotonesUndoRedo();
     }
 
     // ==================== BARRA DE PUBLICACIÓN Y STATS ====================
@@ -479,16 +681,187 @@
         setTxt('statFiltros', totalFiltros);
     }
 
-    // ==================== PUBLICAR / DESCARTAR / RESPALDO ====================
-    async function publicarCambiosFirebase() {
+    // ==================== DIFF ANTES DE PUBLICAR ====================
+    function calcularDiffConfig(baseCfg, draftCfg) {
+        const base = window.SUPERVISION_CATALOGOS.normalizarConfig(baseCfg || {});
+        const draft = window.SUPERVISION_CATALOGOS.normalizarConfig(draftCfg || {});
+        const cambios = [];
+
+        // 1. Proyectos y ubicaciones
+        const baseProys = new Set(Object.keys(base.proyectos || {}));
+        const draftProys = new Set(Object.keys(draft.proyectos || {}));
+        draftProys.forEach(p => {
+            if (!baseProys.has(p)) {
+                const ubis = (draft.proyectos[p] || []).length;
+                cambios.push({ tipo: 'add', cat: 'Proyecto', texto: `Proyecto nuevo: "${p}" (${ubis} ubicaciones)` });
+            } else {
+                const uBase = new Set(base.proyectos[p] || []);
+                const uDraft = new Set(draft.proyectos[p] || []);
+                uDraft.forEach(u => {
+                    if (!uBase.has(u)) cambios.push({ tipo: 'add', cat: 'Ubicación', texto: `Agregada "${u}" en ${p}` });
+                });
+                uBase.forEach(u => {
+                    if (!uDraft.has(u)) cambios.push({ tipo: 'del', cat: 'Ubicación', texto: `Eliminada "${u}" en ${p}` });
+                });
+            }
+        });
+        baseProys.forEach(p => {
+            if (!draftProys.has(p)) {
+                cambios.push({ tipo: 'del', cat: 'Proyecto', texto: `Proyecto eliminado: "${p}"` });
+            }
+        });
+
+        // 2. Sub-ubicaciones
+        const subProys = new Set([...Object.keys(base.subUbicaciones || {}), ...Object.keys(draft.subUbicaciones || {})]);
+        subProys.forEach(p => {
+            const bObj = base.subUbicaciones?.[p] || {};
+            const dObj = draft.subUbicaciones?.[p] || {};
+            const ubis = new Set([...Object.keys(bObj), ...Object.keys(dObj)]);
+            ubis.forEach(u => {
+                const bArr = Array.isArray(bObj[u]) ? bObj[u] : [];
+                const dArr = Array.isArray(dObj[u]) ? dObj[u] : [];
+                if (JSON.stringify(bArr) !== JSON.stringify(dArr)) {
+                    cambios.push({ tipo: 'mod', cat: 'Sub-Ubicaciones', texto: `${p} → ${u} (${bArr.length} → ${dArr.length})` });
+                }
+            });
+        });
+
+        // 3. Páginas
+        const bPagesMap = new Map((base.pages || []).map(p => [p.id, p]));
+        const dPagesMap = new Map((draft.pages || []).map(p => [p.id, p]));
+        dPagesMap.forEach((p, id) => {
+            if (!bPagesMap.has(id)) {
+                cambios.push({ tipo: 'add', cat: 'Página', texto: `Página agregada: "${p.titulo}"` });
+            } else if (JSON.stringify(bPagesMap.get(id)) !== JSON.stringify(p)) {
+                cambios.push({ tipo: 'mod', cat: 'Página', texto: `Página modificada: "${p.titulo}"` });
+            }
+        });
+        bPagesMap.forEach((p, id) => {
+            if (!dPagesMap.has(id)) {
+                cambios.push({ tipo: 'del', cat: 'Página', texto: `Página eliminada: "${p.titulo}"` });
+            }
+        });
+        const bOrder = (base.pages || []).map(p => p.id).join('|');
+        const dOrder = (draft.pages || []).map(p => p.id).join('|');
+        if (bOrder !== dOrder && bPagesMap.size === dPagesMap.size) {
+            cambios.push({ tipo: 'mod', cat: 'Orden', texto: 'Se modificó el orden de las páginas del formulario' });
+        }
+
+        // 4. Preguntas por área
+        const pageTitleByArea = new Map();
+        (draft.pages || []).forEach(p => { if (p.areaKey) pageTitleByArea.set(p.areaKey, p.titulo); });
+        (base.pages || []).forEach(p => { if (p.areaKey && !pageTitleByArea.has(p.areaKey)) pageTitleByArea.set(p.areaKey, p.titulo); });
+        const allAreas = new Set([...Object.keys(base.questions || {}), ...Object.keys(draft.questions || {})]);
+        allAreas.forEach(area => {
+            const bQ = Array.isArray(base.questions?.[area]) ? base.questions[area] : [];
+            const dQ = Array.isArray(draft.questions?.[area]) ? draft.questions[area] : [];
+            if (JSON.stringify(bQ) !== JSON.stringify(dQ)) {
+                const label = pageTitleByArea.get(area) || area;
+                const diff = dQ.length - bQ.length;
+                const tipo = diff > 0 ? 'add' : (diff < 0 ? 'del' : 'mod');
+                const det = diff > 0 ? `+${diff} preguntas (${dQ.length} total)` : (diff < 0 ? `${diff} preguntas (${dQ.length} total)` : `Editadas/reordenadas (${dQ.length} total)`);
+                cambios.push({ tipo, cat: 'Preguntas', texto: `${label}: ${det}` });
+            }
+        });
+
+        // 5. Filtros
+        const allFiltroProys = new Set([...Object.keys(base.filtros || {}), ...Object.keys(draft.filtros || {})]);
+        allFiltroProys.forEach(p => {
+            const bF = base.filtros?.[p] || [];
+            const dF = draft.filtros?.[p] || [];
+            if (JSON.stringify(bF) !== JSON.stringify(dF)) {
+                const bLen = Array.isArray(bF) ? bF.length : 1;
+                const dLen = Array.isArray(dF) ? dF.length : 1;
+                const tipo = dLen > bLen ? 'add' : (dLen < bLen ? 'del' : 'mod');
+                cambios.push({ tipo, cat: 'Filtros', texto: `${p}: ${bLen} → ${dLen} reglas de filtro` });
+            }
+        });
+
+        // 6. Listas específicas
+        const allListaProys = new Set([...Object.keys(base.listasEspecificas || {}), ...Object.keys(draft.listasEspecificas || {})]);
+        allListaProys.forEach(p => {
+            const bL = base.listasEspecificas?.[p] || {};
+            const dL = draft.listasEspecificas?.[p] || {};
+            if (JSON.stringify(bL) !== JSON.stringify(dL)) {
+                cambios.push({ tipo: 'mod', cat: 'Listas', texto: `Reglas de listas / modo abierto actualizadas en ${p}` });
+            }
+        });
+
+        const adds = cambios.filter(c => c.tipo === 'add').length;
+        const mods = cambios.filter(c => c.tipo === 'mod').length;
+        const dels = cambios.filter(c => c.tipo === 'del').length;
+
+        const partesResumen = [];
+        if (adds) partesResumen.push(`${adds} agregado${adds === 1 ? '' : 's'}`);
+        if (mods) partesResumen.push(`${mods} editado${mods === 1 ? '' : 's'}`);
+        if (dels) partesResumen.push(`${dels} eliminado${dels === 1 ? '' : 's'}`);
+
+        const resumenCorto = cambios.length
+            ? (partesResumen.join(' · ') + ' — ' + cambios.slice(0, 2).map(c => c.texto).join('; ')).slice(0, 200)
+            : (!remoteExists ? 'Publicación inicial de catálogos' : 'Actualización de configuración');
+
+        return { cambios, adds, mods, dels, resumenCorto };
+    }
+
+    function abrirResumenAntesDePublicar() {
         if (!configDraft || !window.SUPERVISION_FB) return;
+        const diff = calcularDiffConfig(configSnapshotRemoto, configDraft);
+        const statsEl = document.getElementById('diffResumenStats');
+        const listEl = document.getElementById('diffResumenLista');
+        const noteEl = document.getElementById('inputNotaPublicacion');
+
+        if (statsEl) {
+            if (!remoteExists) {
+                statsEl.innerHTML = `<span class="tag-chip tag-blue"><i class="fas fa-cloud-upload-alt"></i> Primera publicación en Firebase</span>`;
+            } else if (!diff.cambios.length) {
+                statsEl.innerHTML = `<span class="tag-chip tag-slate">Sin diferencias detectadas frente a la versión en la nube</span>`;
+            } else {
+                statsEl.innerHTML = `
+                    ${diff.adds ? `<span class="tag-chip tag-green"><i class="fas fa-plus"></i> ${diff.adds} agregado${diff.adds === 1 ? '' : 's'}</span>` : ''}
+                    ${diff.mods ? `<span class="tag-chip tag-amber"><i class="fas fa-pen"></i> ${diff.mods} modificado${diff.mods === 1 ? '' : 's'}</span>` : ''}
+                    ${diff.dels ? `<span class="tag-chip tag-slate"><i class="fas fa-minus"></i> ${diff.dels} eliminado${diff.dels === 1 ? '' : 's'}</span>` : ''}
+                `;
+            }
+        }
+
+        if (listEl) {
+            if (!diff.cambios.length) {
+                listEl.innerHTML = `<div class="empty-state py-3"><i class="fas fa-check-circle"></i>${!remoteExists ? 'Se subirá toda la configuración actual como versión v1 en Firebase.' : 'No hay cambios pendientes respecto a Firebase, pero puedes republicar si deseas crear un respaldo en el historial.'}</div>`;
+            } else {
+                listEl.innerHTML = diff.cambios.map(c => {
+                    const icon = c.tipo === 'add' ? 'fa-plus-circle text-success' : (c.tipo === 'del' ? 'fa-minus-circle text-danger' : 'fa-pen-circle text-warning');
+                    return `
+                        <div class="diff-row is-${c.tipo}">
+                            <i class="fas ${icon} mt-1"></i>
+                            <div>
+                                <span class="fw-bold me-1">[${escapeHtml(c.cat)}]</span>
+                                <span>${escapeHtml(c.texto)}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        if (noteEl) {
+            noteEl.value = diff.resumenCorto;
+        }
+
+        if (modalPublicarBs) modalPublicarBs.show();
+        else ejecutarPublicacionFirebase(diff.resumenCorto);
+    }
+
+    // ==================== PUBLICAR / DESCARTAR / RESPALDO ====================
+    async function ejecutarPublicacionFirebase(resumenNota = '') {
+        if (!configDraft || !window.SUPERVISION_FB) return;
+        if (modalPublicarBs) modalPublicarBs.hide();
         const btnPub = document.getElementById('btnPublicarFirebase');
         if (btnPub) btnPub.disabled = true;
         showOverlay('Guardando configuración en Firebase...');
 
         try {
             const actor = sesionActual?.displayName || sesionActual?.supervisor || sesionActual?.email || 'Administrador';
-            const res = await window.SUPERVISION_FB.guardarConfigEditor(configDraft, actor);
+            const res = await window.SUPERVISION_FB.guardarConfigEditor(configDraft, actor, resumenNota);
             remoteExists = true;
             remoteMeta = {
                 version: res.version,
@@ -497,13 +870,14 @@
             };
             configDraft = window.SUPERVISION_CATALOGOS.getConfigActual();
             configSnapshotRemoto = deepClone(configDraft);
-            marcarCambios(false);
+            reiniciarHistorialUndo();
+            marcarCambios(false, { skipHistory: true });
             renderTodo();
             hideOverlay();
             await Swal.fire({
                 icon: 'success',
                 title: 'Configuración publicada',
-                text: `Versión v${res.version} guardada en Firebase. Todas las páginas de supervisión ya usan los nuevos datos.`,
+                text: `Versión v${res.version} guardada en Firebase y respaldada en el historial en la nube.`,
                 confirmButtonColor: '#2563eb'
             });
         } catch (err) {
@@ -2233,6 +2607,377 @@
         }).join('');
     }
 
+    // ==================== TAB 7: SIMULADOR DE FILTROS ====================
+    function resolverReglaFiltroSimulador(proyecto, ubicacion, subUbicacion) {
+        const raw = configDraft?.filtros?.[proyecto];
+        const todas = configDraft?.pages || [];
+        if (!raw) {
+            return { tipo: 'default', regla: null, paginas: [...todas] };
+        }
+        const reglas = Array.isArray(raw) ? raw : [raw];
+        const reglasProy = [], reglasUbi = [], reglasSub = [];
+        reglas.forEach(r => {
+            const tieneU = Array.isArray(r.ubicaciones) && r.ubicaciones.length > 0;
+            const tieneS = Array.isArray(r.subUbicaciones) && r.subUbicaciones.length > 0;
+            if (tieneU && tieneS) reglasSub.push(r);
+            else if (tieneU) reglasUbi.push(r);
+            else reglasProy.push(r);
+        });
+
+        let ganadora = null;
+        let tipo = 'default';
+        if (ubicacion && subUbicacion) {
+            ganadora = reglasSub.find(r => r.ubicaciones.includes(ubicacion) && r.subUbicaciones.includes(subUbicacion)) || null;
+            if (ganadora) tipo = 'sububicacion';
+        }
+        if (!ganadora && ubicacion) {
+            ganadora = reglasUbi.find(r => r.ubicaciones.includes(ubicacion)) || null;
+            if (ganadora) tipo = 'ubicacion';
+        }
+        if (!ganadora && reglasProy.length) {
+            ganadora = reglasProy[0];
+            tipo = 'proyecto';
+        }
+
+        if (ganadora && Array.isArray(ganadora.paginas) && ganadora.paginas.length > 0) {
+            const filtradas = todas.filter(p => p.id === 'pagina-1' || p.id === 'pagina-final' || ganadora.paginas.includes(p.id));
+            return { tipo, regla: ganadora, paginas: filtradas };
+        }
+        return { tipo: 'default', regla: null, paginas: [...todas] };
+    }
+
+    function resolverListaMultipleSimulador(proyecto, ubicacion, subUbicacion, areaKey) {
+        const pObj = configDraft?.listasEspecificas?.[proyecto];
+        if (!pObj || !areaKey) return null;
+        if (ubicacion && subUbicacion && pObj[`${ubicacion}||${subUbicacion}`]?.[areaKey] !== undefined) {
+            return pObj[`${ubicacion}||${subUbicacion}`][areaKey];
+        }
+        if (ubicacion && pObj[ubicacion]?.[areaKey] !== undefined) {
+            return pObj[ubicacion][areaKey];
+        }
+        return null;
+    }
+
+    function renderSimuladorTab() {
+        const selProy = document.getElementById('simProyectoSelect');
+        if (!selProy) return;
+        const proyectos = getProyectosOrdenados();
+        const prev = selProy.value;
+        selProy.innerHTML = proyectos.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+        if (prev && proyectos.includes(prev)) selProy.value = prev;
+        else if (selectedProject && proyectos.includes(selectedProject)) selProy.value = selectedProject;
+        actualizarSimuladorUbicaciones();
+    }
+
+    function actualizarSimuladorUbicaciones() {
+        const proy = document.getElementById('simProyectoSelect')?.value || '';
+        const selUbi = document.getElementById('simUbicacionSelect');
+        if (!selUbi) return;
+        const ubis = (configDraft?.proyectos?.[proy] || []).slice().sort((a, b) => a.localeCompare(b, 'es'));
+        const prev = selUbi.value;
+        if (!ubis.length) {
+            selUbi.innerHTML = `<option value="">(Sin ubicaciones específicas)</option>`;
+        } else {
+            selUbi.innerHTML = ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+            if (prev && ubis.includes(prev)) selUbi.value = prev;
+        }
+        actualizarSimuladorSubUbicaciones();
+    }
+
+    function actualizarSimuladorSubUbicaciones() {
+        const proy = document.getElementById('simProyectoSelect')?.value || '';
+        const ubi = document.getElementById('simUbicacionSelect')?.value || '';
+        const selSub = document.getElementById('simSubUbicacionSelect');
+        const wrap = document.getElementById('simSubUbiWrap');
+        if (!selSub) return;
+        const subs = ubi ? getSubUbicacionesDe(proy, ubi) : [];
+        const prev = selSub.value;
+        if (!subs.length) {
+            selSub.innerHTML = `<option value="">(Sin sub-ubicaciones)</option>`;
+            if (wrap) wrap.style.opacity = '0.6';
+        } else {
+            selSub.innerHTML = subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+            if (prev && subs.includes(prev)) selSub.value = prev;
+            if (wrap) wrap.style.opacity = '1';
+        }
+        renderResultadoSimulador();
+    }
+
+    function renderResultadoSimulador() {
+        const proy = document.getElementById('simProyectoSelect')?.value || '';
+        const ubi = document.getElementById('simUbicacionSelect')?.value || '';
+        const sub = document.getElementById('simSubUbicacionSelect')?.value || '';
+        const banner = document.getElementById('simReglaBanner');
+        const cont = document.getElementById('simPreviewLista');
+        if (!banner || !cont) return;
+
+        if (!proy) {
+            banner.className = 'sim-rule-banner is-default mb-3';
+            banner.innerHTML = `<span>Agrega al menos un proyecto para usar el simulador.</span>`;
+            cont.innerHTML = '';
+            return;
+        }
+
+        const res = resolverReglaFiltroSimulador(proy, ubi, sub);
+        const paginasCalif = res.paginas.filter(p => p.id !== 'pagina-1' && p.id !== 'pagina-final');
+        let totalPregs = 0;
+        paginasCalif.forEach(p => {
+            totalPregs += (p.areaKey && Array.isArray(configDraft.questions?.[p.areaKey])) ? configDraft.questions[p.areaKey].length : 0;
+        });
+
+        const destinoTxt = [proy, ubi, sub].filter(Boolean).join(' → ');
+        let reglaDesc = 'Sin filtro específico: se muestran todas las páginas del formulario.';
+        if (res.tipo === 'sububicacion') reglaDesc = 'Regla aplicada: Filtro exacto por Sub-Ubicación (prioridad máxima).';
+        else if (res.tipo === 'ubicacion') reglaDesc = 'Regla aplicada: Filtro por Ubicación.';
+        else if (res.tipo === 'proyecto') reglaDesc = 'Regla aplicada: Filtro general del Proyecto (*).';
+
+        banner.className = `sim-rule-banner ${res.tipo === 'default' ? 'is-default' : ''} mb-3`;
+        banner.innerHTML = `
+            <div>
+                <div class="fw-bold"><i class="fas fa-location-dot me-1 text-primary"></i>${escapeHtml(destinoTxt)}</div>
+                <div class="small text-muted">${escapeHtml(reglaDesc)}</div>
+            </div>
+            <div class="d-flex gap-2 flex-wrap align-items-center">
+                <span class="tag-chip tag-blue">${paginasCalif.length} área${paginasCalif.length === 1 ? '' : 's'} de evaluación</span>
+                <span class="tag-chip tag-green">${totalPregs} pregunta${totalPregs === 1 ? '' : 's'}</span>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-sim-goto-filtros="${escapeHtml(proy)}">
+                    <i class="fas fa-filter me-1"></i>Editar filtros
+                </button>
+            </div>
+        `;
+
+        cont.innerHTML = res.paginas.map((p, idx) => {
+            const isFixed = p.id === 'pagina-1' || p.id === 'pagina-final';
+            const tipo = getTipoPagina(p);
+            const pregs = (!isFixed && p.areaKey && Array.isArray(configDraft.questions?.[p.areaKey]))
+                ? configDraft.questions[p.areaKey]
+                : [];
+
+            let listaHtml = '';
+            if (!isFixed && tipo === 'multiple') {
+                const regLista = resolverListaMultipleSimulador(proy, ubi, sub, p.areaKey);
+                if (regLista && !Array.isArray(regLista) && regLista.tipo === 'abierto') {
+                    listaHtml = `<div class="small"><span class="tag-chip tag-green"><i class="fas fa-keyboard"></i> Campo abierto libre</span></div>`;
+                } else if (Array.isArray(regLista) && regLista.length) {
+                    listaHtml = `<div class="small"><span class="tag-chip tag-blue"><i class="fas fa-list"></i> Lista fija (${regLista.length}):</span> <span class="text-muted">${escapeHtml(regLista.slice(0, 5).join(', '))}${regLista.length > 5 ? ` +${regLista.length - 5}` : ''}</span></div>`;
+                } else {
+                    listaHtml = `<div class="small"><span class="tag-chip tag-slate">Modo estándar (${escapeHtml(p.nombreItem || 'Elemento')})</span></div>`;
+                }
+            }
+
+            return `
+                <div class="sim-page-card ${isFixed ? 'is-fixed' : ''}">
+                    <div class="sim-page-head">
+                        <div class="sim-page-title">
+                            <span class="order-num">${idx + 1}</span>
+                            <span>${escapeHtml(p.titulo || p.id)}</span>
+                        </div>
+                        ${isFixed
+                            ? `<span class="tag-chip tag-slate">Fija</span>`
+                            : (tipo === 'multiple'
+                                ? `<span class="tag-chip tag-purple">Múltiple</span>`
+                                : `<span class="tag-chip tag-blue">Simple</span>`)}
+                    </div>
+                    ${listaHtml}
+                    ${!isFixed ? `
+                        <div class="d-flex justify-content-between align-items-center mt-1">
+                            <details class="sim-details flex-grow-1">
+                                <summary>Ver ${pregs.length} pregunta${pregs.length === 1 ? '' : 's'}</summary>
+                                ${pregs.length
+                                    ? `<ol class="sim-q-list">${pregs.map(q => `<li>${escapeHtml(q)}</li>`).join('')}</ol>`
+                                    : `<div class="small text-muted mt-1">Sin preguntas configuradas en esta área.</div>`}
+                            </details>
+                            <button type="button" class="btn-icon ms-2" data-sim-goto-area="${escapeHtml(p.areaKey || '')}" title="Editar preguntas de esta área">
+                                <i class="fas fa-pen"></i>
+                            </button>
+                        </div>
+                    ` : `<div class="small text-muted">${p.id === 'pagina-1' ? 'Portada con selección de fecha, supervisor y ubicación.' : 'Cierre del reporte, observaciones y generación de PDF.'}</div>`}
+                </div>
+            `;
+        }).join('');
+    }
+
+    // ==================== CLONAR CONFIGURACIÓN ENTRE PROYECTOS ====================
+    async function clonarFiltrosYListasProyecto() {
+        const origen = document.getElementById('filtroProyectoSelect')?.value || '';
+        const proyectos = getProyectosOrdenados().filter(p => p !== origen);
+        if (!origen) {
+            toast('warning', 'Selecciona un proyecto origen primero.');
+            return;
+        }
+        if (!proyectos.length) {
+            toast('warning', 'Necesitas al menos otro proyecto destino para clonar.');
+            return;
+        }
+
+        const opcionesHtml = proyectos.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+        const reglasOrigen = getReglasFiltroProyecto(origen).length;
+        const listasOrigen = Object.keys(configDraft.listasEspecificas?.[origen] || {}).length;
+        const subsOrigen = Object.keys(configDraft.subUbicaciones?.[origen] || {}).length;
+
+        const { value: formVals } = await Swal.fire({
+            title: `Clonar desde "${origen}"`,
+            html: `
+                <div class="text-start">
+                    <label class="form-label small fw-bold" for="swalCloneDest">Proyecto destino</label>
+                    <select id="swalCloneDest" class="form-select mb-3">${opcionesHtml}</select>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="swalCloneFiltros" ${reglasOrigen ? 'checked' : ''}>
+                        <label class="form-check-label small" for="swalCloneFiltros">Copiar reglas de filtro (${reglasOrigen})</label>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="swalCloneListas" ${listasOrigen ? 'checked' : ''}>
+                        <label class="form-check-label small" for="swalCloneListas">Copiar listas y modo múltiple (${listasOrigen})</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="swalCloneSubs">
+                        <label class="form-check-label small" for="swalCloneSubs">Copiar sub-ubicaciones (${subsOrigen})</label>
+                    </div>
+                </div>
+            `,
+            showCancelButton: true,
+            confirmButtonText: 'Clonar configuración',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#2563eb',
+            preConfirm: () => {
+                const destino = document.getElementById('swalCloneDest')?.value || '';
+                const copiarFiltros = !!document.getElementById('swalCloneFiltros')?.checked;
+                const copiarListas = !!document.getElementById('swalCloneListas')?.checked;
+                const copiarSubs = !!document.getElementById('swalCloneSubs')?.checked;
+                if (!destino) { Swal.showValidationMessage('Selecciona un proyecto destino.'); return false; }
+                if (!copiarFiltros && !copiarListas && !copiarSubs) {
+                    Swal.showValidationMessage('Marca al menos una opción para clonar.');
+                    return false;
+                }
+                return { destino, copiarFiltros, copiarListas, copiarSubs };
+            }
+        });
+        if (!formVals) return;
+
+        const { destino, copiarFiltros, copiarListas, copiarSubs } = formVals;
+        if (copiarFiltros) {
+            const reglas = getReglasFiltroProyecto(origen);
+            if (reglas.length) configDraft.filtros[destino] = deepClone(reglas);
+        }
+        if (copiarListas && configDraft.listasEspecificas?.[origen]) {
+            configDraft.listasEspecificas[destino] = deepClone(configDraft.listasEspecificas[origen]);
+        }
+        if (copiarSubs && configDraft.subUbicaciones?.[origen]) {
+            configDraft.subUbicaciones[destino] = deepClone(configDraft.subUbicaciones[origen]);
+        }
+
+        marcarCambios(true);
+        const selFiltro = document.getElementById('filtroProyectoSelect');
+        if (selFiltro) selFiltro.value = destino;
+        renderTodo();
+        toast('success', `Configuración clonada de "${origen}" a "${destino}"`);
+    }
+
+    // ==================== BÚSQUEDA RÁPIDA GLOBAL ====================
+    function renderBusquedaGlobal(rawQuery) {
+        const box = document.getElementById('globalSearchResults');
+        if (!box) return;
+        const q = String(rawQuery || '').trim().toLowerCase();
+        if (q.length < 2 || !configDraft) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+            return;
+        }
+
+        const hits = [];
+        // Proyectos y ubicaciones
+        getProyectosOrdenados().forEach(proy => {
+            if (proy.toLowerCase().includes(q)) {
+                hits.push({
+                    icon: 'fa-building text-primary',
+                    title: proy,
+                    sub: `Proyecto · ${(configDraft.proyectos[proy] || []).length} ubicaciones`,
+                    action: { tab: 'proyectos', proy }
+                });
+            }
+            (configDraft.proyectos[proy] || []).forEach(ubi => {
+                if (ubi.toLowerCase().includes(q)) {
+                    hits.push({
+                        icon: 'fa-map-marker-alt text-info',
+                        title: ubi,
+                        sub: `Ubicación en ${proy}`,
+                        action: { tab: 'proyectos', proy }
+                    });
+                }
+            });
+        });
+
+        // Páginas
+        getPaginasConfigurables().forEach(p => {
+            if ((p.titulo || '').toLowerCase().includes(q) || (p.areaKey || '').toLowerCase().includes(q)) {
+                hits.push({
+                    icon: 'fa-layer-group text-purple',
+                    title: p.titulo,
+                    sub: `Página (${getTipoPagina(p)}) · ${(configDraft.questions?.[p.areaKey] || []).length} preguntas`,
+                    action: { tab: 'paginas' }
+                });
+            }
+        });
+
+        // Preguntas
+        const titleByArea = new Map();
+        getPaginasConfigurables().forEach(p => { if (p.areaKey) titleByArea.set(p.areaKey, p.titulo); });
+        Object.entries(configDraft.questions || {}).forEach(([area, arr]) => {
+            if (!Array.isArray(arr)) return;
+            arr.forEach(txt => {
+                if (String(txt || '').toLowerCase().includes(q)) {
+                    hits.push({
+                        icon: 'fa-list-check text-success',
+                        title: txt,
+                        sub: `Pregunta en ${titleByArea.get(area) || area}`,
+                        action: { tab: 'preguntas', area, filterText: rawQuery.trim() }
+                    });
+                }
+            });
+        });
+
+        if (!hits.length) {
+            box.innerHTML = `<div class="p-3 text-center small text-muted">Sin resultados para "${escapeHtml(rawQuery.trim())}"</div>`;
+            box.style.display = 'block';
+            return;
+        }
+
+        box.innerHTML = hits.slice(0, 18).map((h, i) => `
+            <button type="button" class="gs-item" data-gs-action="${escapeHtml(JSON.stringify(h.action))}">
+                <i class="fas ${h.icon} mt-1"></i>
+                <div>
+                    <div class="gs-item-title">${escapeHtml(h.title)}</div>
+                    <div class="gs-item-sub">${escapeHtml(h.sub)}</div>
+                </div>
+            </button>
+        `).join('');
+        box.style.display = 'block';
+    }
+
+    function ejecutarAccionBusquedaGlobal(action) {
+        const box = document.getElementById('globalSearchResults');
+        const inp = document.getElementById('globalEditorSearch');
+        if (box) box.style.display = 'none';
+        if (inp) inp.value = '';
+        if (!action || !action.tab) return;
+
+        cambiarTab(action.tab);
+        if (action.tab === 'proyectos' && action.proy) {
+            selectedProject = action.proy;
+            const bp = document.getElementById('buscarProyectoInput');
+            if (bp) bp.value = '';
+            renderProyectos();
+        } else if (action.tab === 'preguntas' && action.area) {
+            selectedAreaKey = action.area;
+            renderPreguntasTab();
+            const bq = document.getElementById('buscarPreguntaInput');
+            if (bq) {
+                bq.value = action.filterText || '';
+                renderListaPreguntas();
+            }
+        }
+    }
+
     // ==================== RENDER GLOBAL ====================
     function renderTodo() {
         actualizarBarraPublicacion();
@@ -2243,6 +2988,7 @@
         renderPreguntasTab();
         renderFiltrosTab();
         renderListasTab();
+        renderSimuladorTab();
     }
 
     function cambiarTab(tabName) {
@@ -2252,6 +2998,7 @@
         document.querySelectorAll('.editor-tab-pane').forEach(pane => {
             pane.classList.toggle('active', pane.id === `tab-${tabName}`);
         });
+        if (tabName === 'simulador') renderSimuladorTab();
     }
 
     // ==================== ACCESO Y ARRANQUE ====================
@@ -2325,6 +3072,7 @@
             hasUnsavedChanges = false;
         }
 
+        reiniciarHistorialUndo();
         actualizarBarraPublicacion();
         actualizarBadgeProgreso();
         renderTodo();
@@ -2349,6 +3097,7 @@
             // Solo reemplazar el borrador visible si el usuario no tiene cambios locales pendientes
             if (!hasUnsavedChanges) {
                 configDraft = deepClone(remotoNorm);
+                reiniciarHistorialUndo();
                 renderTodo();
             } else {
                 actualizarBarraPublicacion();
@@ -2378,11 +3127,63 @@
 
     // ==================== EVENTOS ====================
     function bindEventos() {
-        // Publicación / progreso / respaldo
-        document.getElementById('btnPublicarFirebase')?.addEventListener('click', publicarCambiosFirebase);
+        // Undo / Redo + atajos de teclado
+        document.getElementById('btnUndo')?.addEventListener('click', deshacerCambio);
+        document.getElementById('btnRedo')?.addEventListener('click', rehacerCambio);
+        document.addEventListener('keydown', (e) => {
+            const tag = (document.activeElement?.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+            const mod = e.ctrlKey || e.metaKey;
+            if (!mod) return;
+            if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+                if (undoStack.length) { e.preventDefault(); deshacerCambio(); }
+            } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+                if (redoStack.length) { e.preventDefault(); rehacerCambio(); }
+            }
+        });
+
+        // Búsqueda rápida global
+        const gsInput = document.getElementById('globalEditorSearch');
+        const gsBox = document.getElementById('globalSearchResults');
+        gsInput?.addEventListener('input', (e) => renderBusquedaGlobal(e.target.value));
+        gsInput?.addEventListener('focus', (e) => {
+            if (String(e.target.value || '').trim().length >= 2) renderBusquedaGlobal(e.target.value);
+        });
+        gsBox?.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-gs-action]');
+            if (!btn) return;
+            try { ejecutarAccionBusquedaGlobal(JSON.parse(btn.getAttribute('data-gs-action'))); } catch (err) {}
+        });
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.global-search-wrap') && gsBox) {
+                gsBox.style.display = 'none';
+            }
+        });
+
+        // Publicación (con resumen diff) / progreso / historial en nube / respaldo
+        document.getElementById('btnPublicarFirebase')?.addEventListener('click', abrirResumenAntesDePublicar);
+        document.getElementById('btnConfirmarPublicacion')?.addEventListener('click', () => {
+            const nota = document.getElementById('inputNotaPublicacion')?.value || '';
+            ejecutarPublicacionFirebase(nota);
+        });
         document.getElementById('btnGuardarProgreso')?.addEventListener('click', guardarProgresoManual);
         document.getElementById('btnGuardarProgresoDesdeModal')?.addEventListener('click', guardarProgresoManual);
-        document.getElementById('btnRestaurarProgreso')?.addEventListener('click', abrirModalProgreso);
+        document.getElementById('btnRestaurarProgreso')?.addEventListener('click', () => {
+            abrirModalProgreso();
+            cambiarTabHistorialModal('nube');
+        });
+        document.getElementById('btnRefrescarHistorialNube')?.addEventListener('click', cargarHistorialNube);
+        document.querySelectorAll('.history-tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => cambiarTabHistorialModal(btn.getAttribute('data-history-tab')));
+        });
+        document.getElementById('listaHistorialNube')?.addEventListener('click', (e) => {
+            const btnRes = e.target.closest('[data-restore-cloud]');
+            if (btnRes) { restaurarVersionNubePorId(btnRes.getAttribute('data-restore-cloud')); return; }
+            const btnDl = e.target.closest('[data-download-cloud]');
+            if (btnDl) { descargarVersionNubePorId(btnDl.getAttribute('data-download-cloud')); return; }
+            const btnDel = e.target.closest('[data-delete-cloud]');
+            if (btnDel) { eliminarVersionNubePorId(btnDel.getAttribute('data-delete-cloud')); }
+        });
         document.getElementById('btnDescartarCambios')?.addEventListener('click', descartarCambios);
         document.getElementById('btnExportarJson')?.addEventListener('click', exportarRespaldoJson);
         document.getElementById('btnImportarJson')?.addEventListener('click', () => {
@@ -2402,6 +3203,31 @@
             if (btnDl) { descargarCheckpointPorId(btnDl.getAttribute('data-download-checkpoint')); return; }
             const btnDel = e.target.closest('[data-delete-checkpoint]');
             if (btnDel) { eliminarCheckpointPorId(btnDel.getAttribute('data-delete-checkpoint')); }
+        });
+
+        // Clonar filtros y listas entre proyectos
+        document.getElementById('btnClonarFiltrosProyecto')?.addEventListener('click', clonarFiltrosYListasProyecto);
+
+        // Simulador de filtros
+        document.getElementById('simProyectoSelect')?.addEventListener('change', actualizarSimuladorUbicaciones);
+        document.getElementById('simUbicacionSelect')?.addEventListener('change', actualizarSimuladorSubUbicaciones);
+        document.getElementById('simSubUbicacionSelect')?.addEventListener('change', renderResultadoSimulador);
+        document.getElementById('tab-simulador')?.addEventListener('click', (e) => {
+            const btnArea = e.target.closest('[data-sim-goto-area]');
+            if (btnArea) {
+                selectedAreaKey = btnArea.getAttribute('data-sim-goto-area');
+                cambiarTab('preguntas');
+                renderPreguntasTab();
+                return;
+            }
+            const btnFilt = e.target.closest('[data-sim-goto-filtros]');
+            if (btnFilt) {
+                const proy = btnFilt.getAttribute('data-sim-goto-filtros');
+                cambiarTab('filtros');
+                const sel = document.getElementById('filtroProyectoSelect');
+                if (sel && proy) sel.value = proy;
+                renderListaFiltrosProyecto();
+            }
         });
 
         // Tabs
@@ -2619,9 +3445,11 @@
             const mp = document.getElementById('modalPagina');
             const mf = document.getElementById('modalFiltro');
             const mpr = document.getElementById('modalProgreso');
+            const mpub = document.getElementById('modalPublicarResumen');
             if (mp) modalPaginaBs = new bootstrap.Modal(mp);
             if (mf) modalFiltroBs = new bootstrap.Modal(mf);
             if (mpr) modalProgresoBs = new bootstrap.Modal(mpr);
+            if (mpub) modalPublicarBs = new bootstrap.Modal(mpub);
         }
         bindEventos();
         actualizarBadgeProgreso();

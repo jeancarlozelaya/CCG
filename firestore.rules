@@ -166,6 +166,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSupEditorVersion(data) {
+      return data.keys().hasAll([
+          'version', 'resumen', 'payloadJson',
+          'statsProyectos', 'statsPaginas', 'statsPreguntas', 'statsFiltros',
+          'updatedBy', 'updatedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'version', 'resumen', 'payloadJson',
+          'statsProyectos', 'statsPaginas', 'statsPreguntas', 'statsFiltros',
+          'updatedBy', 'updatedByUid', 'createdAt'
+        ]) &&
+        data.version is int &&
+        data.version >= 1 &&
+        data.version <= 100000 &&
+        isValidString(data.resumen, 0, 500) &&
+        isValidString(data.payloadJson, 2, 350000) &&
+        data.statsProyectos is int && data.statsProyectos >= 0 && data.statsProyectos <= 5000 &&
+        data.statsPaginas is int && data.statsPaginas >= 0 && data.statsPaginas <= 500 &&
+        data.statsPreguntas is int && data.statsPreguntas >= 0 && data.statsPreguntas <= 20000 &&
+        data.statsFiltros is int && data.statsFiltros >= 0 && data.statsFiltros <= 5000 &&
+        isValidString(data.updatedBy, 2, 100) &&
+        isValidId(data.updatedByUid) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidSupProgramacion(data) {
       return data.keys().hasAll([
           'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
@@ -349,6 +374,18 @@ service cloud.firestore {
         incoming().updatedByUid == request.auth.uid &&
         incoming().updatedAt == request.time;
       allow delete: if isVerifiedUser() && isAdmin() && isValidId(docId) && docId == 'catalogos';
+    }
+
+    // 3c. Cloud Version History for Supervision Editor (Admin-only, immutable snapshots)
+    match /sup_editor_historial/{versionId} {
+      allow get: if isValidId(versionId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isAdmin() && isValidId(versionId) &&
+        isValidSupEditorVersion(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(versionId);
     }
 
     // 4. Non-PII User Profiles + Isolated PII Subcollection (Allowlist Gated)

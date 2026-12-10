@@ -27,10 +27,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js" defer></script>
 
-    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.0.6">
+    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.2.0">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.1.1"></script>
+    <script src="js/supervision-firebase.js?v=3.2.0"></script>
     <script src="js/supervision-auth.js?v=3.1.0"></script>
 </head>
 <body>
@@ -201,6 +201,9 @@
                     <button type="button" class="seg-tab" data-tab="hallazgos" role="tab" aria-selected="false" onclick="cambiarTabDashboard('hallazgos')">
                         <i class="fas fa-clipboard-check me-2"></i>Seguimiento de Hallazgos
                         <span class="seg-count" id="tabCountHallazgos" style="display:none;">0</span>
+                    </button>
+                    <button type="button" class="seg-tab" data-tab="ejecutivo" role="tab" aria-selected="false" onclick="cambiarTabDashboard('ejecutivo')">
+                        <i class="fas fa-chart-pie me-2"></i>Indicadores Ejecutivos
                     </button>
                 </div>
             </div>
@@ -382,6 +385,107 @@
                 </div>
             </div>
 
+            <!-- ==================== TAB 3: INDICADORES EJECUTIVOS ==================== -->
+            <div id="panel-ejecutivo" class="workspace-panel" style="display: none;">
+                <!-- KPIs Ejecutivos -->
+                <div class="exec-kpi-grid mb-4">
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-calendar-check me-1"></i>Cumplimiento de Agenda</div>
+                        <div class="exec-kpi-value" id="execKpiCumplimiento">—</div>
+                        <div class="exec-kpi-sub" id="execKpiCumplimientoSub">Programadas vs. realizadas del mes</div>
+                    </div>
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="far fa-clock me-1"></i>Tiempo Prom. de Cierre</div>
+                        <div class="exec-kpi-value" id="execKpiCierreProm">—</div>
+                        <div class="exec-kpi-sub" id="execKpiCierrePromSub">Sin hallazgos cerrados aún</div>
+                    </div>
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-building me-1"></i>Proyectos con Incidencias</div>
+                        <div class="exec-kpi-value" id="execKpiProyIncidencias">0</div>
+                        <div class="exec-kpi-sub" id="execKpiProyIncidenciasSub">Sin incidencias abiertas</div>
+                    </div>
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-check-double me-1"></i>Tasa de Resolución</div>
+                        <div class="exec-kpi-value" id="execKpiTasaResolucion">—</div>
+                        <div class="exec-kpi-sub" id="execKpiTasaResolucionSub">0 cerrados de 0 hallazgos</div>
+                    </div>
+                </div>
+
+                <!-- Programadas vs Realizadas por Supervisor -->
+                <div class="card-custom mb-4">
+                    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center border-bottom pb-2 mb-3 gap-2">
+                        <div>
+                            <h5 class="text-secondary mb-1">
+                                <i class="fas fa-user-check me-2"></i>Supervisiones Programadas vs. Realizadas por Supervisor
+                            </h5>
+                            <div class="small text-muted" id="execCumplimientoSubtitulo">Comparativo de agenda cumplida, reportes enviados y tiempo de cierre del periodo seleccionado.</div>
+                        </div>
+                        <span class="exec-period-chip" id="execPeriodoChip">—</span>
+                    </div>
+
+                    <div class="exec-chart-wrap mb-3" id="execChartCumplimientoWrap">
+                        <canvas id="chartCumplimientoSup"></canvas>
+                    </div>
+                    <div id="execChartEmpty" class="exec-empty-box mb-3" style="display:none;">
+                        <i class="fas fa-calendar-times me-2"></i>No hay supervisiones programadas ni reportes registrados en este periodo.
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Supervisor</th>
+                                    <th class="text-center" style="width: 105px;">Programadas</th>
+                                    <th class="text-center" style="width: 100px;">Realizadas</th>
+                                    <th class="text-center" style="width: 110px;">Pendientes</th>
+                                    <th style="width: 175px;">Cumplimiento</th>
+                                    <th class="text-center" style="width: 110px;">Reportes Mes</th>
+                                    <th class="text-center" style="width: 120px;">Prom. Cierre</th>
+                                    <th class="text-center" style="width: 120px;">Hallazgos Act.</th>
+                                    <th class="text-center exec-col-accion" style="width: 90px;">Detalle</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tablaCumplimientoSup"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Proyectos con más incidencias abiertas + Tiempo promedio de cierre -->
+                <div class="row g-4">
+                    <div class="col-lg-7">
+                        <div class="card-custom h-100">
+                            <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center border-bottom pb-2 mb-3 gap-2">
+                                <div>
+                                    <h5 class="text-secondary mb-1">
+                                        <i class="fas fa-exclamation-triangle me-2 text-warning"></i>Proyectos con Más Incidencias Abiertas
+                                    </h5>
+                                    <div class="small text-muted">Haz clic en un proyecto para filtrar todo el tablero</div>
+                                </div>
+                                <span class="small fw-semibold text-muted num-tabular" id="execTotalActivosProy">0 activas</span>
+                            </div>
+                            <div id="rankingProyectosHallazgos" class="exec-ranking-list"></div>
+                        </div>
+                    </div>
+                    <div class="col-lg-5">
+                        <div class="card-custom h-100">
+                            <div class="border-bottom pb-2 mb-3">
+                                <h5 class="text-secondary mb-1">
+                                    <i class="fas fa-stopwatch me-2 text-primary"></i>Tiempo de Cierre de Hallazgos
+                                </h5>
+                                <div class="small text-muted">Desglose por prioridad y velocidad de respuesta</div>
+                            </div>
+                            <div id="execCierrePorPrioridad" class="exec-priority-list mb-4"></div>
+                            <div class="border-top pt-3">
+                                <div class="exec-mini-heading mb-2">
+                                    <i class="fas fa-tachometer-alt me-1"></i>Velocidad de cierre por supervisor
+                                </div>
+                                <div id="execCierrePorSupervisor" class="exec-speed-list"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
         </div>
 
         <div id="alertNoData" class="alert alert-warning text-center mt-4 shadow-sm" style="display:none;">
@@ -432,6 +536,6 @@
         </div>
     </div>
 
-    <script src="js/datos-supervisiones.js?v=3.1.0" defer></script>
+    <script src="js/datos-supervisiones.js?v=3.2.0" defer></script>
 </body>
 </html>

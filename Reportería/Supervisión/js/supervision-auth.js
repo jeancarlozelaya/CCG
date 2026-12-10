@@ -472,35 +472,19 @@ window.SUPERVISION_AUTH = (function () {
         const cMuted = isDark ? '#94a3b8' : '#64748b';
         const cBorder = isDark ? '#334155' : '#cbd5e1';
         const cInputBg = isDark ? '#0f172a' : '#ffffff';
-        const cTabBg = isDark ? '#1e293b' : '#f1f5f9';
-        const cTabActiveBg = isDark ? '#2563eb' : '#ffffff';
-        const cTabActiveColor = isDark ? '#ffffff' : '#0f172a';
-        const cNoteBg = isDark ? 'rgba(37,99,235,0.16)' : '#eff6ff';
-        const cNoteBorder = isDark ? 'rgba(59,130,246,0.35)' : '#bfdbfe';
-        const cNoteText = isDark ? '#bfdbfe' : '#1e40af';
+        const cLogoBg = isDark ? '#0f172a' : '#f8fafc';
 
         await Swal.fire({
             title: 'Iniciar sesión',
-            width: '440px',
+            width: '430px',
             html: `
                 <div style="text-align:left; font-size:0.9rem; color:${cText};">
-                    <p style="margin:0 0 12px; color:${cMuted}; font-size:0.85rem; text-align:center; line-height:1.45;">
+                    <div style="width:68px; height:68px; border-radius:16px; margin:0 auto 10px; background:${cLogoBg}; border:1px solid ${cBorder}; display:flex; align-items:center; justify-content:center; padding:7px;">
+                        <img src="../../Imágenes/Icono.png" alt="Pisos Brillantes" style="width:100%; height:100%; object-fit:contain; display:block;">
+                    </div>
+                    <p style="margin:0 0 14px; color:${cMuted}; font-size:0.85rem; text-align:center; line-height:1.45;">
                         Ingresa con tu correo y contraseña.
                     </p>
-
-                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; border-radius:10px; background:${cTabBg}; margin-bottom:14px;">
-                        <button type="button" id="pbTabLogin" style="padding:8px 10px; border:none; border-radius:8px; font-weight:700; font-size:0.84rem; cursor:pointer; background:${cTabActiveBg}; color:${cTabActiveColor}; box-shadow:0 1px 3px rgba(0,0,0,0.08);">
-                            Ingresar
-                        </button>
-                        <button type="button" id="pbTabActivate" style="padding:8px 10px; border:none; border-radius:8px; font-weight:600; font-size:0.84rem; cursor:pointer; background:transparent; color:${cMuted};">
-                            Primer ingreso
-                        </button>
-                    </div>
-
-                    <div id="pbModalActivateInfo" style="display:none; margin-bottom:12px; padding:9px 11px; border-radius:8px; background:${cNoteBg}; border:1px solid ${cNoteBorder}; color:${cNoteText}; font-size:0.81rem; line-height:1.45;">
-                        <i class="fas fa-info-circle" style="margin-right:5px;"></i>
-                        Si es tu primera vez entrando, ingresa tu correo corporativo y elige una contraseña.
-                    </div>
 
                     <div style="margin-bottom:10px;">
                         <label for="pbModalEmail" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Correo electrónico</label>
@@ -540,11 +524,6 @@ window.SUPERVISION_AUTH = (function () {
             cancelButtonText: 'Cancelar',
             allowOutsideClick: allowCancel,
             didOpen: () => {
-                let modo = 'login';
-                const tabLogin = document.getElementById('pbTabLogin');
-                const tabAct = document.getElementById('pbTabActivate');
-                const actInfo = document.getElementById('pbModalActivateInfo');
-                const forgotWrap = document.getElementById('pbModalForgotWrap');
                 const emailInput = document.getElementById('pbModalEmail');
                 const passInput = document.getElementById('pbModalPass');
                 const btnTogglePass = document.getElementById('pbModalTogglePass');
@@ -567,38 +546,6 @@ window.SUPERVISION_AUTH = (function () {
                 function hideMsg() {
                     if (msgEl) { msgEl.style.display = 'none'; msgEl.textContent = ''; }
                 }
-
-                function setModo(nextModo) {
-                    modo = nextModo;
-                    hideMsg();
-                    const esAct = modo === 'activate';
-                    if (actInfo) actInfo.style.display = esAct ? 'block' : 'none';
-                    if (forgotWrap) forgotWrap.style.display = esAct ? 'none' : 'block';
-                    if (passInput) {
-                        passInput.setAttribute('autocomplete', esAct ? 'new-password' : 'current-password');
-                        passInput.placeholder = esAct ? 'Crea tu contraseña (mín. 6 caracteres)' : 'Ingresa tu contraseña';
-                    }
-                    if (tabLogin) {
-                        tabLogin.style.background = esAct ? 'transparent' : cTabActiveBg;
-                        tabLogin.style.color = esAct ? cMuted : cTabActiveColor;
-                        tabLogin.style.fontWeight = esAct ? '600' : '700';
-                        tabLogin.style.boxShadow = esAct ? 'none' : '0 1px 3px rgba(0,0,0,0.08)';
-                    }
-                    if (tabAct) {
-                        tabAct.style.background = esAct ? cTabActiveBg : 'transparent';
-                        tabAct.style.color = esAct ? cTabActiveColor : cMuted;
-                        tabAct.style.fontWeight = esAct ? '700' : '600';
-                        tabAct.style.boxShadow = esAct ? '0 1px 3px rgba(0,0,0,0.08)' : 'none';
-                    }
-                    if (btnSubmit) {
-                        btnSubmit.innerHTML = esAct
-                            ? '<i class="fas fa-user-check"></i><span>Activar mi acceso</span>'
-                            : '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
-                    }
-                }
-
-                tabLogin?.addEventListener('click', () => setModo('login'));
-                tabAct?.addEventListener('click', () => setModo('activate'));
 
                 btnTogglePass?.addEventListener('click', () => {
                     if (!passInput) return;
@@ -644,12 +591,10 @@ window.SUPERVISION_AUTH = (function () {
                     }
 
                     btnSubmit.disabled = true;
-                    btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modo === 'activate' ? 'Activando acceso...' : 'Verificando...'}</span>`;
+                    btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Verificando...</span>';
 
                     try {
-                        const res = modo === 'activate'
-                            ? await window.SUPERVISION_FB.activarCuentaAutorizada({ email, password })
-                            : await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
+                        const res = await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
 
                         if (res && res.needsEmailVerification) {
                             avisoVerificacionEmail = res.email || email;
@@ -662,7 +607,7 @@ window.SUPERVISION_AUTH = (function () {
                     } catch (err) {
                         showMsg(err?.message || 'No se pudo iniciar sesión.', 'err');
                         btnSubmit.disabled = false;
-                        setModo(modo);
+                        btnSubmit.innerHTML = '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
                     }
                 }
 
@@ -952,7 +897,7 @@ window.SUPERVISION_AUTH = (function () {
                         } else if (data.provision && data.provision.alreadyExists) {
                             mostrarMsg(`Supervisor "${nombre}" autorizado. Su correo ya tenía cuenta; puede ingresar o usar "¿Olvidaste tu contraseña?".`, 'ok');
                         } else {
-                            mostrarMsg(`Supervisor "${nombre}" autorizado. Podrá activar su contraseña en "Primer ingreso".`, 'ok');
+                            mostrarMsg(`Supervisor "${nombre}" autorizado. Ya puede ingresar con su correo y definir su contraseña.`, 'ok');
                         }
                         notificarCambio(data.supervisoresActivos);
                     } catch (err) {

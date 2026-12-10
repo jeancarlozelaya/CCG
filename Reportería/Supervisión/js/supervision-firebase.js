@@ -6,7 +6,20 @@
 // =========================================================================
 
 window.SUPERVISION_FB = (function () {
-    const BOOTSTRAP_ADMIN_EMAILS = ['pibrisadmin@gmail.com', 'jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
+    const BOOTSTRAP_ADMIN_EMAILS = [
+        'pibrisadmin@gmail.com',
+        'jromero@grupomacdel.com',
+        'jeancarlozelaya@gmail.com',
+        'nbarahona@grupomacdel.com',
+        'vglara@grupomacdel.com'
+    ];
+    const ADMIN_NAMES_BY_EMAIL = {
+        'jromero@grupomacdel.com': 'Jeancarlo Zelaya',
+        'jeancarlozelaya@gmail.com': 'Jeancarlo Zelaya',
+        'nbarahona@grupomacdel.com': 'Nahún Barahona',
+        'vglara@grupomacdel.com': 'Victor Lara',
+        'pibrisadmin@gmail.com': 'Administrador'
+    };
     const SDK_VERSION = '11.4.0';
 
     const OperationType = Object.freeze({
@@ -235,8 +248,9 @@ window.SUPERVISION_FB = (function () {
         try {
             const ref = sdk.doc(db, 'sup_usuarios', user.uid);
             const snap = await sdk.getDoc(ref);
+            const emailKey = normalizarEmail(user.email);
             const nombre = truncar(
-                (snap.exists() && snap.data().nombre) || user.displayName || 'ADMINISTRADOR',
+                ADMIN_NAMES_BY_EMAIL[emailKey] || (snap.exists() && snap.data().nombre) || user.displayName || 'ADMINISTRADOR',
                 100
             ) || 'ADMINISTRADOR';
             if (!snap.exists()) {
@@ -502,6 +516,18 @@ window.SUPERVISION_FB = (function () {
         try {
             cred = await sdk.signInWithEmailAndPassword(auth, emailLimpio, pass);
         } catch (err) {
+            if (err && (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found')) {
+                // Si el correo autorizado aún no ha sido creado en Auth (ej. primer ingreso de admin o supervisor sin clave precargada),
+                // intentar activarlo de forma transparente; si ya existía, devolver error limpio de contraseña incorrecta.
+                try {
+                    return await activarCuentaAutorizada({ email: emailLimpio, password: pass, _desdeLogin: true });
+                } catch (actErr) {
+                    if (actErr && actErr._yaExistia) {
+                        throw new Error('Correo o contraseña incorrectos.');
+                    }
+                    throw actErr;
+                }
+            }
             throw new Error(traducirErrorAuth(err));
         }
         const user = cred && cred.user;
@@ -530,7 +556,7 @@ window.SUPERVISION_FB = (function () {
         return await validarYResolverSupervisorAutorizado(user);
     }
 
-    async function activarCuentaAutorizada({ email = '', password = '' } = {}) {
+    async function activarCuentaAutorizada({ email = '', password = '', _desdeLogin = false } = {}) {
         await ensureInit();
         const emailLimpio = normalizarEmail(email);
         const pass = String(password || '');
@@ -545,8 +571,12 @@ window.SUPERVISION_FB = (function () {
         try {
             cred = await sdk.createUserWithEmailAndPassword(auth, emailLimpio, pass);
         } catch (err) {
-            // Si la cuenta ya fue creada (ej. después de confirmar el correo), iniciar sesión automáticamente
             if (err && err.code === 'auth/email-already-in-use') {
+                if (_desdeLogin) {
+                    const e = new Error('Correo o contraseña incorrectos.');
+                    e._yaExistia = true;
+                    throw e;
+                }
                 return await iniciarSesionCorreo({ email: emailLimpio, password: pass });
             }
             throw new Error(traducirErrorAuth(err));
@@ -556,7 +586,8 @@ window.SUPERVISION_FB = (function () {
 
         const esAdminEmail = esEmailAdminBootstrap(emailLimpio);
         if (esAdminEmail) {
-            try { await sdk.updateProfile(user, { displayName: 'ADMINISTRADOR' }); } catch (e) {}
+            const nombreAdmin = ADMIN_NAMES_BY_EMAIL[emailLimpio] || 'ADMINISTRADOR';
+            try { await sdk.updateProfile(user, { displayName: nombreAdmin }); } catch (e) {}
             if (!user.emailVerified) {
                 try { await sdk.sendEmailVerification(user); } catch (e) {}
                 await sdk.signOut(auth);

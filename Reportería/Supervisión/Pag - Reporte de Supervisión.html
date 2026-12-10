@@ -21,12 +21,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.5">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.6">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.0.5"></script>
-    <script src="js/supervision-firebase.js?v=3.0.5"></script>
-    <script src="js/supervision-auth.js?v=3.0.5"></script>
+    <script src="js/supervision-catalogos.js?v=3.0.6"></script>
+    <script src="js/supervision-firebase.js?v=3.0.6"></script>
+    <script src="js/supervision-auth.js?v=3.0.6"></script>
 </head>
 
 <body>
@@ -47,24 +47,10 @@
         <div id="menuLoginGate" class="sup-gate-wrap" style="display:none;">
             <div class="sup-gate-card">
                 <div class="sup-gate-icon">
-                    <i class="fas fa-user-shield"></i>
+                    <img src="../../Imágenes/Icono.png" alt="Pisos Brillantes" class="sup-gate-logo">
                 </div>
                 <h2 class="sup-gate-title">Iniciar sesión</h2>
                 <p class="sup-gate-sub">Ingresa con tu correo y contraseña.</p>
-
-                <div class="sup-gate-tabs" role="tablist">
-                    <button type="button" class="sup-gate-tab active" id="gateTabLogin" onclick="cambiarModoGate('login')">
-                        <i class="fas fa-sign-in-alt"></i><span>Ingresar</span>
-                    </button>
-                    <button type="button" class="sup-gate-tab" id="gateTabActivate" onclick="cambiarModoGate('activate')">
-                        <i class="fas fa-user-check"></i><span>Primer ingreso</span>
-                    </button>
-                </div>
-
-                <div id="gateActivateInfo" class="sup-gate-info">
-                    <i class="fas fa-info-circle" style="margin-right:5px;"></i>
-                    Si es tu primera vez entrando, ingresa tu correo corporativo y elige una contraseña.
-                </div>
 
                 <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
                 <div id="gateSuccessMsg" class="sup-gate-success" role="status"></div>
@@ -144,8 +130,6 @@
         e.preventDefault();
     });
 
-    let modoGateActual = 'login';
-
     function mostrarErrorGate(msg) {
         const el = document.getElementById('gateErrorMsg');
         const ok = document.getElementById('gateSuccessMsg');
@@ -169,29 +153,6 @@
         const ok = document.getElementById('gateSuccessMsg');
         if (el) { el.textContent = ''; el.style.display = 'none'; }
         if (ok) { ok.textContent = ''; ok.style.display = 'none'; }
-    }
-
-    function cambiarModoGate(modo) {
-        modoGateActual = modo === 'activate' ? 'activate' : 'login';
-        ocultarMensajesGate();
-        const esAct = modoGateActual === 'activate';
-        document.getElementById('gateTabLogin')?.classList.toggle('active', !esAct);
-        document.getElementById('gateTabActivate')?.classList.toggle('active', esAct);
-        const actInfo = document.getElementById('gateActivateInfo');
-        const forgotWrap = document.getElementById('gateForgotWrap');
-        const passInput = document.getElementById('gatePassInput');
-        const btnSubmit = document.getElementById('gateBtnSubmit');
-        if (actInfo) actInfo.style.display = esAct ? 'block' : 'none';
-        if (forgotWrap) forgotWrap.style.display = esAct ? 'none' : 'block';
-        if (passInput) {
-            passInput.setAttribute('autocomplete', esAct ? 'new-password' : 'current-password');
-            passInput.placeholder = esAct ? 'Crea tu contraseña (mín. 6 caracteres)' : 'Ingresa tu contraseña';
-        }
-        if (btnSubmit) {
-            btnSubmit.innerHTML = esAct
-                ? '<i class="fas fa-user-check"></i><span>Activar mi acceso</span>'
-                : '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
-        }
     }
 
     function togglePassGate() {
@@ -243,13 +204,11 @@
         const btnSubmit = document.getElementById('gateBtnSubmit');
         if (btnSubmit) {
             btnSubmit.disabled = true;
-            btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modoGateActual === 'activate' ? 'Activando acceso...' : 'Ingresando...'}</span>`;
+            btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Ingresando...</span>';
         }
 
         try {
-            const nueva = modoGateActual === 'activate'
-                ? await window.SUPERVISION_AUTH.activarCuentaAutorizada({ email, password })
-                : await window.SUPERVISION_AUTH.iniciarSesionCorreo({ email, password });
+            const nueva = await window.SUPERVISION_AUTH.iniciarSesionCorreo({ email, password });
 
             if (nueva) {
                 sincronizarEstadoSesionMenu();
@@ -266,7 +225,7 @@
         } finally {
             if (btnSubmit) {
                 btnSubmit.disabled = false;
-                cambiarModoGate(modoGateActual);
+                btnSubmit.innerHTML = '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
             }
         }
     }

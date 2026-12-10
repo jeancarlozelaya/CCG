@@ -144,24 +144,6 @@
         actualizarResumenStats();
     }
 
-    // ==================== TEMA ====================
-    function actualizarIconoTema() {
-        const isDark = document.documentElement.classList.contains('modo-oscuro');
-        const icon = document.getElementById('themeIcon');
-        if (icon) {
-            icon.className = isDark ? 'fas fa-sun' : 'fas fa-moon';
-        }
-    }
-
-    function toggleTema() {
-        const isDark = document.documentElement.classList.toggle('modo-oscuro');
-        try {
-            localStorage.setItem('modoOscuro', isDark ? 'true' : 'false');
-            localStorage.setItem('pibrisa_theme', isDark ? 'oscuro' : 'claro');
-        } catch (e) {}
-        actualizarIconoTema();
-    }
-
     // ==================== BARRA DE PUBLICACIÓN Y STATS ====================
     function actualizarBarraPublicacion() {
         const bar = document.getElementById('publishBar');
@@ -2094,8 +2076,6 @@
 
     // ==================== EVENTOS ====================
     function bindEventos() {
-        document.getElementById('btnToggleTheme')?.addEventListener('click', toggleTema);
-
         document.getElementById('btnCerrarSesion')?.addEventListener('click', async () => {
             if (hasUnsavedChanges) {
                 const c = await Swal.fire({
@@ -2345,7 +2325,6 @@
 
     // ==================== INIT ====================
     document.addEventListener('DOMContentLoaded', async () => {
-        actualizarIconoTema();
         if (window.bootstrap) {
             const mp = document.getElementById('modalPagina');
             const mf = document.getElementById('modalFiltro');

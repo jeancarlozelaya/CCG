@@ -108,15 +108,19 @@ window.SUPERVISION_FB = (function () {
             fbConfig = await cfgResp.json();
             sdk = {
                 initializeApp: appMod.initializeApp,
+                deleteApp: appMod.deleteApp,
                 getApps: appMod.getApps,
                 getApp: appMod.getApp,
                 getAuth: authMod.getAuth,
                 GoogleAuthProvider: authMod.GoogleAuthProvider,
+                EmailAuthProvider: authMod.EmailAuthProvider,
                 signInWithPopup: authMod.signInWithPopup,
                 signInWithEmailAndPassword: authMod.signInWithEmailAndPassword,
                 createUserWithEmailAndPassword: authMod.createUserWithEmailAndPassword,
                 sendPasswordResetEmail: authMod.sendPasswordResetEmail,
                 sendEmailVerification: authMod.sendEmailVerification,
+                reauthenticateWithCredential: authMod.reauthenticateWithCredential,
+                updatePassword: authMod.updatePassword,
                 updateProfile: authMod.updateProfile,
                 signOut: authMod.signOut,
                 onAuthStateChanged: authMod.onAuthStateChanged,
@@ -309,31 +313,122 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function sembrarSupervisoresBaseSiVacio() {
-        const path = 'sup_supervisores';
+    function normalizarEmail(email) {
+        return truncar(email, 160).toLowerCase();
+    }
+
+    function esEmailValido(email) {
+        return /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/.test(normalizarEmail(email));
+    }
+
+    async function obtenerAccesoPorEmail(email) {
+        await ensureInit();
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio)) return null;
         try {
-            const existingSnap = await sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(1)));
-            if (!existingSnap.empty) return;
-            const base = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-                ? window.SUPERVISION_CATALOGOS.SUPERVISORES.slice(0, 10)
-                : [];
-            if (!base.length) return;
+            const snap = await sdk.getDoc(sdk.doc(db, 'sup_accesos', emailLimpio));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        } catch (err) {
+            // Si las reglas niegan lectura, tratar como no autorizado
+            return null;
+        }
+    }
+
+    async function vincularUidEnAcceso(email, uid) {
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio) || !uid) return;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_accesos', emailLimpio), {
+                linkedUid: uid,
+                updatedAt: sdk.serverTimestamp()
+            });
+        } catch (e) {}
+    }
+
+    async function validarYResolverSupervisorAutorizado(user) {
+        const emailLimpio = normalizarEmail(user && user.email);
+        const acceso = await obtenerAccesoPorEmail(emailLimpio);
+        if (!acceso) {
+            await sdk.signOut(auth);
+            throw new Error('Acceso restringido: este correo no está autorizado en el sistema. Solicita acceso al administrador.');
+        }
+        if (acceso.estado === 'Deshabilitado') {
+            await sdk.signOut(auth);
+            throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
+        }
+        const ses = await registrarPerfilSupervisor(user, acceso.nombre);
+        await vincularUidEnAcceso(emailLimpio, user.uid);
+        return ses;
+    }
+
+    async function sembrarSupervisoresBaseSiVacio() {
+        try {
+            const markerRef = sdk.doc(db, 'sup_config', 'allowlist_v1');
+            const markerSnap = await sdk.getDoc(markerRef);
+            if (markerSnap.exists()) return;
+
+            const baseCatalog = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES_AUTORIZADOS_BASE))
+                ? window.SUPERVISION_CATALOGOS.SUPERVISORES_AUTORIZADOS_BASE
+                : [
+                    { nombre: 'Ana Moreno', email: '' },
+                    { nombre: 'Ana Ponce', email: 'aponce@grupomacdel.com' },
+                    { nombre: 'Angela Flores', email: 'aflores@grupomacdel.com' },
+                    { nombre: 'Eva García', email: 'egarcia@grupomacdel.com' },
+                    { nombre: 'Henry Ávila', email: 'havila@grupomacdel.com' },
+                    { nombre: 'Mario Hernandez', email: 'mfhernandez@grupomacdel.com' },
+                    { nombre: 'Marvin Motiño', email: 'mmotino@grupomacdel.com' },
+                    { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' }
+                ];
+
             const batch = sdk.writeBatch(db);
-            base.forEach(nombre => {
-                const limpio = truncar(nombre, 100);
-                if (limpio.length < 2) return;
+            for (const item of baseCatalog) {
+                const limpio = truncar(item.nombre, 100);
+                if (limpio.length < 2) continue;
                 const docId = slugId(limpio, 'sup');
-                batch.set(sdk.doc(db, path, docId), {
-                    nombre: limpio,
-                    estado: 'Activo',
-                    linkedUid: '',
-                    createdAt: sdk.serverTimestamp(),
-                    updatedAt: sdk.serverTimestamp()
-                });
+                const supRef = sdk.doc(db, 'sup_supervisores', docId);
+                const supSnap = await sdk.getDoc(supRef);
+                if (!supSnap.exists()) {
+                    batch.set(supRef, {
+                        nombre: limpio,
+                        estado: 'Activo',
+                        linkedUid: '',
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+
+                const emailNorm = normalizarEmail(item.email);
+                if (esEmailValido(emailNorm)) {
+                    const accRef = sdk.doc(db, 'sup_accesos', emailNorm);
+                    const accSnap = await sdk.getDoc(accRef);
+                    if (!accSnap.exists()) {
+                        batch.set(accRef, {
+                            email: emailNorm,
+                            nombre: limpio,
+                            supervisorId: docId,
+                            estado: 'Activo',
+                            linkedUid: '',
+                            createdAt: sdk.serverTimestamp(),
+                            updatedAt: sdk.serverTimestamp()
+                        });
+                    }
+                }
+            }
+
+            // Remover al Administrador (Jeancarlo Zelaya) de la lista de supervisores si existía de siembra previa
+            const adminSupRef = sdk.doc(db, 'sup_supervisores', 'sup_jeancarlo_zelaya');
+            const adminSupSnap = await sdk.getDoc(adminSupRef);
+            if (adminSupSnap.exists()) {
+                batch.delete(adminSupRef);
+            }
+
+            batch.set(markerRef, {
+                version: 1,
+                updatedAt: sdk.serverTimestamp()
             });
             await batch.commit();
         } catch (err) {
-            console.warn('No se pudo sembrar catálogo inicial de supervisores:', err);
+            console.warn('No se pudo inicializar la lista de correos autorizados:', err);
         }
     }
 
@@ -343,13 +438,15 @@ window.SUPERVISION_FB = (function () {
             case 'auth/invalid-credential':
             case 'auth/wrong-password':
             case 'auth/user-not-found':
-                return 'Correo o contraseña incorrectos. Verifica tus datos o crea tu cuenta si es tu primer ingreso.';
+                return 'Correo o contraseña incorrectos. Si es tu primer ingreso, usa "Activar mi cuenta" o solicita al administrador tu contraseña inicial.';
             case 'auth/invalid-email':
                 return 'Ingresa un correo electrónico válido (ejemplo: usuario@grupomacdel.com).';
             case 'auth/email-already-in-use':
-                return 'Este correo ya tiene una cuenta registrada. Usa la opción "Ingresar" o restablece tu contraseña.';
+                return 'Este correo ya está activado. Ingresa directamente con tu contraseña o usa "¿Olvidaste tu contraseña?".';
             case 'auth/weak-password':
                 return 'La contraseña debe tener al menos 6 caracteres.';
+            case 'auth/requires-recent-login':
+                return 'Por seguridad, cierra sesión e inicia nuevamente antes de cambiar tu contraseña.';
             case 'auth/too-many-requests':
                 return 'Demasiados intentos seguidos. Espera unos minutos e intenta nuevamente.';
             case 'auth/operation-not-allowed':
@@ -367,7 +464,7 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function iniciarSesionGoogle({ supervisorSeleccionado = '' } = {}) {
+    async function iniciarSesionGoogle() {
         await ensureInit();
         let cred;
         try {
@@ -387,44 +484,14 @@ window.SUPERVISION_FB = (function () {
             return await asegurarPerfilAdmin(user);
         }
 
-        const perfil = await obtenerPerfilUsuario(user.uid);
-        if (perfil) {
-            if (perfil.estado === 'Deshabilitado') {
-                await sdk.signOut(auth);
-                throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
-            }
-            await guardarPerfilPrivado(user.uid, user.email || '');
-            return {
-                uid: user.uid,
-                role: perfil.role === 'admin' ? 'admin' : 'supervisor',
-                supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
-                displayName: perfil.nombre,
-                email: user.email || '',
-                token: `fb:${user.uid}`
-            };
-        }
-
-        let nombreFinal = truncar(supervisorSeleccionado, 100);
-        if (!nombreFinal) {
-            const activos = await listarSupervisoresActivos();
-            return {
-                needsSupervisorSelection: true,
-                user: {
-                    uid: user.uid,
-                    displayName: user.displayName || '',
-                    email: user.email || ''
-                },
-                supervisoresActivos: activos
-            };
-        }
-        return await registrarPerfilSupervisor(user, nombreFinal);
+        return await validarYResolverSupervisorAutorizado(user);
     }
 
     async function iniciarSesionCorreo({ email = '', password = '' } = {}) {
         await ensureInit();
-        const emailLimpio = truncar(email, 160).toLowerCase();
+        const emailLimpio = normalizarEmail(email);
         const pass = String(password || '');
-        if (!emailLimpio || !emailLimpio.includes('@')) {
+        if (!esEmailValido(emailLimpio)) {
             throw new Error('Ingresa un correo electrónico válido.');
         }
         if (pass.length < 6) {
@@ -454,50 +521,18 @@ window.SUPERVISION_FB = (function () {
             return await asegurarPerfilAdmin(user);
         }
 
-        const perfil = await obtenerPerfilUsuario(user.uid);
-        if (perfil) {
-            if (perfil.estado === 'Deshabilitado') {
-                await sdk.signOut(auth);
-                throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
-            }
-            await guardarPerfilPrivado(user.uid, user.email || emailLimpio);
-            return {
-                uid: user.uid,
-                role: perfil.role === 'admin' ? 'admin' : 'supervisor',
-                supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
-                displayName: perfil.nombre,
-                email: user.email || emailLimpio,
-                token: `fb:${user.uid}`
-            };
-        }
-
-        const activos = await listarSupervisoresActivos();
-        return {
-            needsSupervisorSelection: true,
-            user: {
-                uid: user.uid,
-                displayName: user.displayName || '',
-                email: user.email || emailLimpio
-            },
-            supervisoresActivos: activos
-        };
+        return await validarYResolverSupervisorAutorizado(user);
     }
 
-    async function registrarCuentaCorreo({ email = '', password = '', nombreSupervisor = '' } = {}) {
+    async function activarCuentaAutorizada({ email = '', password = '' } = {}) {
         await ensureInit();
-        const emailLimpio = truncar(email, 160).toLowerCase();
+        const emailLimpio = normalizarEmail(email);
         const pass = String(password || '');
-        const esAdminEmail = esEmailAdminBootstrap(emailLimpio);
-        const nombreLimpio = truncar(nombreSupervisor, 100);
-
-        if (!emailLimpio || !emailLimpio.includes('@')) {
-            throw new Error('Ingresa un correo electrónico válido (ej. nizaguirre@grupomacdel.com).');
+        if (!esEmailValido(emailLimpio)) {
+            throw new Error('Ingresa tu correo corporativo autorizado (ej. nizaguirre@grupomacdel.com).');
         }
         if (pass.length < 6) {
             throw new Error('La contraseña debe tener al menos 6 caracteres.');
-        }
-        if (!esAdminEmail && nombreLimpio.length < 2) {
-            throw new Error('Selecciona o escribe tu nombre de supervisor para crear tu cuenta.');
         }
 
         let cred;
@@ -507,30 +542,105 @@ window.SUPERVISION_FB = (function () {
             throw new Error(traducirErrorAuth(err));
         }
         const user = cred && cred.user;
-        if (!user) throw new Error('No se pudo crear la cuenta.');
+        if (!user) throw new Error('No se pudo activar la cuenta.');
 
-        const displayFinal = nombreLimpio || (esAdminEmail ? 'ADMINISTRADOR' : 'Supervisor');
-        try {
-            await sdk.updateProfile(user, { displayName: displayFinal });
-        } catch (e) {}
-
-        if (esAdminEmail && !user.emailVerified) {
-            try { await sdk.sendEmailVerification(user); } catch (e) {}
-            await sdk.signOut(auth);
-            return {
-                needsEmailVerification: true,
-                created: true,
-                email: user.email || emailLimpio
-            };
+        const esAdminEmail = esEmailAdminBootstrap(emailLimpio);
+        if (esAdminEmail) {
+            try { await sdk.updateProfile(user, { displayName: 'ADMINISTRADOR' }); } catch (e) {}
+            if (!user.emailVerified) {
+                try { await sdk.sendEmailVerification(user); } catch (e) {}
+                await sdk.signOut(auth);
+                return {
+                    needsEmailVerification: true,
+                    created: true,
+                    email: user.email || emailLimpio
+                };
+            }
+            return await asegurarPerfilAdmin(user);
         }
 
-        return await registrarPerfilSupervisor(user, displayFinal);
+        // Verificar contra la lista estricta /sup_accesos/{email}; si NO está autorizado, eliminar cuenta Auth al instante
+        const acceso = await obtenerAccesoPorEmail(emailLimpio);
+        if (!acceso || acceso.estado === 'Deshabilitado') {
+            try { await user.delete(); } catch (e) {
+                try { await sdk.signOut(auth); } catch (e2) {}
+            }
+            throw new Error(
+                acceso && acceso.estado === 'Deshabilitado'
+                    ? 'Tu cuenta está deshabilitada. Contacta al administrador.'
+                    : 'Acceso restringido: este correo no está autorizado en el sistema. Solicita al administrador que lo agregue primero.'
+            );
+        }
+
+        try { await sdk.updateProfile(user, { displayName: acceso.nombre }); } catch (e) {}
+        const ses = await registrarPerfilSupervisor(user, acceso.nombre);
+        await vincularUidEnAcceso(emailLimpio, user.uid);
+        return ses;
+    }
+
+    async function provisionarCuentaSupervisorAdmin({ email = '', password = '', nombre = '' } = {}) {
+        await ensureInit();
+        const emailLimpio = normalizarEmail(email);
+        const pass = String(password || '');
+        if (!esEmailValido(emailLimpio)) {
+            throw new Error('Ingresa un correo electrónico válido.');
+        }
+        if (pass.length < 6) {
+            throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
+        }
+        const tempName = 'pb-admin-provision-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+        let tempApp = null;
+        try {
+            tempApp = sdk.initializeApp(fbConfig, tempName);
+            const tempAuth = sdk.getAuth(tempApp);
+            const cred = await sdk.createUserWithEmailAndPassword(tempAuth, emailLimpio, pass);
+            const newUser = cred && cred.user;
+            if (newUser && nombre) {
+                try { await sdk.updateProfile(newUser, { displayName: truncar(nombre, 100) }); } catch (e) {}
+            }
+            const createdUid = newUser ? newUser.uid : '';
+            await sdk.signOut(tempAuth);
+            return { created: true, alreadyExists: false, uid: createdUid, email: emailLimpio };
+        } catch (err) {
+            if (err && err.code === 'auth/email-already-in-use') {
+                return { created: false, alreadyExists: true, uid: '', email: emailLimpio };
+            }
+            throw new Error(traducirErrorAuth(err));
+        } finally {
+            if (tempApp && typeof sdk.deleteApp === 'function') {
+                try { await sdk.deleteApp(tempApp); } catch (e) {}
+            }
+        }
+    }
+
+    async function cambiarPasswordPropia({ passwordActual = '', passwordNueva = '' } = {}) {
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes tener sesión iniciada.');
+        const tienePassword = Array.isArray(user.providerData) &&
+            user.providerData.some(p => p && p.providerId === 'password');
+        if (!tienePassword) {
+            throw new Error('Esta sesión inició con Google. Cambia tu contraseña desde tu cuenta de Google o solicita un enlace de recuperación.');
+        }
+        if (String(passwordNueva || '').length < 6) {
+            throw new Error('La nueva contraseña debe tener al menos 6 caracteres.');
+        }
+        try {
+            const cred = sdk.EmailAuthProvider.credential(user.email, String(passwordActual || ''));
+            await sdk.reauthenticateWithCredential(user, cred);
+            await sdk.updatePassword(user, String(passwordNueva));
+            return { ok: true };
+        } catch (err) {
+            if (err && (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password')) {
+                throw new Error('La contraseña actual es incorrecta.');
+            }
+            throw new Error(traducirErrorAuth(err));
+        }
     }
 
     async function restablecerPasswordCorreo(email) {
         await ensureInit();
-        const emailLimpio = truncar(email, 160).toLowerCase();
-        if (!emailLimpio || !emailLimpio.includes('@')) {
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio)) {
             throw new Error('Escribe primero tu correo electrónico para enviarte el enlace de recuperación.');
         }
         try {
@@ -558,13 +668,25 @@ window.SUPERVISION_FB = (function () {
         if (esAdmin) {
             return await asegurarPerfilAdmin(user);
         }
+        const acceso = await obtenerAccesoPorEmail(user.email);
+        if (!acceso || acceso.estado === 'Deshabilitado') {
+            try { await sdk.signOut(auth); } catch (e) {}
+            return null;
+        }
         const perfil = await obtenerPerfilUsuario(user.uid);
-        if (!perfil || perfil.estado === 'Deshabilitado') return null;
+        if (perfil && perfil.estado === 'Deshabilitado') {
+            try { await sdk.signOut(auth); } catch (e) {}
+            return null;
+        }
+        const nombreFinal = acceso.nombre || (perfil && perfil.nombre) || 'Supervisor';
+        if (!perfil || perfil.nombre !== nombreFinal) {
+            try { await registrarPerfilSupervisor(user, nombreFinal); } catch (e) {}
+        }
         return {
             uid: user.uid,
-            role: perfil.role === 'admin' ? 'admin' : 'supervisor',
-            supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
-            displayName: perfil.nombre,
+            role: 'supervisor',
+            supervisor: nombreFinal,
+            displayName: nombreFinal,
             email: user.email || '',
             token: `fb:${user.uid}`
         };
@@ -576,7 +698,7 @@ window.SUPERVISION_FB = (function () {
     }
 
     // =========================================================================
-    // SUPERVISORES (ADMIN + LISTA ACTIVA)
+    // SUPERVISORES (ADMIN + LISTA ACTIVA + ALLOWLIST /sup_accesos)
     // =========================================================================
 
     async function listarSupervisoresActivos() {
@@ -605,10 +727,26 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = 'sup_supervisores';
         try {
-            const [supSnap, usrSnap] = await Promise.all([
+            const [supSnap, accSnap, usrSnap] = await Promise.all([
                 sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(150))),
+                sdk.getDocs(sdk.query(sdk.collection(db, 'sup_accesos'), sdk.limit(150))),
                 sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(150)))
             ]);
+
+            const accesoPorSupId = {};
+            const accesoPorNombre = {};
+            accSnap.docs.forEach(d => {
+                const a = d.data();
+                const info = {
+                    email: a.email || d.id,
+                    estado: a.estado || 'Activo',
+                    linkedUid: a.linkedUid || '',
+                    supervisorId: a.supervisorId || ''
+                };
+                if (info.supervisorId) accesoPorSupId[info.supervisorId] = info;
+                if (a.nombre) accesoPorNombre[String(a.nombre).trim().toLowerCase()] = info;
+            });
+
             const uidPorNombre = {};
             usrSnap.docs.forEach(d => {
                 const u = d.data();
@@ -616,14 +754,18 @@ window.SUPERVISION_FB = (function () {
                     uidPorNombre[String(u.nombre).trim().toLowerCase()] = { uid: d.id, estado: u.estado };
                 }
             });
+
             const lista = supSnap.docs.map(d => {
                 const data = d.data();
-                const matchUsr = uidPorNombre[String(data.nombre || '').trim().toLowerCase()];
+                const nomKey = String(data.nombre || '').trim().toLowerCase();
+                const acc = accesoPorSupId[d.id] || accesoPorNombre[nomKey] || null;
+                const matchUsr = uidPorNombre[nomKey];
                 return {
                     id: d.id,
                     nombre: data.nombre || '',
+                    email: acc ? acc.email : '',
                     estado: data.estado || 'Activo',
-                    linkedUid: data.linkedUid || (matchUsr ? matchUsr.uid : '')
+                    linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : '')
                 };
             }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
             return lista;
@@ -632,38 +774,149 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function agregarSupervisor(nombre) {
+    async function agregarSupervisor({ nombre, email = '', passwordInicial = '' }) {
         await ensureInit();
-        const limpio = truncar(nombre, 100);
+        const nombreStr = typeof nombre === 'string' ? nombre : '';
+        const limpio = truncar(nombreStr, 100);
         if (limpio.length < 2) throw new Error('Ingresa un nombre válido.');
+        const emailNorm = normalizarEmail(email);
+        if (email && !esEmailValido(emailNorm)) {
+            throw new Error('Ingresa un correo electrónico válido (ejemplo: usuario@grupomacdel.com).');
+        }
+        if (passwordInicial && String(passwordInicial).length < 6) {
+            throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
+        }
+
         const docId = slugId(limpio, 'sup');
         const path = `sup_supervisores/${docId}`;
         try {
             const ref = sdk.doc(db, 'sup_supervisores', docId);
             const snap = await sdk.getDoc(ref);
             if (snap.exists()) throw new Error('Ya existe un supervisor con ese nombre.');
-            await sdk.setDoc(ref, {
+
+            if (emailNorm) {
+                const accSnap = await sdk.getDoc(sdk.doc(db, 'sup_accesos', emailNorm));
+                if (accSnap.exists()) {
+                    throw new Error('Ese correo ya está asignado a otro supervisor.');
+                }
+            }
+
+            let provisionRes = null;
+            if (emailNorm && passwordInicial) {
+                provisionRes = await provisionarCuentaSupervisorAdmin({
+                    email: emailNorm,
+                    password: passwordInicial,
+                    nombre: limpio
+                });
+            }
+
+            const batch = sdk.writeBatch(db);
+            batch.set(ref, {
                 nombre: limpio,
                 estado: 'Activo',
-                linkedUid: '',
+                linkedUid: (provisionRes && provisionRes.uid) || '',
                 createdAt: sdk.serverTimestamp(),
                 updatedAt: sdk.serverTimestamp()
             });
+            if (emailNorm) {
+                batch.set(sdk.doc(db, 'sup_accesos', emailNorm), {
+                    email: emailNorm,
+                    nombre: limpio,
+                    supervisorId: docId,
+                    estado: 'Activo',
+                    linkedUid: (provisionRes && provisionRes.uid) || '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+            await batch.commit();
+
             const lista = await listarSupervisoresAdmin();
             return {
                 supervisores: lista,
-                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre)
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre),
+                provision: provisionRes
             };
         } catch (err) {
-            if (/Ya existe/i.test(String(err.message || ''))) throw err;
+            if (/Ya existe|correo|contraseña|nombre/i.test(String(err.message || ''))) throw err;
             handleFirestoreError(err, OperationType.CREATE, path);
         }
     }
 
-    async function cambiarEstadoSupervisor({ id, nombre, estado, linkedUid }) {
+    async function actualizarEmailSupervisor({ id, nombre, emailActual = '', emailNuevo = '', passwordInicial = '', estado = 'Activo' }) {
+        await ensureInit();
+        const docId = id || slugId(nombre, 'sup');
+        const viejoNorm = normalizarEmail(emailActual);
+        const nuevoNorm = normalizarEmail(emailNuevo);
+        if (!esEmailValido(nuevoNorm)) {
+            throw new Error('Ingresa un correo electrónico válido (ejemplo: usuario@grupomacdel.com).');
+        }
+        if (passwordInicial && String(passwordInicial).length < 6) {
+            throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
+        }
+
+        const path = `sup_accesos/${nuevoNorm}`;
+        try {
+            if (nuevoNorm !== viejoNorm) {
+                const existsNew = await sdk.getDoc(sdk.doc(db, 'sup_accesos', nuevoNorm));
+                if (existsNew.exists() && existsNew.data().supervisorId !== docId) {
+                    throw new Error('Ese correo ya está asignado a otro supervisor.');
+                }
+            }
+
+            let provisionRes = null;
+            if (passwordInicial) {
+                provisionRes = await provisionarCuentaSupervisorAdmin({
+                    email: nuevoNorm,
+                    password: passwordInicial,
+                    nombre: nombre
+                });
+            }
+
+            const batch = sdk.writeBatch(db);
+            if (viejoNorm && viejoNorm !== nuevoNorm) {
+                batch.delete(sdk.doc(db, 'sup_accesos', viejoNorm));
+            }
+            const accRef = sdk.doc(db, 'sup_accesos', nuevoNorm);
+            const accSnap = await sdk.getDoc(accRef);
+            if (accSnap.exists()) {
+                batch.update(accRef, {
+                    nombre: truncar(nombre, 100),
+                    supervisorId: docId,
+                    estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                    linkedUid: (provisionRes && provisionRes.uid) || accSnap.data().linkedUid || '',
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else {
+                batch.set(accRef, {
+                    email: nuevoNorm,
+                    nombre: truncar(nombre, 100),
+                    supervisorId: docId,
+                    estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                    linkedUid: (provisionRes && provisionRes.uid) || '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+            await batch.commit();
+
+            const lista = await listarSupervisoresAdmin();
+            return {
+                supervisores: lista,
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre),
+                provision: provisionRes
+            };
+        } catch (err) {
+            if (/correo|contraseña|asignado/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function cambiarEstadoSupervisor({ id, nombre, email = '', estado, linkedUid }) {
         await ensureInit();
         const docId = id || slugId(nombre, 'sup');
         const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const emailNorm = normalizarEmail(email);
         const path = `sup_supervisores/${docId}`;
         try {
             const batch = sdk.writeBatch(db);
@@ -671,6 +924,16 @@ window.SUPERVISION_FB = (function () {
                 estado: estadoNorm,
                 updatedAt: sdk.serverTimestamp()
             });
+            if (esEmailValido(emailNorm)) {
+                const accRef = sdk.doc(db, 'sup_accesos', emailNorm);
+                const accSnap = await sdk.getDoc(accRef);
+                if (accSnap.exists()) {
+                    batch.update(accRef, {
+                        estado: estadoNorm,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
             if (linkedUid) {
                 const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
                 const usrSnap = await sdk.getDoc(usrRef);
@@ -692,12 +955,28 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function eliminarSupervisor({ id, nombre }) {
+    async function eliminarSupervisor({ id, nombre, email = '', linkedUid = '' }) {
         await ensureInit();
         const docId = id || slugId(nombre, 'sup');
+        const emailNorm = normalizarEmail(email);
         const path = `sup_supervisores/${docId}`;
         try {
-            await sdk.deleteDoc(sdk.doc(db, 'sup_supervisores', docId));
+            const batch = sdk.writeBatch(db);
+            batch.delete(sdk.doc(db, 'sup_supervisores', docId));
+            if (esEmailValido(emailNorm)) {
+                batch.delete(sdk.doc(db, 'sup_accesos', emailNorm));
+            }
+            if (linkedUid) {
+                const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
+                const usrSnap = await sdk.getDoc(usrRef);
+                if (usrSnap.exists() && usrSnap.data().role !== 'admin') {
+                    batch.update(usrRef, {
+                        estado: 'Deshabilitado',
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
+            await batch.commit();
             const lista = await listarSupervisoresAdmin();
             return {
                 supervisores: lista,
@@ -1318,10 +1597,12 @@ window.SUPERVISION_FB = (function () {
             totalHallazgos += hallazgos.length;
             totalProgramaciones += agenda.length;
 
-            // Supervisores
+            // Supervisores (nunca re-agregar al administrador a la lista de supervisores)
             sups.forEach(s => {
                 const limpio = truncar(s, 100);
                 if (limpio.length < 2) return;
+                const lower = limpio.toLowerCase();
+                if (lower === 'jeancarlo zelaya' || lower === 'administrador') return;
                 const id = slugId(limpio, 'sup');
                 opsMap.set(`sup_supervisores/${id}`, {
                     col: 'sup_supervisores',
@@ -1511,10 +1792,14 @@ window.SUPERVISION_FB = (function () {
         onAuthChange,
         handleFirestoreError,
         traducirErrorAuth,
+        esEmailValido,
         esEmailAdminBootstrap,
         iniciarSesionGoogle,
         iniciarSesionCorreo,
-        registrarCuentaCorreo,
+        activarCuentaAutorizada,
+        registrarCuentaCorreo: activarCuentaAutorizada,
+        provisionarCuentaSupervisorAdmin,
+        cambiarPasswordPropia,
         restablecerPasswordCorreo,
         completarRegistroSupervisor,
         resolverSesionActualFirebase,
@@ -1523,6 +1808,7 @@ window.SUPERVISION_FB = (function () {
         listarSupervisoresActivos,
         listarSupervisoresAdmin,
         agregarSupervisor,
+        actualizarEmailSupervisor,
         cambiarEstadoSupervisor,
         eliminarSupervisor,
         suscribirProgramaciones,

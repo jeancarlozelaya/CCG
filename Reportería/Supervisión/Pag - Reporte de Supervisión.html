@@ -21,12 +21,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.3">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.4">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js"></script>
-    <script src="js/supervision-firebase.js?v=3.0.3"></script>
-    <script src="js/supervision-auth.js?v=3.0.3"></script>
+    <script src="js/supervision-catalogos.js?v=3.0.4"></script>
+    <script src="js/supervision-firebase.js?v=3.0.4"></script>
+    <script src="js/supervision-auth.js?v=3.0.4"></script>
 </head>
 
 <body>
@@ -50,42 +50,35 @@
                     <i class="fas fa-user-shield"></i>
                 </div>
                 <h2 class="sup-gate-title">Iniciar sesión</h2>
-                <p class="sup-gate-sub">Ingresa con tu correo de trabajo (<strong>@grupomacdel.com</strong>) o con Google para acceder en tiempo real.</p>
+                <p class="sup-gate-sub">Acceso exclusivo para correos autorizados de <strong>Pisos Brillantes</strong>.</p>
 
                 <div class="sup-gate-tabs" role="tablist">
                     <button type="button" class="sup-gate-tab active" id="gateTabLogin" onclick="cambiarModoGate('login')">
                         <i class="fas fa-sign-in-alt"></i><span>Ingresar</span>
                     </button>
-                    <button type="button" class="sup-gate-tab" id="gateTabRegister" onclick="cambiarModoGate('register')">
-                        <i class="fas fa-user-plus"></i><span>Crear cuenta</span>
+                    <button type="button" class="sup-gate-tab" id="gateTabActivate" onclick="cambiarModoGate('activate')">
+                        <i class="fas fa-user-check"></i><span>Primer ingreso</span>
                     </button>
+                </div>
+
+                <div id="gateActivateInfo" class="sup-gate-info">
+                    <i class="fas fa-shield-alt" style="margin-right:5px;"></i>
+                    Solo los correos registrados por el administrador pueden activar su contraseña aquí.
                 </div>
 
                 <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
                 <div id="gateSuccessMsg" class="sup-gate-success" role="status"></div>
 
                 <form id="gateEmailForm" onsubmit="enviarFormularioGate(event)" novalidate>
-                    <div id="gateRegisterFields" style="display:none;">
-                        <div class="sup-gate-field">
-                            <label for="gateSupSelect">Tu nombre de supervisor</label>
-                            <select id="gateSupSelect">
-                                <option value="">Seleccionar de la lista...</option>
-                            </select>
-                        </div>
-                        <div class="sup-gate-field">
-                            <input type="text" id="gateSupCustom" maxlength="80" placeholder="O escribe tu nombre completo">
-                        </div>
-                    </div>
-
                     <div class="sup-gate-field">
-                        <label for="gateEmailInput">Correo electrónico</label>
-                        <input type="email" id="gateEmailInput" autocomplete="username" placeholder="nombre@grupomacdel.com" required>
+                        <label for="gateEmailInput">Correo autorizado</label>
+                        <input type="email" id="gateEmailInput" autocomplete="username" placeholder="usuario@grupomacdel.com" required>
                     </div>
 
                     <div class="sup-gate-field">
                         <label for="gatePassInput">Contraseña</label>
                         <div class="sup-pwd-wrap">
-                            <input type="password" id="gatePassInput" autocomplete="current-password" placeholder="Mínimo 6 caracteres" required>
+                            <input type="password" id="gatePassInput" autocomplete="current-password" placeholder="Ingresa tu contraseña" required>
                             <button type="button" class="sup-pwd-toggle" id="gateTogglePass" onclick="togglePassGate()" aria-label="Mostrar u ocultar contraseña">
                                 <i class="fas fa-eye"></i>
                             </button>
@@ -100,11 +93,11 @@
 
                     <button type="submit" class="sup-gate-submit" id="gateBtnSubmit">
                         <i class="fas fa-sign-in-alt"></i>
-                        <span>Ingresar con correo</span>
+                        <span>Ingresar</span>
                     </button>
                 </form>
 
-                <div class="sup-gate-divider"><span>o continúa con</span></div>
+                <div class="sup-gate-divider"><span>o continúa con Google (solo autorizados)</span></div>
 
                 <button type="button" class="sup-gate-google-btn" id="gateBtnGoogle" onclick="iniciarConGoogleGate()">
                     <i class="fab fa-google"></i>
@@ -185,38 +178,26 @@
         if (ok) { ok.textContent = ''; ok.style.display = 'none'; }
     }
 
-    function poblarSelectSupervisoresGate() {
-        const sel = document.getElementById('gateSupSelect');
-        if (!sel || !window.SUPERVISION_AUTH) return;
-        const lista = window.SUPERVISION_AUTH.getCachedSupervisores();
-        const prev = sel.value;
-        sel.innerHTML = '<option value="">Seleccionar de la lista...</option>';
-        lista.forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = s;
-            if (prev === s) opt.selected = true;
-            sel.appendChild(opt);
-        });
-    }
-
     function cambiarModoGate(modo) {
-        modoGateActual = modo === 'register' ? 'register' : 'login';
+        modoGateActual = modo === 'activate' ? 'activate' : 'login';
         ocultarMensajesGate();
-        const esReg = modoGateActual === 'register';
-        document.getElementById('gateTabLogin')?.classList.toggle('active', !esReg);
-        document.getElementById('gateTabRegister')?.classList.toggle('active', esReg);
-        const regFields = document.getElementById('gateRegisterFields');
+        const esAct = modoGateActual === 'activate';
+        document.getElementById('gateTabLogin')?.classList.toggle('active', !esAct);
+        document.getElementById('gateTabActivate')?.classList.toggle('active', esAct);
+        const actInfo = document.getElementById('gateActivateInfo');
         const forgotWrap = document.getElementById('gateForgotWrap');
         const passInput = document.getElementById('gatePassInput');
         const btnSubmit = document.getElementById('gateBtnSubmit');
-        if (regFields) regFields.style.display = esReg ? 'block' : 'none';
-        if (forgotWrap) forgotWrap.style.display = esReg ? 'none' : 'block';
-        if (passInput) passInput.setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
+        if (actInfo) actInfo.style.display = esAct ? 'block' : 'none';
+        if (forgotWrap) forgotWrap.style.display = esAct ? 'none' : 'block';
+        if (passInput) {
+            passInput.setAttribute('autocomplete', esAct ? 'new-password' : 'current-password');
+            passInput.placeholder = esAct ? 'Crea tu contraseña (mín. 6 caracteres)' : 'Ingresa tu contraseña';
+        }
         if (btnSubmit) {
-            btnSubmit.innerHTML = esReg
-                ? '<i class="fas fa-user-plus"></i><span>Crear cuenta</span>'
-                : '<i class="fas fa-sign-in-alt"></i><span>Ingresar con correo</span>';
+            btnSubmit.innerHTML = esAct
+                ? '<i class="fas fa-user-check"></i><span>Activar mi acceso</span>'
+                : '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
         }
     }
 
@@ -254,12 +235,9 @@
         ocultarMensajesGate();
         const email = (document.getElementById('gateEmailInput')?.value || '').trim();
         const password = document.getElementById('gatePassInput')?.value || '';
-        const supSel = (document.getElementById('gateSupSelect')?.value || '').trim();
-        const supCustom = (document.getElementById('gateSupCustom')?.value || '').trim();
-        const nombreSupervisor = supSel || supCustom;
 
         if (!email || !email.includes('@')) {
-            mostrarErrorGate('Ingresa tu correo electrónico válido (ej. usuario@grupomacdel.com).');
+            mostrarErrorGate('Ingresa tu correo autorizado (ej. usuario@grupomacdel.com).');
             document.getElementById('gateEmailInput')?.focus();
             return;
         }
@@ -268,26 +246,18 @@
             document.getElementById('gatePassInput')?.focus();
             return;
         }
-        if (modoGateActual === 'register') {
-            const esAdminCorreo = window.SUPERVISION_FB?.esEmailAdminBootstrap?.(email);
-            if (!esAdminCorreo && nombreSupervisor.length < 2) {
-                mostrarErrorGate('Selecciona tu nombre de supervisor o escríbelo arriba.');
-                document.getElementById('gateSupSelect')?.focus();
-                return;
-            }
-        }
 
         const btnSubmit = document.getElementById('gateBtnSubmit');
         const btnGoogle = document.getElementById('gateBtnGoogle');
         if (btnSubmit) {
             btnSubmit.disabled = true;
-            btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modoGateActual === 'register' ? 'Creando cuenta...' : 'Ingresando...'}</span>`;
+            btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modoGateActual === 'activate' ? 'Activando acceso...' : 'Ingresando...'}</span>`;
         }
         if (btnGoogle) btnGoogle.disabled = true;
 
         try {
-            const nueva = modoGateActual === 'register'
-                ? await window.SUPERVISION_AUTH.registrarCuentaCorreo({ email, password, nombreSupervisor })
+            const nueva = modoGateActual === 'activate'
+                ? await window.SUPERVISION_AUTH.activarCuentaAutorizada({ email, password })
                 : await window.SUPERVISION_AUTH.iniciarSesionCorreo({ email, password });
 
             if (nueva) {
@@ -379,21 +349,43 @@
         }
 
         const esAdmin = sesion.role === 'admin';
+        let abrirCambioClave = false;
+        const emailHtml = sesion.email
+            ? `<div style="font-size:0.84rem; color:#64748b; margin-top:4px;">${sesion.email.replace(/</g, '&lt;')}</div>`
+            : '';
         const res = await Swal.fire({
             title: esAdmin ? 'Administrador' : sesion.supervisor,
-            text: esAdmin
-                ? 'Acceso completo en tiempo real a programación, reportes, hallazgos y supervisores.'
-                : 'Tu perfil se carga automáticamente en reportes, programación y hallazgos.',
+            html: `
+                <div style="font-size:0.92rem; line-height:1.45;">
+                    <div>${esAdmin
+                        ? 'Acceso completo en tiempo real a programación, reportes, hallazgos y supervisores autorizados.'
+                        : 'Tu perfil se carga automáticamente en reportes, programación y hallazgos.'}</div>
+                    ${emailHtml}
+                    ${esAdmin ? `<div style="margin-top:10px;"><button type="button" id="pbMenuAdminChangePwd" style="background:none;border:none;color:#2563eb;font-size:0.84rem;font-weight:600;cursor:pointer;text-decoration:underline;"><i class="fas fa-key" style="margin-right:4px;"></i>Cambiar mi contraseña</button></div>` : ''}
+                </div>
+            `,
             icon: 'info',
-            showDenyButton: esAdmin,
+            showDenyButton: true,
             showCancelButton: true,
             confirmButtonText: 'Cambiar cuenta',
-            denyButtonText: 'Gestionar supervisores',
+            denyButtonText: esAdmin ? 'Gestionar supervisores' : 'Cambiar contraseña',
             cancelButtonText: 'Cerrar sesión',
             confirmButtonColor: '#2563eb',
             denyButtonColor: '#0f766e',
-            cancelButtonColor: '#dc2626'
+            cancelButtonColor: '#dc2626',
+            didOpen: () => {
+                const btnPwd = document.getElementById('pbMenuAdminChangePwd');
+                btnPwd?.addEventListener('click', () => {
+                    abrirCambioClave = true;
+                    Swal.close();
+                });
+            }
         });
+
+        if (abrirCambioClave) {
+            await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+            return;
+        }
 
         if (res.isConfirmed) {
             await window.SUPERVISION_AUTH.abrirModalLogin({
@@ -406,8 +398,12 @@
                     });
                 }
             });
-        } else if (res.isDenied && esAdmin) {
-            await window.SUPERVISION_AUTH.abrirModalGestionSupervisores();
+        } else if (res.isDenied) {
+            if (esAdmin) {
+                await window.SUPERVISION_AUTH.abrirModalGestionSupervisores();
+            } else {
+                await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+            }
         } else if (res.dismiss === Swal.DismissReason.cancel) {
             await window.SUPERVISION_AUTH.cerrarSesionCompleta();
             sincronizarEstadoSesionMenu();
@@ -420,7 +416,6 @@
     }
 
     // Pintado instantáneo en 0ms antes de esperar a Firebase ESM
-    poblarSelectSupervisoresGate();
     sincronizarEstadoSesionMenu();
 
     document.addEventListener('DOMContentLoaded', () => {

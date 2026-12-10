@@ -4,17 +4,18 @@
 // =========================================================================
 
 window.SUPERVISION_CATALOGOS = (function () {
-    const SUPERVISORES = [
-        'Ana Moreno',
-        'Ana Ponce',
-        'Angela Flores',
-        'Eva García',
-        'Henry Ávila',
-        'Jeancarlo Zelaya',
-        'Mario Hernandez',
-        'Marvin Motiño',
-        'Noe Izaguirre'
+    const SUPERVISORES_AUTORIZADOS_BASE = [
+        { nombre: 'Ana Moreno', email: '' },
+        { nombre: 'Ana Ponce', email: 'aponce@grupomacdel.com' },
+        { nombre: 'Angela Flores', email: 'aflores@grupomacdel.com' },
+        { nombre: 'Eva García', email: 'egarcia@grupomacdel.com' },
+        { nombre: 'Henry Ávila', email: 'havila@grupomacdel.com' },
+        { nombre: 'Mario Hernandez', email: 'mfhernandez@grupomacdel.com' },
+        { nombre: 'Marvin Motiño', email: 'mmotino@grupomacdel.com' },
+        { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' }
     ];
+
+    const SUPERVISORES = SUPERVISORES_AUTORIZADOS_BASE.map(s => s.nombre);
 
     const CONFIG_SUB_UBICACIONES = {
         "ARGOS": {
@@ -101,6 +102,7 @@ window.SUPERVISION_CATALOGOS = (function () {
 
     return {
         SUPERVISORES,
+        SUPERVISORES_AUTORIZADOS_BASE,
         CONFIG_SUB_UBICACIONES,
         CONFIG_PROYECTOS
     };

@@ -25,6 +25,13 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailId(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 160 &&
+        email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -33,9 +40,14 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
     function isBootstrappedAdmin() {
       return isVerifiedUser() &&
-        request.auth.token.email in ['pibrisadmin@gmail.com', 'jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
+        request.auth.token.email is string &&
+        authEmailLower() in ['pibrisadmin@gmail.com', 'jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
     }
 
     function isAdmin() {
@@ -43,8 +55,16 @@ service cloud.firestore {
         (isVerifiedUser() && exists(/databases/$(database)/documents/sup_admins/$(request.auth.uid)));
     }
 
-    function isActiveUser() {
+    function isAuthorizedSupervisor() {
       return isSignedIn() &&
+        request.auth.token.email is string &&
+        isValidEmailId(authEmailLower()) &&
+        exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower())) &&
+        get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.estado == 'Activo';
+    }
+
+    function isActiveUser() {
+      return isAuthorizedSupervisor() &&
         exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo';
     }
@@ -93,6 +113,27 @@ service cloud.firestore {
         data.estado in ['Activo', 'Deshabilitado'] &&
         (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupAcceso(data) {
+      return data.keys().hasAll(['email', 'nombre', 'supervisorId', 'estado', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'nombre', 'supervisorId', 'estado', 'linkedUid', 'createdAt', 'updatedAt']) &&
+        isValidEmailId(data.email) &&
+        isValidString(data.nombre, 2, 100) &&
+        isValidId(data.supervisorId) &&
+        data.estado in ['Activo', 'Deshabilitado'] &&
+        (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupConfig(data) {
+      return data.keys().hasAll(['version', 'updatedAt']) &&
+        data.keys().hasOnly(['version', 'updatedAt']) &&
+        data.version is int &&
+        data.version >= 1 &&
+        data.version <= 1000 &&
         data.updatedAt is timestamp;
     }
 
@@ -227,7 +268,46 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && isAdmin();
     }
 
-    // 2. Non-PII User Profiles + Isolated PII Subcollection
+    // 2. Strict Authorized Email Allowlist (PII isolated to Admin + Self)
+    match /sup_accesos/{email} {
+      allow get: if isValidEmailId(email) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email is string && authEmailLower() == email)
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidEmailId(email) && isValidSupAcceso(incoming()) &&
+        incoming().email == email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isSignedIn() && isValidEmailId(email) && isValidSupAcceso(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isAuthorizedSupervisor() &&
+            authEmailLower() == email &&
+            incoming().linkedUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidEmailId(email) && isAdmin();
+    }
+
+    // 3. Admin-only Module Config & Seed Markers
+    match /sup_config/{configId} {
+      allow get: if isValidId(configId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(configId) && isValidSupConfig(incoming()) &&
+        incoming().updatedAt == request.time && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(configId) && isValidSupConfig(incoming()) &&
+        incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // 4. Non-PII User Profiles + Isolated PII Subcollection (Allowlist Gated)
     match /sup_usuarios/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
@@ -237,7 +317,13 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isOwner(uid) && incoming().role == 'supervisor' && incoming().estado == 'Activo')
+          (
+            isOwner(uid) &&
+            isAuthorizedSupervisor() &&
+            incoming().role == 'supervisor' &&
+            incoming().estado == 'Activo' &&
+            incoming().nombre == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre
+          )
         );
       allow update: if isSignedIn() && isValidId(uid) && isValidSupUsuario(incoming()) &&
         incoming().uid == existing().uid &&
@@ -247,8 +333,10 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(uid) &&
+            isAuthorizedSupervisor() &&
             incoming().role == existing().role &&
             incoming().estado == existing().estado &&
+            incoming().nombre == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre &&
             incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'updatedAt'])
           )
         );
@@ -261,21 +349,21 @@ service cloud.firestore {
           isValidSupUsuarioPrivate(incoming()) &&
           incoming().uid == uid &&
           incoming().updatedAt == request.time &&
-          (isOwner(uid) || isAdmin());
+          (isAdmin() || (isOwner(uid) && isAuthorizedSupervisor()));
         allow update: if isSignedIn() && isValidId(uid) && docId == 'info' &&
           isValidSupUsuarioPrivate(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) &&
-          (isOwner(uid) || isAdmin());
+          (isAdmin() || (isOwner(uid) && isAuthorizedSupervisor()));
         allow delete: if isValidId(uid) && docId == 'info' && isAdmin();
       }
     }
 
-    // 3. Supervisor Roster (Admin-managed, no PII)
+    // 5. Supervisor Roster (Admin-managed, no PII, Allowlist Gated)
     match /sup_supervisores/{supervisorId} {
-      allow get: if isSignedIn() && isValidId(supervisorId) && (isAdmin() || existing().estado == 'Activo');
-      allow list: if isSignedIn() && (isAdmin() || resource.data.estado == 'Activo');
+      allow get: if isValidId(supervisorId) && (isAdmin() || (isAuthorizedSupervisor() && existing().estado == 'Activo'));
+      allow list: if isAdmin() || (isAuthorizedSupervisor() && resource.data.estado == 'Activo');
       allow create: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time && isAdmin();
       allow update: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
@@ -283,20 +371,19 @@ service cloud.firestore {
       allow delete: if isValidId(supervisorId) && isAdmin();
     }
 
-    // 4. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock)
+    // 6. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock + Allowlist Gated)
     match /sup_programaciones/{progId} {
-      allow get: if isSignedIn() && isValidId(progId) &&
-        (isAdmin() || existing().supervisorUid == request.auth.uid);
-      allow list: if isSignedIn() &&
-        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+      allow get: if isValidId(progId) &&
+        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
+      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+      allow create: if isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Programada')
         );
-      allow update: if isSignedIn() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+      allow update: if isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
@@ -307,13 +394,11 @@ service cloud.firestore {
             incoming().supervisorUid == existing().supervisorUid &&
             existing().estado == 'Programada' &&
             (
-              // Action: Cancel schedule with mandatory reason
               (
                 incoming().estado == 'Cancelada' &&
                 incoming().motivoCancelacion.size() >= 3 &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion', 'updatedAt'])
               ) ||
-              // Action: Mark schedule completed upon report submission
               (
                 incoming().estado == 'Realizada' &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'fechaRealizada', 'updatedAt'])
@@ -324,13 +409,12 @@ service cloud.firestore {
       allow delete: if isValidId(progId) && isAdmin() && existing().estado != 'Realizada';
     }
 
-    // 5. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin)
+    // 7. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin + Allowlist Gated)
     match /sup_reportes/{reporteId} {
-      allow get: if isSignedIn() && isValidId(reporteId) &&
-        (isAdmin() || existing().supervisorUid == request.auth.uid);
-      allow list: if isSignedIn() &&
-        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+      allow get: if isValidId(reporteId) &&
+        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
+      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+      allow create: if isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == reporteId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
@@ -338,14 +422,12 @@ service cloud.firestore {
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().eliminado == false)
         );
-      allow update: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+      allow update: if isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == existing().reporteId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Tier 1: Admin (soft delete, restore, PDF link sync)
           isAdmin() ||
-          // Tier 2: Owner supervisor updating Drive PDF URL right after upload
           (
             isActiveUser() &&
             existing().supervisorUid == request.auth.uid &&
@@ -358,20 +440,19 @@ service cloud.firestore {
       allow delete: if isValidId(reporteId) && isAdmin();
     }
 
-    // 6. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close)
+    // 8. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close + Allowlist Gated)
     match /sup_hallazgos/{hallazgoId} {
-      allow get: if isSignedIn() && isValidId(hallazgoId) &&
-        (isAdmin() || existing().supervisorUid == request.auth.uid);
-      allow list: if isSignedIn() &&
-        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
-      allow create: if isSignedIn() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+      allow get: if isValidId(hallazgoId) &&
+        (isAdmin() || (isActiveUser() && existing().supervisorUid == request.auth.uid));
+      allow list: if isAdmin() || (isActiveUser() && resource.data.supervisorUid == request.auth.uid);
+      allow create: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto')
         );
-      allow update: if isSignedIn() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+      allow update: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().idHallazgo == existing().idHallazgo &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
@@ -384,9 +465,7 @@ service cloud.firestore {
           )
         ) &&
         (
-          // Tier 1: Admin full attendance/update
           isAdmin() ||
-          // Tier 2: Owner supervisor attending / closing hallazgo or syncing Drive photo URL
           (
             isActiveUser() &&
             existing().supervisorUid == request.auth.uid &&

@@ -293,8 +293,6 @@ function actualizarModalConfig() {
     const btnPwd = document.getElementById('btnCfgCambiarPwd');
     const btnOut = document.getElementById('btnCfgCerrarSesion');
 
-    if (btnPwd) btnPwd.style.display = 'none';
-
     if (sesionActual) {
         const esAdmin = sesionActual.role === 'admin';
         if (nombreEl) nombreEl.textContent = esAdmin ? 'Administrador' : sesionActual.supervisor;
@@ -305,12 +303,14 @@ function actualizarModalConfig() {
         }
         if (iconEl) iconEl.className = esAdmin ? 'fas fa-user-shield text-warning' : 'fas fa-user-check text-success';
         if (btnGestSup) btnGestSup.style.display = esAdmin ? 'block' : 'none';
+        if (btnPwd) btnPwd.style.display = 'block';
         if (btnOut) btnOut.style.display = 'block';
     } else {
         if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
-        if (descEl) descEl.textContent = 'Inicia sesión con tu correo de trabajo o Google para gestionar la programación.';
+        if (descEl) descEl.textContent = 'Inicia sesión con tu correo autorizado para gestionar la programación.';
         if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
         if (btnGestSup) btnGestSup.style.display = 'none';
+        if (btnPwd) btnPwd.style.display = 'none';
         if (btnOut) btnOut.style.display = 'none';
     }
 }
@@ -332,7 +332,9 @@ async function abrirGestionSupervisoresDesdeAgenda() {
 
 async function abrirCambioPasswordDesdeConfig() {
     cerrarConfig();
-    Swal.fire('Acceso con Google', 'El inicio de sesión ahora se protege con tu cuenta de Google.', 'info');
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalCambiarPassword === 'function') {
+        await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
+    }
 }
 
 async function cambiarUsuarioDesdeConfig() {

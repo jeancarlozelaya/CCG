@@ -7,6 +7,7 @@ let datosHallazgos = [];
 let filtroEstado = 'PENDIENTES';
 let hallazgoEditando = null;
 let fotoDespuesBase64 = '';
+let eliminarFotoDespues = false;
 let pdfDescargaFn = null;
 
 let modalAtender = null;
@@ -105,7 +106,9 @@ window.addEventListener('DOMContentLoaded', async () => {
     modalAtender = new bootstrap.Modal(document.getElementById('modalAtender'));
     modalAtender._element.addEventListener('hidden.bs.modal', () => {
         fotoDespuesBase64 = '';
+        eliminarFotoDespues = false;
         hallazgoEditando = null;
+        document.getElementById('evidenciaDespuesBloque')?.classList.remove('evidencia-faltante', 'drag-over');
     });
 
     modalConfigProyecto = new bootstrap.Modal(document.getElementById('modalConfigProyecto'));
@@ -141,20 +144,32 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('maFotoDespuesInput')?.addEventListener('change', async function () {
         const file = this.files && this.files[0];
         if (!file) return;
-        try {
-            fotoDespuesBase64 = await comprimirArchivoImagen(file, 960, 0.8);
-            const box = document.getElementById('maFotoDespuesBox');
-            if (box) {
-                box.innerHTML = `<img src="${fotoDespuesBase64}" alt="Evidencia Después" onclick="verFotoAmpliada(this.src, 'Evidencia DESPUÉS')">`;
-            }
-            const selEstado = document.getElementById('maEstado');
-            if (selEstado && selEstado.value !== 'Cerrado') {
-                selEstado.value = 'Cerrado';
-            }
-        } catch (err) {
-            Swal.fire('Error', 'No se pudo procesar la fotografía seleccionada.', 'error');
-        }
+        await procesarArchivoFotoDespues(file);
+        this.value = '';
     });
+
+    const bloqueDespues = document.getElementById('evidenciaDespuesBloque');
+    if (bloqueDespues) {
+        ['dragenter', 'dragover'].forEach(ev => {
+            bloqueDespues.addEventListener(ev, e => {
+                e.preventDefault();
+                e.stopPropagation();
+                bloqueDespues.classList.add('drag-over');
+            });
+        });
+        ['dragleave', 'drop'].forEach(ev => {
+            bloqueDespues.addEventListener(ev, e => {
+                e.preventDefault();
+                e.stopPropagation();
+                bloqueDespues.classList.remove('drag-over');
+            });
+        });
+        bloqueDespues.addEventListener('drop', async e => {
+            const files = e.dataTransfer && e.dataTransfer.files;
+            const imgFile = files && Array.from(files).find(f => f.type && f.type.startsWith('image/'));
+            if (imgFile) await procesarArchivoFotoDespues(imgFile);
+        });
+    }
 
     sesionSupervision = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
     configProyecto = leerConfigLocal();
@@ -681,11 +696,77 @@ function renderizarHallazgos() {
 // ATENDER / CERRAR HALLAZGO
 // =========================================================
 
+async function procesarArchivoFotoDespues(file) {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+        Swal.fire('Archivo no válido', 'Selecciona únicamente una imagen para la evidencia DESPUÉS.', 'warning');
+        return;
+    }
+    try {
+        fotoDespuesBase64 = await comprimirArchivoImagen(file, 960, 0.8);
+        eliminarFotoDespues = false;
+        renderizarEvidenciaDespuesModal();
+        const selEstado = document.getElementById('maEstado');
+        if (selEstado && selEstado.value !== 'Cerrado') {
+            selEstado.value = 'Cerrado';
+        }
+    } catch (err) {
+        Swal.fire('Error', 'No se pudo procesar la fotografía seleccionada.', 'error');
+    }
+}
+
+function quitarFotoDespuesModal() {
+    fotoDespuesBase64 = '';
+    if (hallazgoEditando && hallazgoEditando.fotoDespuesUrl) {
+        eliminarFotoDespues = true;
+    }
+    const inputFoto = document.getElementById('maFotoDespuesInput');
+    if (inputFoto) inputFoto.value = '';
+    renderizarEvidenciaDespuesModal();
+}
+
+function renderizarEvidenciaDespuesModal() {
+    const bloque = document.getElementById('evidenciaDespuesBloque');
+    const grid = document.getElementById('maFotoDespuesGrid');
+    const countEl = document.getElementById('maFotoDespuesCount');
+    if (!bloque || !grid) return;
+
+    const urlExistente = (!eliminarFotoDespues && hallazgoEditando && hallazgoEditando.fotoDespuesUrl) ? hallazgoEditando.fotoDespuesUrl : '';
+    const src = fotoDespuesBase64 || urlExistente;
+    const tieneFoto = Boolean(src);
+
+    bloque.classList.toggle('has-fotos', tieneFoto);
+    bloque.classList.remove('evidencia-faltante');
+
+    if (countEl) {
+        countEl.textContent = tieneFoto ? '1' : '0';
+        countEl.classList.toggle('activo', tieneFoto);
+    }
+
+    if (!tieneFoto) {
+        grid.innerHTML = '';
+        return;
+    }
+
+    const onClickZoom = fotoDespuesBase64
+        ? `verFotoAmpliada(this.src, 'Evidencia DESPUÉS')`
+        : `verFotosHallazgo('${escapeHtml(hallazgoEditando.idHallazgo)}', 'despues')`;
+
+    grid.innerHTML = `
+        <div class="image-preview-item">
+            <img src="${escapeHtml(src)}" alt="Evidencia Después" referrerpolicy="no-referrer" onclick="${onClickZoom}">
+            <button type="button" class="btn-remove-foto" onclick="quitarFotoDespuesModal()" title="Quitar fotografía">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+    `;
+}
+
 function abrirModalAtender(idHallazgo) {
     const h = datosHallazgos.find(x => x.idHallazgo === idHallazgo);
     if (!h) return;
     hallazgoEditando = h;
     fotoDespuesBase64 = '';
+    eliminarFotoDespues = false;
 
     const inputFoto = document.getElementById('maFotoDespuesInput');
     if (inputFoto) inputFoto.value = '';
@@ -709,10 +790,7 @@ function abrirModalAtender(idHallazgo) {
         ? `<img src="${escapeHtml(h.fotoAntesUrl)}" alt="Evidencia Antes" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${escapeHtml(h.idHallazgo)}', 'antes')">`
         : '<span class="text-muted small">Sin fotografía registrada</span>';
 
-    const boxDespues = document.getElementById('maFotoDespuesBox');
-    boxDespues.innerHTML = h.fotoDespuesUrl
-        ? `<img src="${escapeHtml(h.fotoDespuesUrl)}" alt="Evidencia Después" referrerpolicy="no-referrer" onclick="verFotosHallazgo('${escapeHtml(h.idHallazgo)}', 'despues')">`
-        : '<span class="text-muted small text-center px-3">Toma o sube la foto del área ya corregida</span>';
+    renderizarEvidenciaDespuesModal();
 
     document.getElementById('maEstado').value = h.estado === 'Abierto' ? 'Cerrado' : (h.estado || 'Cerrado');
     document.getElementById('maCerradoPor').value = h.cerradoPor || h.responsable || '';
@@ -722,7 +800,7 @@ function abrirModalAtender(idHallazgo) {
     if (slaEl) {
         slaEl.textContent = h.estado === 'Cerrado' && h.fechaCierre
             ? `Cerrado el ${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}`
-            : 'Al subir la foto del área corregida y guardar como Cerrado, se actualizará el comprobante Antes vs. Después.';
+            : 'Para marcar como Cerrado debes adjuntar la foto de evidencia DESPUÉS del área corregida.';
     }
 
     modalAtender.show();
@@ -737,6 +815,12 @@ async function guardarAtencionHallazgo() {
     const cerradoPor = document.getElementById('maCerradoPor').value.trim();
     const accionCorrectiva = document.getElementById('maAccionCorrectiva').value.trim();
 
+    const tieneFotoDespues = Boolean(fotoDespuesBase64 || (!eliminarFotoDespues && hallazgoEditando.fotoDespuesUrl));
+    if (estado === 'Cerrado' && !tieneFotoDespues) {
+        document.getElementById('evidenciaDespuesBloque')?.classList.add('evidencia-faltante');
+        Swal.fire('Fotografía obligatoria', 'Debes adjuntar la fotografía de evidencia DESPUÉS para poder cerrar este hallazgo.', 'warning');
+        return;
+    }
     if (estado === 'Cerrado' && !accionCorrectiva) {
         Swal.fire('Detalle requerido', 'Describe brevemente qué se corrigió para poder cerrar este hallazgo.', 'warning');
         return;
@@ -761,7 +845,8 @@ async function guardarAtencionHallazgo() {
                 responsable: hallazgoEditando.responsable || cerradoPor,
                 accionCorrectiva: accionCorrectiva,
                 cerradoPor: cerradoPor,
-                fotoDespuesBase64: fotoDespuesBase64 || ''
+                fotoDespuesBase64: fotoDespuesBase64 || '',
+                eliminarFotoDespues: Boolean(eliminarFotoDespues && !fotoDespuesBase64)
             })
         }).then(r => r.json());
         hideLoading();
@@ -781,7 +866,7 @@ async function guardarAtencionHallazgo() {
                 responsable: datosHallazgos[idx].responsable || cerradoPor,
                 accionCorrectiva: accionCorrectiva,
                 cerradoPor: cerradoPor,
-                fotoDespuesUrl: d.fotoDespuesUrl !== undefined ? d.fotoDespuesUrl : datosHallazgos[idx].fotoDespuesUrl,
+                fotoDespuesUrl: d.fotoDespuesUrl !== undefined ? d.fotoDespuesUrl : (eliminarFotoDespues && !fotoDespuesBase64 ? '' : datosHallazgos[idx].fotoDespuesUrl),
                 fechaCierre: d.fechaCierre !== undefined ? d.fechaCierre : datosHallazgos[idx].fechaCierre,
                 horasResolucion: d.horasResolucion !== undefined ? d.horasResolucion : datosHallazgos[idx].horasResolucion
             };

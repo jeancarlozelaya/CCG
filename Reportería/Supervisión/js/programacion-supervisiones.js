@@ -14,6 +14,7 @@ let sesionActual = null;
 let modoLoginInline = 'supervisor';
 let vistaActual = 'calendario';
 let programacionMes = [];
+let borradoresAgenda = [];
 let resumenEquipoMes = [];
 let hallazgosMes = [];
 let filtroEstadoHalProg = 'TODOS';
@@ -22,6 +23,32 @@ let anioActivo = new Date().getFullYear();
 let fechaSeleccionada = obtenerFechaHoyISO();
 let lunesSemanaActiva = obtenerLunesDeFecha(obtenerFechaHoyISO());
 let modalProgramacion = null;
+
+function getDraftStorageKey() {
+    if (!sesionActual) return '';
+    return `pibrisa_prog_drafts_${sesionActual.role || 'sup'}_${(sesionActual.supervisor || '').toLowerCase()}`;
+}
+
+function cargarBorradoresDesdeStorage() {
+    const key = getDraftStorageKey();
+    if (!key) { borradoresAgenda = []; return; }
+    try {
+        const raw = sessionStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : [];
+        borradoresAgenda = Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        borradoresAgenda = [];
+    }
+}
+
+function guardarBorradoresEnStorage() {
+    const key = getDraftStorageKey();
+    if (!key) return;
+    try {
+        if (borradoresAgenda.length === 0) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, JSON.stringify(borradoresAgenda));
+    } catch (e) {}
+}
 
 // =========================================================
 // UTILIDADES GENERALES Y FECHAS
@@ -148,6 +175,8 @@ function formatearHora12(hhmm) {
 }
 
 function resolverEstadoLocal(item) {
+    if (item.esBorrador) return 'Borrador';
+    if (item.cancelada || item.estado === 'Cancelada') return 'Cancelada';
     if (item.realizada || item.estado === 'Realizada') return 'Realizada';
     const hoyIso = obtenerFechaHoyISO();
     const f = String(item.fechaProgramada || '').trim();
@@ -159,6 +188,12 @@ function resolverEstadoLocal(item) {
 
 function renderEstadoHtml(item) {
     const est = resolverEstadoLocal(item);
+    if (est === 'Borrador') {
+        return `<span class="estado-prog estado-borrador"><i class="fas fa-clock"></i>Sin enviar</span>`;
+    }
+    if (est === 'Cancelada') {
+        return `<span class="estado-prog estado-cancelada"><i class="fas fa-ban"></i>Cancelada</span>`;
+    }
     if (est === 'Realizada') {
         return `<span class="estado-prog estado-realizada"><i class="fas fa-check-circle"></i>Realizada</span>`;
     }
@@ -288,6 +323,7 @@ function cerrarSesionDesdeConfig() {
     window.SUPERVISION_AUTH.clearSession();
     sesionActual = null;
     programacionMes = [];
+    borradoresAgenda = [];
     resumenEquipoMes = [];
     hallazgosMes = [];
     mostrarVistaLogin();
@@ -301,6 +337,7 @@ function mostrarVistaLogin() {
 
 async function activarWorkspaceConSesion() {
     const esAdmin = sesionActual && sesionActual.role === 'admin';
+    cargarBorradoresDesdeStorage();
     document.getElementById('vistaLogin').style.display = 'none';
     document.getElementById('vistaWorkspace').style.display = 'block';
 
@@ -323,6 +360,7 @@ async function activarWorkspaceConSesion() {
 
     actualizarModalConfig();
     sincronizarBotonesVista();
+    renderizarBarraBorradores();
     await cargarAgendaMes();
 }
 
@@ -491,7 +529,7 @@ function recalcularResumenLocal() {
     if (!Array.isArray(resumenEquipoMes) || resumenEquipoMes.length === 0) return;
     const norm = v => String(v || '').trim().toLowerCase();
     resumenEquipoMes.forEach(row => {
-        const suyos = programacionMes.filter(it => norm(it.colaborador) === norm(row.supervisor));
+        const suyos = programacionMes.filter(it => norm(it.colaborador) === norm(row.supervisor) && !it.cancelada && it.estado !== 'Cancelada');
         let real = 0, pend = 0, atras = 0;
         suyos.forEach(it => {
             const est = resolverEstadoLocal(it);
@@ -595,11 +633,19 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     }
 }
 
-function getItemsFiltrados() {
+function getItemsFiltrados({ incluirBorradores = true } = {}) {
     const esAdmin = sesionActual && sesionActual.role === 'admin';
     const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : '';
+    const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
 
-    return programacionMes.filter(it => {
+    const combinados = incluirBorradores
+        ? [
+            ...programacionMes,
+            ...borradoresAgenda.filter(b => String(b.fechaProgramada || '').startsWith(prefijoMes))
+        ]
+        : [...programacionMes];
+
+    return combinados.filter(it => {
         if (supFiltro && it.colaborador !== supFiltro) return false;
         return true;
     }).sort((a, b) => {
@@ -609,11 +655,38 @@ function getItemsFiltrados() {
     });
 }
 
+function renderizarBarraBorradores() {
+    const barra = document.getElementById('barraBorradoresAgenda');
+    if (!barra) return;
+    const total = borradoresAgenda.length;
+    if (total === 0) {
+        barra.style.display = 'none';
+        return;
+    }
+    barra.style.display = 'flex';
+    const titulo = document.getElementById('draftSyncTitle');
+    const sub = document.getElementById('draftSyncSub');
+    const countEl = document.getElementById('draftSyncCount');
+    if (titulo) {
+        titulo.textContent = total === 1
+            ? 'Tienes 1 supervisión lista para enviar'
+            : `Tienes ${total} supervisiones listas para enviar`;
+    }
+    if (sub) {
+        const fechasUnicas = [...new Set(borradoresAgenda.map(b => formatearFechaCorta(b.fechaProgramada)))].slice(0, 3);
+        sub.textContent = fechasUnicas.length > 0
+            ? `Fechas en borrador: ${fechasUnicas.join(', ')}${borradoresAgenda.length > 3 ? '...' : ''}. Al enviar quedarán registradas en tu agenda.`
+            : 'Puedes seguir agregando horarios y enviar toda tu agenda de una sola vez.';
+    }
+    if (countEl) countEl.textContent = String(total);
+}
+
 // =========================================================
 // RENDERIZADO GENERAL, KPIs Y VISTAS
 // =========================================================
 
 function renderizarTodo() {
+    renderizarBarraBorradores();
     renderizarKPIs();
     renderizarCalendario();
     renderizarDetalleDia();
@@ -625,21 +698,23 @@ function renderizarTodo() {
 }
 
 function renderizarKPIs() {
-    const items = getItemsFiltrados();
+    const items = getItemsFiltrados({ incluirBorradores: false });
     const esAdmin = sesionActual && sesionActual.role === 'admin';
     const supFiltro = esAdmin ? (document.getElementById('filtroSupervisor')?.value || '') : (sesionActual ? sesionActual.supervisor : '');
 
     let realizadas = 0;
     let pendientes = 0;
     let atrasadas = 0;
+    let canceladas = 0;
     items.forEach(it => {
         const est = resolverEstadoLocal(it);
-        if (est === 'Realizada') realizadas++;
+        if (est === 'Cancelada') canceladas++;
+        else if (est === 'Realizada') realizadas++;
         else if (est === 'Atrasada') atrasadas++;
         else pendientes++;
     });
 
-    const total = items.length;
+    const total = items.length - canceladas;
     const pct = total > 0 ? Math.round((realizadas / total) * 100) : 0;
 
     // Reportes reales y hallazgos desde resumenEquipoMes
@@ -738,14 +813,21 @@ function renderizarCalendario() {
 
         const iso = `${anioActivo}-${String(mesActivo).padStart(2, '0')}-${String(diaNum).padStart(2, '0')}`;
         const eventos = porFecha[iso] || [];
+        const eventosActivos = eventos.filter(e => resolverEstadoLocal(e) !== 'Cancelada');
         const tieneEventos = eventos.length > 0;
 
         let countCls = 'st-plan';
         if (tieneEventos) {
-            const hayAtrasada = eventos.some(e => resolverEstadoLocal(e) === 'Atrasada');
-            const todasHechas = eventos.every(e => resolverEstadoLocal(e) === 'Realizada');
-            if (hayAtrasada) countCls = 'st-late';
-            else if (todasHechas) countCls = 'st-ok';
+            if (eventosActivos.length === 0) {
+                countCls = 'st-cancel';
+            } else {
+                const hayAtrasada = eventosActivos.some(e => resolverEstadoLocal(e) === 'Atrasada');
+                const hayBorrador = eventosActivos.some(e => e.esBorrador);
+                const todasHechas = eventosActivos.every(e => resolverEstadoLocal(e) === 'Realizada');
+                if (hayAtrasada) countCls = 'st-late';
+                else if (hayBorrador) countCls = 'st-draft';
+                else if (todasHechas) countCls = 'st-ok';
+            }
         }
 
         const btn = document.createElement('button');
@@ -756,21 +838,24 @@ function renderizarCalendario() {
             (tieneEventos ? ' has-events' : '');
         btn.onclick = () => seleccionarDiaCalendario(iso);
 
+        const listaPreview = eventosActivos.length > 0 ? eventosActivos : eventos;
         let previewsHtml = '';
         if (tieneEventos) {
-            const topDos = eventos.slice(0, 2).map(ev => {
+            const topDos = listaPreview.slice(0, 2).map(ev => {
                 const proy = escapeHtml(ev.proyecto || '');
                 const hora = escapeHtml(ev.horaInicio || '');
-                return `<div class="cal-preview-line"><strong>${hora}</strong> ${proy}</div>`;
+                const clsLine = ev.esBorrador ? ' cal-preview-draft' : (resolverEstadoLocal(ev) === 'Cancelada' ? ' cal-preview-cancel' : '');
+                return `<div class="cal-preview-line${clsLine}"><strong>${hora}</strong> ${proy}</div>`;
             }).join('');
-            const extra = eventos.length > 2 ? `<div class="cal-more">+${eventos.length - 2} más</div>` : '';
+            const extra = listaPreview.length > 2 ? `<div class="cal-more">+${listaPreview.length - 2} más</div>` : '';
             previewsHtml = `<div class="cal-previews">${topDos}${extra}</div>`;
         }
 
+        const conteoMostrar = eventosActivos.length > 0 ? eventosActivos.length : eventos.length;
         btn.innerHTML = `
             <div class="cal-cell-top">
                 <span class="cal-day-num">${diaNum}</span>
-                ${tieneEventos ? `<span class="cal-count ${countCls}" title="${eventos.length} supervisión(es)">${eventos.length}</span>` : ''}
+                ${tieneEventos ? `<span class="cal-count ${countCls}" title="${conteoMostrar} supervisión(es)">${conteoMostrar}</span>` : ''}
             </div>
             ${previewsHtml}
         `;
@@ -859,10 +944,69 @@ function renderizarDetalleDia() {
 
     lista.innerHTML = eventos.map(item => {
         const idEsc = escapeHtml(item.id);
+        const est = resolverEstadoLocal(item);
         const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
         const rangoHora = `${formatearHora12(item.horaInicio)} – ${formatearHora12(item.horaFin)}`;
+        const cardCls = est === 'Borrador'
+            ? 'agenda-item is-draft'
+            : (est === 'Cancelada' ? 'agenda-item is-cancelled' : (est === 'Realizada' ? 'agenda-item is-done' : 'agenda-item'));
+
+        let accionesHtml = '';
+        if (est === 'Borrador') {
+            accionesHtml = `
+                <div class="agenda-actions">
+                    <span class="small text-muted fw-semibold"><i class="fas fa-info-circle me-1"></i>Pendiente de envío</span>
+                    <div class="d-inline-flex gap-1">
+                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar borrador">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="quitarBorradorProgramacion('${idEsc}')" title="Quitar de la lista">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        } else if (est === 'Realizada') {
+            accionesHtml = `
+                <div class="agenda-actions agenda-actions-done">
+                    <span class="small text-success fw-semibold"><i class="fas fa-check-double me-1"></i>Supervisión completada${item.fechaRealizacion ? ' · ' + escapeHtml(item.fechaRealizacion) : ''}</span>
+                </div>
+            `;
+        } else if (est === 'Cancelada') {
+            accionesHtml = esAdmin ? `
+                <div class="agenda-actions">
+                    <span class="small text-muted">Cancelada${item.canceladoPor ? ' por ' + escapeHtml(item.canceladoPor) : ''}</span>
+                    <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar registro">
+                        <i class="fas fa-trash-alt"></i>
+                    </button>
+                </div>
+            ` : '';
+        } else {
+            const adminBtns = esAdmin ? `
+                <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
+                    <i class="fas fa-pen"></i>
+                </button>
+                <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
+                    <i class="fas fa-trash-alt"></i>
+                </button>
+            ` : '';
+            accionesHtml = `
+                <div class="agenda-actions">
+                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                        <i class="fas fa-play me-1"></i>Iniciar
+                    </button>
+                    <div class="d-inline-flex align-items-center gap-1">
+                        <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar supervisión indicando motivo">
+                            <i class="fas fa-ban me-1"></i>Cancelar
+                        </button>
+                        ${adminBtns}
+                    </div>
+                </div>
+            `;
+        }
+
         return `
-            <div class="agenda-item">
+            <div class="${cardCls}">
                 <div class="agenda-item-top">
                     <span class="agenda-time"><i class="far fa-clock me-1"></i>${escapeHtml(rangoHora)}</span>
                     ${renderEstadoHtml(item)}
@@ -871,20 +1015,8 @@ function renderizarDetalleDia() {
                 <div class="agenda-sub">${escapeHtml(ubicTexto)}</div>
                 ${esAdmin ? `<div class="agenda-sub"><i class="far fa-user me-1"></i>${escapeHtml(item.colaborador)}</div>` : ''}
                 ${item.notas ? `<div class="agenda-sub"><i class="far fa-sticky-note me-1"></i>${escapeHtml(item.notas)}</div>` : ''}
-                ${item.fechaRealizacion ? `<div class="agenda-sub">Completada el ${escapeHtml(item.fechaRealizacion)}</div>` : ''}
-                <div class="agenda-actions">
-                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                        <i class="fas fa-play me-1"></i>Iniciar
-                    </button>
-                    <div class="d-inline-flex gap-1">
-                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
-                            <i class="fas fa-pen"></i>
-                        </button>
-                        <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
-                            <i class="fas fa-trash-alt"></i>
-                        </button>
-                    </div>
-                </div>
+                ${est === 'Cancelada' && item.motivoCancelacion ? `<div class="agenda-cancel-reason"><strong>Motivo:</strong> ${escapeHtml(item.motivoCancelacion)}</div>` : ''}
+                ${accionesHtml}
             </div>
         `;
     }).join('');
@@ -940,40 +1072,75 @@ function renderizarPlanSemanal() {
             ? `<div class="small text-muted">Sin supervisiones agendadas.</div>`
             : delDia.map(item => {
                 const idEsc = escapeHtml(item.id);
+                const est = resolverEstadoLocal(item);
                 const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General';
                 const rango = `${item.horaInicio} – ${item.horaFin}`;
+                const slotCls = est === 'Borrador'
+                    ? 'week-slot-card is-draft'
+                    : (est === 'Cancelada' ? 'week-slot-card is-cancelled' : 'week-slot-card');
+
+                let slotAcciones = '';
+                if (est === 'Borrador') {
+                    slotAcciones = `
+                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar borrador">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="quitarBorradorProgramacion('${idEsc}')" title="Quitar borrador">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    `;
+                } else if (est === 'Realizada') {
+                    slotAcciones = `<span class="small text-success fw-semibold"><i class="fas fa-check me-1"></i>Completada</span>`;
+                } else if (est === 'Cancelada') {
+                    slotAcciones = esAdmin ? `
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    ` : `<span class="small text-muted">—</span>`;
+                } else {
+                    const adminBtns = esAdmin ? `
+                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    ` : '';
+                    slotAcciones = `
+                        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                            <i class="fas fa-play me-1"></i>Iniciar
+                        </button>
+                        <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar">
+                            <i class="fas fa-ban"></i>
+                        </button>
+                        ${adminBtns}
+                    `;
+                }
+
                 return `
-                    <div class="week-slot-card">
+                    <div class="${slotCls}">
                         <div class="agenda-time">${escapeHtml(rango)}</div>
                         <div>
                             <div class="agenda-title">${escapeHtml(item.proyecto)} <span class="fw-normal text-muted">· ${escapeHtml(ubicTexto)}</span></div>
                             <div class="agenda-sub">
                                 ${esAdmin ? `${escapeHtml(item.colaborador)}${item.notas ? ' · ' : ''}` : ''}${escapeHtml(item.notas || '')}
                             </div>
+                            ${est === 'Cancelada' && item.motivoCancelacion ? `<div class="agenda-cancel-reason mt-1"><strong>Motivo:</strong> ${escapeHtml(item.motivoCancelacion)}</div>` : ''}
                         </div>
                         <div>${renderEstadoHtml(item)}</div>
-                        <div class="d-inline-flex align-items-center gap-1">
-                            <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                                <i class="fas fa-play me-1"></i>Iniciar
-                            </button>
-                            <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
-                                <i class="fas fa-pen"></i>
-                            </button>
-                            <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
-                                <i class="fas fa-trash-alt"></i>
-                            </button>
-                        </div>
+                        <div class="d-inline-flex align-items-center gap-1">${slotAcciones}</div>
                     </div>
                 `;
             }).join('');
 
         const esPasadoSem = diaIso < hoyIso;
+        const activasDia = delDia.filter(d => resolverEstadoLocal(d) !== 'Cancelada').length;
         html += `
             <div class="week-day-row ${diaIso === hoyIso ? 'is-today' : ''}">
                 <div class="week-day-head">
                     <div>
                         <span class="week-day-label">${escapeHtml(fInfo.diaSemana)} · ${escapeHtml(formatearFechaCorta(diaIso))}</span>
-                        <span class="week-day-count">${delDia.length} ${delDia.length === 1 ? 'supervisión' : 'supervisiones'}</span>
+                        <span class="week-day-count">${activasDia} ${activasDia === 1 ? 'supervisión' : 'supervisiones'}</span>
                     </div>
                     ${esPasadoSem ? '' : `
                         <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(diaIso)}')">
@@ -1237,8 +1404,10 @@ function detectarChoqueHorarioLocal() {
     }
 
     if (fecha && colaborador && iniMin >= 0 && finMin > iniMin) {
-        const choque = programacionMes.find(it => {
+        const universo = [...programacionMes, ...borradoresAgenda];
+        const choque = universo.find(it => {
             if (idEdit && it.id === idEdit) return false;
+            if (it.cancelada || it.estado === 'Cancelada') return false;
             if (it.fechaProgramada !== fecha) return false;
             if (String(it.colaborador || '').toLowerCase() !== colaborador.toLowerCase()) return false;
             const rIni = parseMinutosHora(it.horaInicio);
@@ -1248,7 +1417,8 @@ function detectarChoqueHorarioLocal() {
         });
 
         if (choque) {
-            txt.textContent = `Choque de horario: ${colaborador} ya tiene programado ${choque.proyecto} de ${choque.horaInicio} a ${choque.horaFin} ese día.`;
+            const etiquetaOrigen = choque.esBorrador ? ' (en borrador pendiente de envío)' : '';
+            txt.textContent = `Choque de horario: ${colaborador} ya tiene programado ${choque.proyecto} de ${choque.horaInicio} a ${choque.horaFin} ese día${etiquetaOrigen}.`;
             alerta.style.display = 'flex';
             if (btnGuardar) btnGuardar.disabled = true;
             return txt.textContent;
@@ -1271,7 +1441,8 @@ function sugerirHoraLibreParaFecha(fecha, colaborador) {
         }
     }
 
-    const delDia = programacionMes.filter(it =>
+    const delDia = [...programacionMes, ...borradoresAgenda].filter(it =>
+        !it.cancelada && it.estado !== 'Cancelada' &&
         it.fechaProgramada === fecha &&
         String(it.colaborador || '').toLowerCase() === String(colaborador || '').toLowerCase()
     ).sort((a, b) => String(a.horaInicio).localeCompare(String(b.horaInicio)));
@@ -1302,8 +1473,24 @@ function actualizarRestriccionesFechaHoraModal() {
 function abrirModalProgramacion(id = '', fechaDefault = '') {
     if (!sesionActual) return;
     const esAdmin = sesionActual.role === 'admin';
-    const item = id ? programacionMes.find(p => p.id === id) : null;
+    const borradorItem = id ? borradoresAgenda.find(p => p.id === id) : null;
+    const guardadoItem = (id && !borradorItem) ? programacionMes.find(p => p.id === id) : null;
+    const item = borradorItem || guardadoItem || null;
+
+    if (guardadoItem) {
+        const estGuardado = resolverEstadoLocal(guardadoItem);
+        if (estGuardado === 'Realizada' || estGuardado === 'Cancelada') {
+            Swal.fire('No editable', 'No se puede editar una supervisión que ya fue realizada o cancelada.', 'info');
+            return;
+        }
+        if (!esAdmin) {
+            Swal.fire('Solo administrador', 'Una vez enviada la programación, solo el administrador puede editarla. Puedes cancelarla indicando el motivo.', 'info');
+            return;
+        }
+    }
+
     const titulo = document.getElementById('mpTitulo');
+    const btnGuardar = document.getElementById('btnGuardarProg');
     const hoyIso = obtenerFechaHoyISO();
 
     if (!item && fechaDefault && fechaDefault < hoyIso) {
@@ -1353,9 +1540,16 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     actualizarSubUbicacionesModal(item ? (item.subUbicacion || '') : '');
     document.getElementById('mpNotas').value = item ? (item.notas || '') : '';
 
-    titulo.innerHTML = item
-        ? '<i class="fas fa-edit me-2 text-primary"></i>Editar Supervisión Programada'
-        : '<i class="fas fa-calendar-plus me-2 text-primary"></i>Programar Supervisión';
+    if (borradorItem) {
+        titulo.innerHTML = '<i class="fas fa-edit me-2 text-primary"></i>Editar Borrador de Agenda';
+        if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-check me-1"></i>Actualizar borrador';
+    } else if (guardadoItem) {
+        titulo.innerHTML = '<i class="fas fa-edit me-2 text-primary"></i>Editar Supervisión Programada';
+        if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-save me-1"></i>Guardar cambios';
+    } else {
+        titulo.innerHTML = '<i class="fas fa-calendar-plus me-2 text-primary"></i>Programar Supervisión';
+        if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-plus me-1"></i>Agregar a la agenda';
+    }
 
     detectarChoqueHorarioLocal();
     modalProgramacion.show();
@@ -1393,6 +1587,62 @@ async function guardarProgramacion(ev) {
     }
     if (!selSub.disabled && !subUbicacion) {
         Swal.fire('Sub Ubicación requerida', 'Selecciona la sub ubicación correspondiente.', 'warning');
+        return;
+    }
+
+    const esNuevoOBorrador = !id || id.startsWith('DRAFT-');
+
+    if (esNuevoOBorrador) {
+        const draftObj = {
+            id: id || ('DRAFT-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100)),
+            esBorrador: true,
+            fechaProgramada,
+            horaInicio,
+            horaFin,
+            colaborador,
+            proyecto,
+            ubicacion,
+            subUbicacion,
+            notas,
+            realizada: false,
+            cancelada: false,
+            estado: 'Borrador'
+        };
+
+        const idxDraft = borradoresAgenda.findIndex(b => b.id === draftObj.id);
+        if (idxDraft >= 0) borradoresAgenda[idxDraft] = draftObj;
+        else borradoresAgenda.push(draftObj);
+        guardarBorradoresEnStorage();
+
+        modalProgramacion.hide();
+        fechaSeleccionada = fechaProgramada;
+        lunesSemanaActiva = obtenerLunesDeFecha(fechaProgramada);
+
+        const mFecha = fechaProgramada.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const nuevoMes = mFecha ? parseInt(mFecha[2], 10) : mesActivo;
+        const nuevoAnio = mFecha ? parseInt(mFecha[1], 10) : anioActivo;
+        if (nuevoMes !== mesActivo || nuevoAnio !== anioActivo) {
+            mesActivo = nuevoMes;
+            anioActivo = nuevoAnio;
+            document.getElementById('filtroMes').value = String(mesActivo);
+            document.getElementById('filtroAnio').value = String(anioActivo);
+            cargarAgendaMes();
+        } else {
+            renderizarTodo();
+        }
+
+        Swal.fire({
+            icon: 'success',
+            title: idxDraft >= 0 ? 'Borrador actualizado' : 'Agregada a tu agenda pendiente',
+            text: 'Presiona "Enviar agenda" cuando termines de programar tus visitas.',
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
+        });
+        return;
+    }
+
+    // Edición directa de una programación ya guardada (solo administrador)
+    if (sesionActual.role !== 'admin') {
+        Swal.fire('Solo administrador', 'Solo el administrador puede editar supervisiones ya enviadas.', 'warning');
         return;
     }
 
@@ -1447,12 +1697,12 @@ async function guardarProgramacion(ev) {
             subUbicacion,
             notas,
             realizada: false,
+            cancelada: false,
             fechaRealizacion: '',
             estado: resolverEstadoLocal({ fechaProgramada, realizada: false })
         };
 
         if (cambioDeMes) {
-            // Si movió una cita existente a otro mes, quitarla del mes anterior en cache
             if (id) {
                 programacionMes = programacionMes.filter(p => p.id !== id);
                 recalcularResumenLocal();
@@ -1465,17 +1715,8 @@ async function guardarProgramacion(ev) {
             cargarAgendaMes();
         } else {
             const idx = programacionMes.findIndex(p => p.id === savedItem.id);
-            if (idx >= 0) {
-                // Preservar estado realizada si ya estaba completada
-                if (programacionMes[idx].realizada) {
-                    savedItem.realizada = true;
-                    savedItem.fechaRealizacion = programacionMes[idx].fechaRealizacion;
-                    savedItem.estado = 'Realizada';
-                }
-                programacionMes[idx] = savedItem;
-            } else {
-                programacionMes.push(savedItem);
-            }
+            if (idx >= 0) programacionMes[idx] = savedItem;
+            else programacionMes.push(savedItem);
             recalcularResumenLocal();
             guardarSnapshotLocalEnCache();
             renderizarTodo();
@@ -1483,7 +1724,7 @@ async function guardarProgramacion(ev) {
 
         Swal.fire({
             icon: 'success',
-            title: id ? 'Programación actualizada' : 'Supervisión programada',
+            title: 'Programación actualizada',
             toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
         });
     } catch (e) {
@@ -1497,9 +1738,182 @@ async function guardarProgramacion(ev) {
     }
 }
 
-async function eliminarProgramacionConfirm(id) {
+function quitarBorradorProgramacion(id) {
+    borradoresAgenda = borradoresAgenda.filter(b => b.id !== id);
+    guardarBorradoresEnStorage();
+    renderizarTodo();
+}
+
+async function descartarBorradoresAgenda() {
+    if (borradoresAgenda.length === 0) return;
+    const res = await Swal.fire({
+        title: '¿Descartar agenda sin enviar?',
+        text: `Se eliminarán ${borradoresAgenda.length} supervisión(es) pendiente(s) de envío.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, descartar',
+        cancelButtonText: 'Mantener',
+        confirmButtonColor: '#dc2626'
+    });
+    if (!res.isConfirmed) return;
+    borradoresAgenda = [];
+    guardarBorradoresEnStorage();
+    renderizarTodo();
+}
+
+async function enviarBorradoresAgenda() {
+    if (!sesionActual || borradoresAgenda.length === 0) return;
+
+    const btn = document.getElementById('btnEnviarAgendaLote');
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Enviando...';
+    }
+    showLoading(`Enviando ${borradoresAgenda.length} supervisión(es)...`);
+
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'guardarProgramacionesLote',
+                sessionToken: sesionActual.token,
+                items: borradoresAgenda.map(b => ({
+                    fechaProgramada: b.fechaProgramada,
+                    horaInicio: b.horaInicio,
+                    horaFin: b.horaFin,
+                    colaborador: b.colaborador,
+                    proyecto: b.proyecto,
+                    ubicacion: b.ubicacion,
+                    subUbicacion: b.subUbicacion,
+                    notas: b.notas
+                }))
+            })
+        }).then(r => r.json());
+
+        hideLoading();
+        if (resp.status !== 'success') {
+            Swal.fire('No se pudo enviar la agenda', resp.message || 'Verifica los horarios e intenta nuevamente.', 'error');
+            return;
+        }
+
+        const creados = (resp.data && Array.isArray(resp.data.items)) ? resp.data.items : [];
+        const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
+        creados.forEach(item => {
+            if (String(item.fechaProgramada || '').startsWith(prefijoMes)) {
+                programacionMes.push(item);
+            }
+        });
+
+        borradoresAgenda = [];
+        guardarBorradoresEnStorage();
+        recalcularResumenLocal();
+        guardarSnapshotLocalEnCache();
+        renderizarTodo();
+
+        Swal.fire({
+            icon: 'success',
+            title: 'Agenda enviada correctamente',
+            text: `Se registraron ${creados.length} supervisión(es) en tu programación.`,
+            timer: 2400,
+            showConfirmButton: false
+        });
+    } catch (e) {
+        hideLoading();
+        console.error(e);
+        Swal.fire('Error', 'Error de conexión al enviar la agenda.', 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+async function cancelarProgramacionConfirm(id) {
     const item = programacionMes.find(p => p.id === id);
     if (!item || !sesionActual) return;
+    const est = resolverEstadoLocal(item);
+    if (est === 'Realizada' || est === 'Cancelada') return;
+
+    const { value: motivo, isConfirmed } = await Swal.fire({
+        title: 'Cancelar supervisión programada',
+        html: `
+            <div class="text-start small text-muted mb-2">
+                <strong>${escapeHtml(formatearFechaCorta(item.fechaProgramada))}</strong> (${escapeHtml(item.horaInicio)}–${escapeHtml(item.horaFin)}) · ${escapeHtml(item.proyecto)}
+            </div>
+        `,
+        input: 'textarea',
+        inputLabel: 'Motivo de la cancelación (obligatorio)',
+        inputPlaceholder: 'Ej. Programación por equivocación, reprogramación solicitada por cliente...',
+        inputAttributes: { maxlength: 300, rows: 3 },
+        showCancelButton: true,
+        confirmButtonText: 'Confirmar cancelación',
+        cancelButtonText: 'Volver',
+        confirmButtonColor: '#dc2626',
+        inputValidator: (val) => {
+            const limpio = String(val || '').trim();
+            if (limpio.length < 3) return 'Debes explicar brevemente el motivo de la cancelación.';
+            return null;
+        }
+    });
+    if (!isConfirmed || !motivo) return;
+
+    marcarRefrescoAgenda(true);
+    try {
+        const resp = await fetch(URL_SCRIPT_GOOGLE, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'cancelarProgramacion',
+                sessionToken: sesionActual.token,
+                id: id,
+                motivo: String(motivo).trim()
+            })
+        }).then(r => r.json());
+        marcarRefrescoAgenda(false);
+
+        if (resp.status !== 'success') {
+            Swal.fire('No se pudo cancelar', resp.message || 'Intenta nuevamente.', 'error');
+            return;
+        }
+
+        const idx = programacionMes.findIndex(p => p.id === id);
+        if (idx >= 0) {
+            programacionMes[idx] = {
+                ...programacionMes[idx],
+                cancelada: true,
+                estado: 'Cancelada',
+                motivoCancelacion: (resp.data && resp.data.motivoCancelacion) || String(motivo).trim(),
+                canceladoPor: (resp.data && resp.data.canceladoPor) || sesionActual.supervisor,
+                fechaCancelacion: (resp.data && resp.data.fechaCancelacion) || ''
+            };
+        }
+        recalcularResumenLocal();
+        guardarSnapshotLocalEnCache();
+        renderizarTodo();
+
+        Swal.fire({
+            icon: 'success',
+            title: 'Supervisión cancelada',
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+        });
+    } catch (e) {
+        marcarRefrescoAgenda(false);
+        Swal.fire('Error', 'No se pudo cancelar la supervisión.', 'error');
+    }
+}
+
+async function eliminarProgramacionConfirm(id) {
+    if (!sesionActual || sesionActual.role !== 'admin') {
+        Swal.fire('Solo administrador', 'Solo el administrador puede eliminar una supervisión programada. Puedes cancelarla indicando el motivo.', 'warning');
+        return;
+    }
+    const item = programacionMes.find(p => p.id === id);
+    if (!item) return;
+    if (resolverEstadoLocal(item) === 'Realizada') {
+        Swal.fire('No permitido', 'No se puede eliminar una supervisión que ya fue realizada.', 'info');
+        return;
+    }
 
     const res = await Swal.fire({
         title: '¿Eliminar supervisión programada?',
@@ -1548,6 +1962,8 @@ async function eliminarProgramacionConfirm(id) {
 function iniciarSupervisionProgramada(id) {
     const item = programacionMes.find(p => p.id === id);
     if (!item) return;
+    const est = resolverEstadoLocal(item);
+    if (est === 'Realizada' || est === 'Cancelada' || item.esBorrador) return;
 
     const params = new URLSearchParams();
     if (item.proyecto) params.set('proyecto', item.proyecto);

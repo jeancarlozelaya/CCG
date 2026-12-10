@@ -647,6 +647,8 @@ async function restoreProgress(progressData) {
             if (progressData.radios[name]) {
                 $(`[name="${name}"]`).val([progressData.radios[name]]);
                 if (progressData.radios[name] === 'NC') $(`#comentario-${name}`).show();
+                else $(`#comentario-${name}`).hide();
+                actualizarEstadoFotoPregunta(name, progressData.radios[name]);
             }
         }
     }
@@ -675,6 +677,7 @@ async function restoreProgress(progressData) {
                             $(`[name="${name}"]`).val([answer]);
                             if (answer === 'NC') $(`#comentario-${name}`).show();
                             else $(`#comentario-${name}`).hide();
+                            actualizarEstadoFotoPregunta(name, answer);
                         }
                     });
                 }
@@ -735,11 +738,12 @@ function generateQuestionHTML(prefix, index, questionText) {
     const inputId = getInputIdDePreview(previewIdPregunta);
     if (!selectedFiles[previewIdPregunta]) selectedFiles[previewIdPregunta] = [];
     const bloqueFotosPregunta = `
-        <div class="seccion-fotos-pregunta mt-2" data-preview-id="${previewIdPregunta}">
+        <div class="seccion-fotos-pregunta mt-2" data-preview-id="${previewIdPregunta}" data-question-name="${name}">
             <div class="pb-evidencia-bloque pb-evidencia-compact pb-evidencia-header-only" data-preview-for="${previewIdPregunta}">
                 <div class="pb-evidencia-header">
                     <div class="pb-evidencia-header-info">
                         <span class="pb-evidencia-titulo"><i class="fas fa-camera"></i> Evidencia</span>
+                        <span class="pb-evidencia-estado is-opt" data-estado-for="${name}">Opcional</span>
                         <span class="pb-evidencia-contador foto-chip-count" data-count-for="${previewIdPregunta}">0</span>
                     </div>
                     <div class="pb-evidencia-header-actions">
@@ -772,6 +776,60 @@ function generateQuestionHTML(prefix, index, questionText) {
             ${bloqueFotosPregunta}
         </div>
     `;
+}
+
+function actualizarEstadoFotoPregunta(name, val) {
+    const $seccion = $(`.seccion-fotos-pregunta[data-question-name="${name}"]`);
+    if (!$seccion.length) return;
+    const $bloque = $seccion.find('.pb-evidencia-bloque');
+    const $estado = $seccion.find(`.pb-evidencia-estado[data-estado-for="${name}"]`);
+
+    if (val === 'NA') {
+        $seccion.addClass('oculto-na');
+        $bloque.removeClass('evidencia-obligatoria');
+    } else if (val === 'NC') {
+        $seccion.removeClass('oculto-na');
+        $bloque.addClass('evidencia-obligatoria');
+        $estado.removeClass('is-opt').addClass('is-req').text('Obligatoria');
+    } else {
+        $seccion.removeClass('oculto-na');
+        $bloque.removeClass('evidencia-obligatoria');
+        $estado.removeClass('is-req').addClass('is-opt').text('Opcional');
+    }
+}
+
+function validarFotosPreguntasNC(areaKey) {
+    if (appConfig.modoSinFotos) return { ok: true, faltantes: [] };
+    const preguntas = QUESTIONS_CONFIG[areaKey] || [];
+    const faltantes = [];
+    preguntas.forEach((q, idx) => {
+        const name = getQuestionName(areaKey, idx);
+        const val = $(`[name="${name}"]:checked`).val() || null;
+        if (val === 'NC') {
+            const pid = getPreviewIdPregunta(areaKey, idx);
+            const fotos = selectedFiles[pid] || [];
+            if (fotos.length === 0) {
+                faltantes.push({ index: idx, name, texto: q });
+            }
+        }
+    });
+    return { ok: faltantes.length === 0, faltantes };
+}
+
+function mostrarAlertaFotosNCFaltantes(faltantes, contextoLabel) {
+    const primera = faltantes[0];
+    const listaTexto = faltantes.slice(0, 3).map(f => `${f.index + 1}. ${f.texto}`).join('\n');
+    const sufijo = faltantes.length > 3 ? `\n... y ${faltantes.length - 3} pregunta(s) más.` : '';
+    Swal.fire({
+        icon: 'warning',
+        title: 'Fotografía Obligatoria en "No Cumple"',
+        text: `Debes tomar al menos una fotografía en cada pregunta marcada como "No Cumple" ${contextoLabel}:\n\n${listaTexto}${sufijo}`
+    }).then(() => {
+        if (primera) {
+            const el = document.querySelector(`.seccion-fotos-pregunta[data-question-name="${primera.name}"]`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    });
 }
 
 function generateSimplePageHTML(pageConfig) {
@@ -969,17 +1027,24 @@ function guardarItemMultiple(pageConfig) {
         respuestas.push(val); observaciones.push(obs);
     });
     if (!preguntasRespondidas) { Swal.fire('Campos Incompletos', `Debe responder todas las ${preguntasConfig.length} preguntas.`, 'warning'); return; }
-    if (!appConfig.modoSinFotos && !areaTieneAlgunaFoto(areaKey)) {
-        const msg = appConfig.fotosPorPregunta
-            ? `Debe tomar al menos una foto en alguna pregunta antes de guardar la ${nombreItem.toLowerCase()}.`
-            : `Debe tomar al menos una foto antes de guardar la ${nombreItem.toLowerCase()}.`;
-        Swal.fire('Foto Requerida', msg, 'warning'); return;
+    const valFotosNC = validarFotosPreguntasNC(areaKey);
+    if (!valFotosNC.ok) {
+        mostrarAlertaFotosNCFaltantes(valFotosNC.faltantes, `antes de guardar la ${nombreItem.toLowerCase()}`);
+        return;
     }
     if (!multipleData[areaKey]) multipleData[areaKey] = [];
-    let fotosItem = appConfig.fotosPorPregunta
-        ? recolectarFotosDeArea(areaKey, selectedFiles)
-        : [...(selectedFiles[getPreviewIdGeneral(areaKey)] || [])];
-    const itemData = { id: Date.now(), numero: nombre, respuestas, observaciones, fotos: fotosItem };
+    const fotosPorPregunta = {};
+    const fotosItem = [];
+    preguntasConfig.forEach((q, idx) => {
+        if (respuestas[idx] === 'NA') return;
+        const pid = getPreviewIdPregunta(areaKey, idx);
+        const lista = [...(selectedFiles[pid] || [])];
+        if (lista.length > 0) {
+            fotosPorPregunta[idx] = lista;
+            fotosItem.push(...lista);
+        }
+    });
+    const itemData = { id: Date.now(), numero: nombre, respuestas, observaciones, fotos: fotosItem, fotosPorPregunta };
     const editIndex = parseInt($(`#${areaKey}-edit-index`).val());
     if (editIndex > -1) multipleData[areaKey][editIndex] = itemData;
     else multipleData[areaKey].push(itemData);
@@ -995,7 +1060,7 @@ function limpiarRespuestasMultiple(pageConfig) {
     const preguntasConfig = QUESTIONS_CONFIG[areaKey];
     let hayRespuestas = false;
     for (let i = 0; i < preguntasConfig.length; i++) if ($(`[name="${areaKey}-p${i}"]:checked`).length > 0) { hayRespuestas = true; break; }
-    if (!hayRespuestas && nombre === '' && (selectedFiles[pageConfig.previewId] || []).length === 0) { Swal.fire('Sin cambios', 'No hay respuestas que limpiar.', 'info'); return; }
+    if (!hayRespuestas && nombre === '' && !areaTieneAlgunaFoto(areaKey)) { Swal.fire('Sin cambios', 'No hay respuestas que limpiar.', 'info'); return; }
     Swal.fire({
         title: '¿Limpiar respuestas?',
         text: `Esta acción eliminará todas las respuestas y fotos de la ${nombreItem.toLowerCase()} actual. ¿Estás seguro?`,
@@ -1014,6 +1079,7 @@ function limpiarFormularioMultiple(pageConfig) {
         $(`[name="${name}"]`).prop('checked', false);
         $(`#obs-${name}`).val('');
         $(`#comentario-${name}`).hide();
+        actualizarEstadoFotoPregunta(name, null);
     });
     const pidGeneral = getPreviewIdGeneral(areaKey);
     selectedFiles[pidGeneral] = [];
@@ -1050,20 +1116,32 @@ function cargarItemParaEdicion(pageConfig, index) {
             $(`[name="${name}"]`).val([answer]);
             if (answer === 'NC') $(`#comentario-${name}`).show();
             else $(`#comentario-${name}`).hide();
+        } else {
+            $(`[name="${name}"]`).prop('checked', false);
+            $(`#comentario-${name}`).hide();
         }
+        actualizarEstadoFotoPregunta(name, answer || null);
         $(`#obs-${name}`).val(data.observaciones[i] || '');
     });
     const preguntasConfig = QUESTIONS_CONFIG[areaKey];
     const pidGeneral = getPreviewIdGeneral(areaKey);
     selectedFiles[pidGeneral] = [];
     for (let i = 0; i < preguntasConfig.length; i++) selectedFiles[getPreviewIdPregunta(areaKey, i)] = [];
-    if (appConfig.fotosPorPregunta) {
+    if (data.fotosPorPregunta && typeof data.fotosPorPregunta === 'object') {
+        for (let i = 0; i < preguntasConfig.length; i++) {
+            const lista = data.fotosPorPregunta[i];
+            if (Array.isArray(lista) && lista.length > 0) {
+                selectedFiles[getPreviewIdPregunta(areaKey, i)] = [...lista];
+            }
+        }
+    } else if (Array.isArray(data.fotos) && data.fotos.length > 0) {
         let targetIdx = -1;
-        for (let i = 0; i < preguntasConfig.length; i++) if (data.respuestas[i] === 'C' || data.respuestas[i] === 'NC') { targetIdx = i; break; }
+        for (let i = 0; i < preguntasConfig.length; i++) if (data.respuestas[i] === 'NC') { targetIdx = i; break; }
+        if (targetIdx === -1) {
+            for (let i = 0; i < preguntasConfig.length; i++) if (data.respuestas[i] === 'C') { targetIdx = i; break; }
+        }
         if (targetIdx === -1) targetIdx = 0;
-        selectedFiles[getPreviewIdPregunta(areaKey, targetIdx)] = [...(data.fotos || [])];
-    } else {
-        selectedFiles[pidGeneral] = [...(data.fotos || [])];
+        selectedFiles[getPreviewIdPregunta(areaKey, targetIdx)] = [...data.fotos];
     }
     renderFotosPreview(pidGeneral);
     for (let i = 0; i < preguntasConfig.length; i++) renderFotosPreview(getPreviewIdPregunta(areaKey, i));
@@ -1159,9 +1237,10 @@ function validarPagina(paginaId) {
             let todasRespondidas = true;
             $(`#area-${areaKey} .pregunta-supervision`).each(function() { if ($(this).find('.btn-check:checked').length === 0) todasRespondidas = false; });
             if (!todasRespondidas) { Swal.fire('Campos Incompletos', `Debe responder todas las preguntas de "${titulo}" para continuar.`, 'warning'); return false; }
-            if (!appConfig.modoSinFotos && pageConfig.fotosRequeridas && !areaTieneAlgunaFoto(areaKey)) {
-                const msg = appConfig.fotosPorPregunta ? `Debe tomar al menos una foto en alguna pregunta de "${titulo}" para continuar.` : `Debe tomar al menos una foto para "${titulo}".`;
-                Swal.fire('Foto Requerida', msg, 'warning'); return false;
+            const valFotosNC = validarFotosPreguntasNC(areaKey);
+            if (!valFotosNC.ok) {
+                mostrarAlertaFotosNCFaltantes(valFotosNC.faltantes, `en "${titulo}"`);
+                return false;
             }
         }
         return true;
@@ -1172,9 +1251,10 @@ function validarPagina(paginaId) {
             let todasRespondidas = true;
             $(`#area-${areaKey} .pregunta-supervision`).each(function() { if ($(this).find('.btn-check:checked').length === 0) todasRespondidas = false; });
             if (!todasRespondidas) { Swal.fire('Campos Incompletos', `Debe responder todas las preguntas de "${titulo}" para continuar.`, 'warning'); return false; }
-            if (!appConfig.modoSinFotos && pageConfig.fotosRequeridas && !areaTieneAlgunaFoto(areaKey)) {
-                const msg = appConfig.fotosPorPregunta ? `Debe tomar al menos una foto en alguna pregunta de "${titulo}" para continuar.` : `Debe tomar al menos una foto para "${titulo}".`;
-                Swal.fire('Foto Requerida', msg, 'warning'); return false;
+            const valFotosNC = validarFotosPreguntasNC(areaKey);
+            if (!valFotosNC.ok) {
+                mostrarAlertaFotosNCFaltantes(valFotosNC.faltantes, `en "${titulo}"`);
+                return false;
             }
         }
         return true;
@@ -2174,6 +2254,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         const val = $(this).val();
         const $commentContainer = $(`#comentario-${name}`);
         if ($commentContainer.length) { if (val === 'NC') $commentContainer.slideDown(); else $commentContainer.slideUp(); }
+        actualizarEstadoFotoPregunta(name, val);
         saveSession();
         actualizarScoreEnVivo();
     });
@@ -2377,6 +2458,8 @@ async function loadSession() {
                 if (data.radios[name]) {
                     $(`[name="${name}"]`).val([data.radios[name]]);
                     if (data.radios[name] === 'NC') $(`#comentario-${name}`).show();
+                    else $(`#comentario-${name}`).hide();
+                    actualizarEstadoFotoPregunta(name, data.radios[name]);
                 }
             }
         }
@@ -2408,6 +2491,7 @@ async function loadSession() {
                                 $(`[name="${name}"]`).val([answer]);
                                 if (answer === 'NC') $(`#comentario-${name}`).show();
                                 else $(`#comentario-${name}`).hide();
+                                actualizarEstadoFotoPregunta(name, answer);
                             }
                         });
                     }
@@ -3663,12 +3747,15 @@ function calcularResumenCalidadEnVivo(dataOpt = null) {
                     if (ans === 'C') cumple++;
                     else if (ans === 'NC') {
                         noCumple++;
+                        const fotoIds = (item.fotosPorPregunta && typeof item.fotosPorPregunta === 'object')
+                            ? (Array.isArray(item.fotosPorPregunta[idx]) ? item.fotosPorPregunta[idx] : [])
+                            : (Array.isArray(item.fotos) ? item.fotos : []);
                         hallazgos.push({
                             area: `${titulo} — ${item.numero}`,
                             areaKey,
                             pregunta: q,
                             observacion: obss[idx] || '',
-                            fotoIds: Array.isArray(item.fotos) ? item.fotos : []
+                            fotoIds
                         });
                     }
                 });
@@ -3687,10 +3774,9 @@ function calcularResumenCalidadEnVivo(dataOpt = null) {
                     noCumple++;
                     const fotosMap = dataOpt ? (dataOpt.fotos || {}) : selectedFiles;
                     const pidPreg = getPreviewIdPregunta(areaKey, idx);
-                    const pidGen = getPreviewIdGeneral(areaKey);
                     const fotoIds = (fotosMap[pidPreg] && fotosMap[pidPreg].length > 0)
                         ? fotosMap[pidPreg]
-                        : ((fotosMap[pidGen] && fotosMap[pidGen].length > 0) ? fotosMap[pidGen] : []);
+                        : [];
                     hallazgos.push({
                         area: titulo,
                         areaKey,

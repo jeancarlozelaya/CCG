@@ -397,9 +397,18 @@
             }
         }
 
+        function formatearHorasCierre(horas) {
+            if (horas === null || horas === undefined || isNaN(Number(horas))) return '—';
+            const h = Number(horas);
+            if (h < 24) return `${h.toFixed(1)} h`;
+            const dias = Math.floor(h / 24);
+            const resto = Math.round(h % 24);
+            return resto > 0 ? `${dias}d ${resto}h` : `${dias}d`;
+        }
+
         function resumirHallazgosLocal(lista) {
             let abiertos = 0, enProceso = 0, cerrados = 0, vencidos = 0;
-            let sumaHoras = 0, conteoHoras = 0;
+            let sumaHoras = 0, conteoHoras = 0, cerradosATiempo = 0, cerradosConLimite = 0;
             const conteoAreas = {};
 
             (lista || []).forEach(h => {
@@ -407,25 +416,38 @@
                 else if (h.estado === 'En Proceso') enProceso++;
                 else abiertos++;
                 if (h.vencido) vencidos++;
-                if (h.estado === 'Cerrado' && h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
-                    sumaHoras += Number(h.horasResolucion);
-                    conteoHoras++;
+                if (h.estado === 'Cerrado') {
+                    if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                        sumaHoras += Number(h.horasResolucion);
+                        conteoHoras++;
+                    }
+                    const lim = normalizarFechaClave(h.fechaLimite);
+                    const cie = normalizarFechaClave(h.fechaCierre);
+                    if (lim && cie) {
+                        cerradosConLimite++;
+                        if (cie <= lim) cerradosATiempo++;
+                    }
                 }
                 const area = h.area || 'General';
                 conteoAreas[area] = (conteoAreas[area] || 0) + 1;
             });
 
+            const total = (lista || []).length;
             const areasRecurrentes = Object.keys(conteoAreas)
                 .map(k => ({ area: k, cantidad: conteoAreas[k] }))
                 .sort((a, b) => b.cantidad - a.cantidad)
                 .slice(0, 6);
 
             return {
-                total: (lista || []).length,
+                total,
                 abiertos,
                 enProceso,
                 cerrados,
                 vencidos,
+                tasaCierrePct: total > 0 ? Number(((cerrados / total) * 100).toFixed(1)) : null,
+                cerradosATiempo,
+                cerradosConLimite,
+                cumplimientoSlaPct: cerradosConLimite > 0 ? Number(((cerradosATiempo / cerradosConLimite) * 100).toFixed(1)) : null,
                 promedioHorasCierre: conteoHoras > 0 ? Number((sumaHoras / conteoHoras).toFixed(1)) : null,
                 areasRecurrentes
             };
@@ -454,7 +476,17 @@
             const asegurar = (nombre) => {
                 const key = String(nombre || 'Sin asignar').trim() || 'Sin asignar';
                 if (!mapa[key]) {
-                    mapa[key] = { supervisor: key, total: 0, sumaPuntaje: 0, conteoPuntaje: 0, activos: 0, vencidos: 0, cerrados: 0 };
+                    mapa[key] = {
+                        supervisor: key,
+                        total: 0,
+                        sumaPuntaje: 0,
+                        conteoPuntaje: 0,
+                        activos: 0,
+                        vencidos: 0,
+                        cerrados: 0,
+                        sumaHorasCierre: 0,
+                        conteoHorasCierre: 0
+                    };
                 }
                 return mapa[key];
             };
@@ -470,8 +502,13 @@
             });
             (hallazgosFiltradosProy || []).forEach(h => {
                 const row = asegurar(h.supervisor);
-                if (h.estado === 'Cerrado') row.cerrados++;
-                else {
+                if (h.estado === 'Cerrado') {
+                    row.cerrados++;
+                    if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
+                        row.sumaHorasCierre += Number(h.horasResolucion);
+                        row.conteoHorasCierre++;
+                    }
+                } else {
                     row.activos++;
                     if (h.vencido) row.vencidos++;
                 }
@@ -493,6 +530,10 @@
                 const activosHtml = s.activos > 0
                     ? `<span class="fw-bold ${s.vencidos > 0 ? 'text-danger' : 'text-warning'} num-tabular">${s.activos}</span>${s.vencidos > 0 ? ` <small class="text-danger">(${s.vencidos} venc.)</small>` : ''}`
                     : '<span class="text-success fw-semibold num-tabular">0</span>';
+                const promCierre = s.conteoHorasCierre > 0 ? (s.sumaHorasCierre / s.conteoHorasCierre) : null;
+                const promCierreHtml = promCierre !== null
+                    ? `<span class="fw-semibold num-tabular">${formatearHorasCierre(promCierre)}</span>`
+                    : '<span class="text-muted small">—</span>';
                 const supEsc = escapeHtml(s.supervisor);
                 const supJs = escapeHtml(s.supervisor).replace(/'/g, '&#39;');
                 return `
@@ -502,6 +543,7 @@
                         <td class="text-center">${promHtml}</td>
                         <td class="text-center">${activosHtml}</td>
                         <td class="text-center text-success fw-semibold num-tabular">${s.cerrados}</td>
+                        <td class="text-center">${promCierreHtml}</td>
                         <td class="text-center">
                             <button type="button" class="btn-filtrar-sup" onclick="filtrarPorSupervisorDesdeResumen('${supJs}')">
                                 <i class="fas fa-filter me-1"></i>Ver
@@ -1243,14 +1285,13 @@
             }
 
             if (elSla) {
-                if (r.promedioHorasCierre !== null && r.promedioHorasCierre !== undefined) {
-                    elSla.textContent = `${Number(r.promedioHorasCierre).toFixed(1)} h`;
-                } else {
-                    elSla.textContent = '—';
-                }
+                elSla.textContent = formatearHorasCierre(r.promedioHorasCierre);
             }
             if (elSlaSub) {
-                elSlaSub.textContent = `${r.cerrados || 0} cerrado${(r.cerrados || 0) === 1 ? '' : 's'}`;
+                const tasaStr = (r.tasaCierrePct !== null && r.tasaCierrePct !== undefined)
+                    ? ` · ${r.tasaCierrePct}% cierre`
+                    : '';
+                elSlaSub.textContent = `${r.cerrados || 0} cerrado${(r.cerrados || 0) === 1 ? '' : 's'}${tasaStr}`;
             }
 
             if (elBadgeTab) {
@@ -1262,13 +1303,89 @@
                 }
             }
 
-            const elAreas = document.getElementById('hallazgosAreasRecurrentes');
-            if (elAreas) {
-                if (Array.isArray(r.areasRecurrentes) && r.areasRecurrentes.length > 0) {
-                    const top = r.areasRecurrentes.slice(0, 3).map(a => `${a.area} (${a.cantidad})`).join(' · ');
-                    elAreas.innerHTML = `<strong>Áreas más recurrentes:</strong> ${escapeHtml(top)}`;
+            // Indicadores detallados dentro de la pestaña Seguimiento de Hallazgos
+            const totalHal = r.total !== undefined ? r.total : (activos + (r.cerrados || 0));
+            const tasaCierre = (r.tasaCierrePct !== null && r.tasaCierrePct !== undefined)
+                ? Number(r.tasaCierrePct)
+                : (totalHal > 0 ? Number((((r.cerrados || 0) / totalHal) * 100).toFixed(1)) : null);
+            const slaPct = (r.cumplimientoSlaPct !== null && r.cumplimientoSlaPct !== undefined)
+                ? Number(r.cumplimientoSlaPct)
+                : null;
+
+            const mProm = document.getElementById('halMetPromCierre');
+            const mPromSub = document.getElementById('halMetPromCierreSub');
+            if (mProm) mProm.textContent = formatearHorasCierre(r.promedioHorasCierre);
+            if (mPromSub) {
+                mPromSub.textContent = (r.cerrados || 0) > 0
+                    ? `Basado en ${r.cerrados} hallazgo${r.cerrados === 1 ? '' : 's'} cerrado${r.cerrados === 1 ? '' : 's'}`
+                    : 'Sin hallazgos cerrados aún';
+            }
+
+            const mTasa = document.getElementById('halMetTasaCierre');
+            const mTasaSub = document.getElementById('halMetTasaCierreSub');
+            if (mTasa) {
+                mTasa.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                if (tasaCierre !== null) {
+                    mTasa.textContent = `${tasaCierre.toFixed(1)}%`;
+                    if (tasaCierre >= 80) mTasa.classList.add('kpi-ok');
+                    else if (tasaCierre >= 50) mTasa.classList.add('kpi-warn');
+                    else mTasa.classList.add('kpi-danger');
                 } else {
-                    elAreas.textContent = 'Consulta de estado y comprobantes Antes vs. Después de los hallazgos del proyecto.';
+                    mTasa.textContent = '—';
+                }
+            }
+            if (mTasaSub) mTasaSub.textContent = `${r.cerrados || 0} de ${totalHal} atendidos`;
+
+            const mSla = document.getElementById('halMetSlaPct');
+            const mSlaSub = document.getElementById('halMetSlaSub');
+            if (mSla) {
+                mSla.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                if (slaPct !== null) {
+                    mSla.textContent = `${slaPct.toFixed(1)}%`;
+                    if (slaPct >= 85) mSla.classList.add('kpi-ok');
+                    else if (slaPct >= 65) mSla.classList.add('kpi-warn');
+                    else mSla.classList.add('kpi-danger');
+                } else {
+                    mSla.textContent = '—';
+                }
+            }
+            if (mSlaSub) {
+                mSlaSub.textContent = (r.cerradosConLimite || 0) > 0
+                    ? `${r.cerradosATiempo || 0} de ${r.cerradosConLimite} a tiempo`
+                    : 'Sin cierres con fecha límite';
+            }
+
+            const mPend = document.getElementById('halMetPendientes');
+            const mPendSub = document.getElementById('halMetPendientesSub');
+            if (mPend) {
+                mPend.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                mPend.textContent = String(activos);
+                if (activos === 0) mPend.classList.add('kpi-ok');
+                else if ((r.vencidos || 0) > 0) mPend.classList.add('kpi-danger');
+                else mPend.classList.add('kpi-warn');
+            }
+            if (mPendSub) {
+                mPendSub.classList.toggle('kpi-sub-danger', (r.vencidos || 0) > 0);
+                mPendSub.textContent = activos > 0
+                    ? `${r.abiertos || 0} abiertos · ${r.enProceso || 0} en proceso${(r.vencidos || 0) > 0 ? ` · ${r.vencidos} venc.` : ''}`
+                    : 'Todos los hallazgos están cerrados';
+            }
+
+            const elAreas = document.getElementById('hallazgosAreasRecurrentes');
+            const elAreasBar = document.getElementById('halAreasBar');
+            if (elAreas) {
+                elAreas.textContent = 'Indicadores de atención, tiempos de cierre y comprobantes Antes vs. Después.';
+            }
+            if (elAreasBar) {
+                if (Array.isArray(r.areasRecurrentes) && r.areasRecurrentes.length > 0) {
+                    elAreasBar.innerHTML = `<span class="hal-areas-title">Áreas con más hallazgos:</span>` +
+                        r.areasRecurrentes.slice(0, 5).map(a =>
+                            `<span class="hal-area-chip">${escapeHtml(a.area)} <strong>${a.cantidad}</strong></span>`
+                        ).join('');
+                    elAreasBar.style.display = 'flex';
+                } else {
+                    elAreasBar.innerHTML = '';
+                    elAreasBar.style.display = 'none';
                 }
             }
         }

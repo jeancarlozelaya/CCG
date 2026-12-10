@@ -2,7 +2,7 @@
 // Compatible con GitHub Pages (/CCG/) y servidores en raíz (/)
 
 // ⚠️ Cambia esta versión cuando desees forzar limpieza de caché del shell
-const CACHE_NAME_INDEX = 'pibrisa-index-v2.7.9';
+const CACHE_NAME_INDEX = 'pibrisa-index-v2.8.0';
 const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v2';
 const RUNTIME_API_CACHE = 'pibrisa-api-v2';
 

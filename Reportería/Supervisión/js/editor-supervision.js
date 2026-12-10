@@ -7,6 +7,10 @@
 (function () {
     'use strict';
 
+    const AUTOSAVE_KEY = 'pibrisa_sup_editor_autosave_v1';
+    const CHECKPOINTS_KEY = 'pibrisa_sup_editor_checkpoints_v1';
+    const MAX_CHECKPOINTS = 15;
+
     // ==================== ESTADO ====================
     let sesionActual = null;
     let configDraft = null;
@@ -14,6 +18,7 @@
     let remoteExists = false;
     let remoteMeta = { version: 0, updatedBy: '', updatedAtMs: 0 };
     let hasUnsavedChanges = false;
+    let autosaveSavedAtMs = 0;
 
     let selectedProject = '';
     let selectedAreaKey = '';
@@ -27,6 +32,8 @@
 
     let modalPaginaBs = null;
     let modalFiltroBs = null;
+    let modalProgresoBs = null;
+    let overlayDelayTimer = null;
 
     // ==================== UTILIDADES ====================
     function escapeHtml(str) {
@@ -65,17 +72,36 @@
         return (p && (p.tipo || p.type)) || 'simple';
     }
 
-    function showOverlay(title, subtitle) {
+    function showOverlay(subtitle = '') {
+        if (overlayDelayTimer) {
+            clearTimeout(overlayDelayTimer);
+            overlayDelayTimer = null;
+        }
         const ov = document.getElementById('overlay');
         if (!ov) return;
-        const msg = document.getElementById('loadingMessage');
-        if (msg) {
-            msg.innerHTML = `<h4>${escapeHtml(title || 'Cargando...')}</h4><p>${escapeHtml(subtitle || '')}</p>`;
+        const h4 = document.querySelector('#loadingMessage h4');
+        const p = document.getElementById('loadingSubtext');
+        if (h4) h4.textContent = 'Por favor espera un momento...';
+        if (p) {
+            p.textContent = subtitle || '';
+            p.style.display = subtitle ? 'block' : 'none';
         }
         ov.style.display = 'flex';
     }
 
+    function showOverlayDelayed(subtitle = '', delayMs = 400) {
+        if (overlayDelayTimer) clearTimeout(overlayDelayTimer);
+        overlayDelayTimer = setTimeout(() => {
+            overlayDelayTimer = null;
+            showOverlay(subtitle);
+        }, delayMs);
+    }
+
     function hideOverlay() {
+        if (overlayDelayTimer) {
+            clearTimeout(overlayDelayTimer);
+            overlayDelayTimer = null;
+        }
         const ov = document.getElementById('overlay');
         if (ov) ov.style.display = 'none';
     }
@@ -138,10 +164,252 @@
         return [];
     }
 
+    // ==================== AUTOGUARDADO Y PUNTOS DE PROGRESO ====================
+    function calcularStatsConfig(cfg) {
+        const safe = cfg || {};
+        const proyKeys = Object.keys(safe.proyectos || {});
+        let ubicaciones = 0;
+        proyKeys.forEach(p => {
+            if (Array.isArray(safe.proyectos[p])) ubicaciones += safe.proyectos[p].length;
+        });
+        const paginas = Array.isArray(safe.pages)
+            ? safe.pages.filter(p => p && p.id !== 'pagina-1' && p.id !== 'pagina-final').length
+            : 0;
+        let preguntas = 0;
+        Object.values(safe.questions || {}).forEach(arr => {
+            if (Array.isArray(arr)) preguntas += arr.length;
+        });
+        let filtros = 0;
+        Object.keys(safe.filtros || {}).forEach(p => {
+            const val = safe.filtros[p];
+            if (Array.isArray(val)) filtros += val.length;
+            else if (val && typeof val === 'object' && Array.isArray(val.paginas)) filtros += 1;
+        });
+        return { proyectos: proyKeys.length, ubicaciones, paginas, preguntas, filtros };
+    }
+
+    function guardarBorradorAutomatico() {
+        if (!configDraft) return;
+        try {
+            const now = Date.now();
+            const payload = {
+                savedAtMs: now,
+                remoteVersionBase: remoteMeta.version || 0,
+                config: window.SUPERVISION_CATALOGOS.normalizarConfig(configDraft)
+            };
+            localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
+            autosaveSavedAtMs = now;
+        } catch (e) {
+            console.warn('No se pudo guardar el borrador automático local:', e);
+        }
+    }
+
+    function leerBorradorAutomatico() {
+        try {
+            const raw = localStorage.getItem(AUTOSAVE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.config || typeof parsed.config !== 'object') return null;
+            return {
+                savedAtMs: Number(parsed.savedAtMs) || 0,
+                remoteVersionBase: Number(parsed.remoteVersionBase) || 0,
+                config: window.SUPERVISION_CATALOGOS.normalizarConfig(parsed.config)
+            };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function limpiarBorradorAutomatico() {
+        autosaveSavedAtMs = 0;
+        try { localStorage.removeItem(AUTOSAVE_KEY); } catch (e) {}
+    }
+
+    function leerCheckpointsProgreso() {
+        try {
+            const raw = localStorage.getItem(CHECKPOINTS_KEY);
+            if (!raw) return [];
+            const arr = JSON.parse(raw);
+            return Array.isArray(arr) ? arr.filter(c => c && c.id && c.config) : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function guardarCheckpointsProgreso(lista) {
+        try {
+            localStorage.setItem(CHECKPOINTS_KEY, JSON.stringify((lista || []).slice(0, MAX_CHECKPOINTS)));
+        } catch (e) {
+            console.warn('No se pudieron guardar los puntos de progreso locales:', e);
+        }
+        actualizarBadgeProgreso();
+    }
+
+    function actualizarBadgeProgreso() {
+        const badge = document.getElementById('badgeProgresoCount');
+        if (!badge) return;
+        const count = leerCheckpointsProgreso().length;
+        badge.textContent = String(count);
+        badge.style.display = count > 0 ? 'inline-flex' : 'none';
+    }
+
+    async function guardarProgresoManual() {
+        if (!configDraft) return;
+        const ahora = new Date();
+        const defaultName = `Progreso ${String(ahora.getDate()).padStart(2, '0')}/${String(ahora.getMonth() + 1).padStart(2, '0')} ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
+
+        const res = await Swal.fire({
+            title: 'Guardar progreso local',
+            input: 'text',
+            inputLabel: 'Nombre o nota para identificar este punto de progreso',
+            inputValue: defaultName,
+            inputPlaceholder: 'Ej: Cambios de preguntas oficinas',
+            showCancelButton: true,
+            confirmButtonText: 'Guardar progreso',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#2563eb',
+            inputValidator: (v) => (!v || !v.trim()) ? 'Escribe un nombre para identificar tu progreso.' : null
+        });
+        if (!res.isConfirmed || !res.value) return;
+
+        const normalizada = window.SUPERVISION_CATALOGOS.normalizarConfig(configDraft);
+        const lista = leerCheckpointsProgreso();
+        const nuevo = {
+            id: `cp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            nombre: res.value.trim().slice(0, 80),
+            savedAtMs: Date.now(),
+            stats: calcularStatsConfig(normalizada),
+            config: normalizada
+        };
+        lista.unshift(nuevo);
+        guardarCheckpointsProgreso(lista);
+        renderListaProgreso();
+        toast('success', 'Progreso guardado en este dispositivo');
+    }
+
+    function renderListaProgreso() {
+        const cont = document.getElementById('listaCheckpointsProgreso');
+        const subBanner = document.getElementById('autosaveBannerSub');
+        if (subBanner) {
+            if (hasUnsavedChanges && autosaveSavedAtMs) {
+                subBanner.textContent = `Tienes un borrador automático sin publicar guardado el ${formatFechaCorta(autosaveSavedAtMs)}.`;
+            } else {
+                subBanner.textContent = 'Cada cambio que realices se guarda automáticamente en este dispositivo aunque no lo publiques en Firebase.';
+            }
+        }
+        if (!cont) return;
+
+        const lista = leerCheckpointsProgreso();
+        if (!lista.length) {
+            cont.innerHTML = `<div class="empty-state"><i class="fas fa-bookmark"></i>Aún no has guardado puntos de progreso manuales.<br><small>Usa "Guardar progreso" para crear copias a las que puedas volver en cualquier momento.</small></div>`;
+            return;
+        }
+
+        cont.innerHTML = lista.map(cp => {
+            const st = cp.stats || calcularStatsConfig(cp.config);
+            const fecha = formatFechaCorta(cp.savedAtMs);
+            return `
+                <div class="item-row">
+                    <div class="item-main">
+                        <div class="item-title">${escapeHtml(cp.nombre)}</div>
+                        <div class="item-meta">
+                            ${fecha ? `<span class="tag-pill tag-slate"><i class="far fa-clock me-1"></i>${escapeHtml(fecha)}</span>` : ''}
+                            <span class="tag-pill tag-blue">${st.proyectos} proy.</span>
+                            <span class="tag-pill tag-purple">${st.paginas} pág.</span>
+                            <span class="tag-pill tag-green">${st.preguntas} preg.</span>
+                            <span class="tag-pill tag-amber">${st.filtros} filtros</span>
+                        </div>
+                    </div>
+                    <div class="item-actions">
+                        <button type="button" class="btn btn-sm btn-primary fw-semibold" data-restore-checkpoint="${escapeHtml(cp.id)}">
+                            <i class="fas fa-rotate-left me-1"></i>Restaurar
+                        </button>
+                        <button type="button" class="btn-icon" data-download-checkpoint="${escapeHtml(cp.id)}" title="Descargar JSON">
+                            <i class="fas fa-download"></i>
+                        </button>
+                        <button type="button" class="btn-icon danger" data-delete-checkpoint="${escapeHtml(cp.id)}" title="Eliminar">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function abrirModalProgreso() {
+        renderListaProgreso();
+        if (modalProgresoBs) modalProgresoBs.show();
+    }
+
+    async function restaurarCheckpointPorId(id) {
+        const lista = leerCheckpointsProgreso();
+        const cp = lista.find(item => item.id === id);
+        if (!cp) return;
+
+        const conf = await Swal.fire({
+            icon: 'question',
+            title: '¿Restaurar este progreso?',
+            html: `Se cargará <strong>${escapeHtml(cp.nombre)}</strong> en el editor.<br><small class="text-muted">Podrás revisarlo y publicarlo en Firebase cuando estés listo.</small>`,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, restaurar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#2563eb'
+        });
+        if (!conf.isConfirmed) return;
+
+        configDraft = window.SUPERVISION_CATALOGOS.normalizarConfig(deepClone(cp.config));
+        marcarCambios(true);
+        renderTodo();
+        if (modalProgresoBs) modalProgresoBs.hide();
+        toast('success', `Progreso "${cp.nombre}" restaurado`);
+    }
+
+    function descargarCheckpointPorId(id) {
+        const lista = leerCheckpointsProgreso();
+        const cp = lista.find(item => item.id === id);
+        if (!cp) return;
+        const normalizada = window.SUPERVISION_CATALOGOS.normalizarConfig(cp.config);
+        const blob = new Blob([JSON.stringify(normalizada, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `progreso-${slugify(cp.nombre) || 'respaldo'}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('success', 'Respaldo JSON descargado');
+    }
+
+    async function eliminarCheckpointPorId(id) {
+        const lista = leerCheckpointsProgreso();
+        const cp = lista.find(item => item.id === id);
+        if (!cp) return;
+        const conf = await Swal.fire({
+            icon: 'warning',
+            title: '¿Eliminar este punto de progreso?',
+            text: cp.nombre,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, eliminar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc2626'
+        });
+        if (!conf.isConfirmed) return;
+        guardarCheckpointsProgreso(lista.filter(item => item.id !== id));
+        renderListaProgreso();
+        toast('info', 'Punto de progreso eliminado');
+    }
+
     function marcarCambios(dirty = true) {
         hasUnsavedChanges = dirty;
+        if (dirty) {
+            guardarBorradorAutomatico();
+        } else {
+            limpiarBorradorAutomatico();
+        }
         actualizarBarraPublicacion();
         actualizarResumenStats();
+        actualizarBadgeProgreso();
     }
 
     // ==================== BARRA DE PUBLICACIÓN Y STATS ====================
@@ -155,8 +423,11 @@
 
         if (hasUnsavedChanges) {
             bar.classList.add('has-changes');
-            titleEl.textContent = 'Tienes cambios sin publicar';
-            subEl.textContent = 'Presiona "Publicar cambios" para guardarlos en Firebase y aplicarlos en todas las páginas.';
+            titleEl.textContent = 'Cambios guardados localmente (sin publicar)';
+            const horaAuto = formatFechaCorta(autosaveSavedAtMs);
+            subEl.textContent = horaAuto
+                ? `Autoguardado en este dispositivo (${horaAuto}). Presiona "Publicar cambios" para sincronizar en Firebase.`
+                : 'Tu progreso se guarda automáticamente en este dispositivo. Presiona "Publicar cambios" para sincronizar en Firebase.';
             btnPub.innerHTML = '<i class="fas fa-cloud-upload-alt me-1"></i>Publicar cambios';
             btnDesc.disabled = false;
         } else if (!remoteExists) {
@@ -213,7 +484,7 @@
         if (!configDraft || !window.SUPERVISION_FB) return;
         const btnPub = document.getElementById('btnPublicarFirebase');
         if (btnPub) btnPub.disabled = true;
-        showOverlay('Publicando en Firebase...', 'Guardando configuración para todos los supervisores');
+        showOverlay('Guardando configuración en Firebase...');
 
         try {
             const actor = sesionActual?.displayName || sesionActual?.supervisor || sesionActual?.email || 'Administrador';
@@ -2028,17 +2299,8 @@
         });
     }
 
-    async function iniciarEditorConSesion(sesion) {
+    function activarWorkspaceInmediato(sesion) {
         sesionActual = sesion;
-        if (!sesion) {
-            mostrarGateLogin();
-            return;
-        }
-        if (sesion.role !== 'admin') {
-            mostrarGateDenegado(sesion);
-            return;
-        }
-
         const gate = document.getElementById('gateContainer');
         const app = document.getElementById('editorApp');
         if (gate) gate.style.display = 'none';
@@ -2049,7 +2311,30 @@
         if (lblNom) lblNom.textContent = sesion.displayName || sesion.supervisor || 'Administrador';
         if (lblMail) lblMail.textContent = sesion.email ? `(${sesion.email})` : '';
 
-        showOverlay('Cargando configuración...', 'Obteniendo catálogos desde Firebase');
+        // Pintado inmediato desde borrador autoguardado o caché local (0ms sin parpadeo)
+        const borradorLocal = leerBorradorAutomatico();
+        const baseCache = window.SUPERVISION_CATALOGOS.getConfigActual();
+        configSnapshotRemoto = deepClone(baseCache);
+
+        if (borradorLocal) {
+            configDraft = borradorLocal.config;
+            autosaveSavedAtMs = borradorLocal.savedAtMs || Date.now();
+            hasUnsavedChanges = true;
+        } else {
+            configDraft = deepClone(baseCache);
+            hasUnsavedChanges = false;
+        }
+
+        actualizarBarraPublicacion();
+        actualizarBadgeProgreso();
+        renderTodo();
+    }
+
+    async function sincronizarRemotoEnSegundoPlano({ mostrarOverlaySiTarda = false } = {}) {
+        if (!window.SUPERVISION_FB) return;
+        if (mostrarOverlaySiTarda) {
+            showOverlayDelayed('Sincronizando con Firebase...', 400);
+        }
         try {
             const res = await window.SUPERVISION_FB.obtenerConfigEditor();
             remoteExists = !!res.exists;
@@ -2058,44 +2343,46 @@
                 updatedBy: res.updatedBy || '',
                 updatedAtMs: res.updatedAtMs || 0
             };
-            configDraft = window.SUPERVISION_CATALOGOS.normalizarConfig(res.config || window.SUPERVISION_CATALOGOS.getDefaults());
-            configSnapshotRemoto = deepClone(configDraft);
-            marcarCambios(false);
-            renderTodo();
+            const remotoNorm = window.SUPERVISION_CATALOGOS.normalizarConfig(res.config || window.SUPERVISION_CATALOGOS.getDefaults());
+            configSnapshotRemoto = deepClone(remotoNorm);
+
+            // Solo reemplazar el borrador visible si el usuario no tiene cambios locales pendientes
+            if (!hasUnsavedChanges) {
+                configDraft = deepClone(remotoNorm);
+                renderTodo();
+            } else {
+                actualizarBarraPublicacion();
+                actualizarResumenStats();
+            }
         } catch (err) {
-            console.error('Error cargando configuración remota:', err);
-            configDraft = window.SUPERVISION_CATALOGOS.getConfigActual();
-            configSnapshotRemoto = deepClone(configDraft);
-            marcarCambios(false);
-            renderTodo();
-            toast('warning', 'Cargado desde caché local (verifica tu conexión)');
+            console.warn('No se pudo sincronizar configuración remota en segundo plano:', err);
         } finally {
-            hideOverlay();
+            if (mostrarOverlaySiTarda) hideOverlay();
         }
+    }
+
+    async function iniciarEditorConSesion(sesion, { desdeLoginManual = false } = {}) {
+        sesionActual = sesion;
+        if (!sesion) {
+            mostrarGateLogin();
+            return;
+        }
+        if (sesion.role !== 'admin') {
+            mostrarGateDenegado(sesion);
+            return;
+        }
+
+        activarWorkspaceInmediato(sesion);
+        await sincronizarRemotoEnSegundoPlano({ mostrarOverlaySiTarda: desdeLoginManual });
     }
 
     // ==================== EVENTOS ====================
     function bindEventos() {
-        document.getElementById('btnCerrarSesion')?.addEventListener('click', async () => {
-            if (hasUnsavedChanges) {
-                const c = await Swal.fire({
-                    icon: 'warning',
-                    title: 'Tienes cambios sin publicar',
-                    text: '¿Seguro que deseas cerrar sesión y perderlos?',
-                    showCancelButton: true,
-                    confirmButtonText: 'Cerrar sesión',
-                    cancelButtonText: 'Cancelar',
-                    confirmButtonColor: '#dc2626'
-                });
-                if (!c.isConfirmed) return;
-            }
-            await window.SUPERVISION_AUTH.cerrarSesionCompleta();
-            hasUnsavedChanges = false;
-            mostrarGateLogin();
-        });
-
-        // Publicación / respaldo
+        // Publicación / progreso / respaldo
         document.getElementById('btnPublicarFirebase')?.addEventListener('click', publicarCambiosFirebase);
+        document.getElementById('btnGuardarProgreso')?.addEventListener('click', guardarProgresoManual);
+        document.getElementById('btnGuardarProgresoDesdeModal')?.addEventListener('click', guardarProgresoManual);
+        document.getElementById('btnRestaurarProgreso')?.addEventListener('click', abrirModalProgreso);
         document.getElementById('btnDescartarCambios')?.addEventListener('click', descartarCambios);
         document.getElementById('btnExportarJson')?.addEventListener('click', exportarRespaldoJson);
         document.getElementById('btnImportarJson')?.addEventListener('click', () => {
@@ -2107,6 +2394,15 @@
             if (file) manejarImportarJson(file);
         });
         document.getElementById('btnRestaurarBase')?.addEventListener('click', restaurarValoresBase);
+
+        document.getElementById('listaCheckpointsProgreso')?.addEventListener('click', (e) => {
+            const btnRes = e.target.closest('[data-restore-checkpoint]');
+            if (btnRes) { restaurarCheckpointPorId(btnRes.getAttribute('data-restore-checkpoint')); return; }
+            const btnDl = e.target.closest('[data-download-checkpoint]');
+            if (btnDl) { descargarCheckpointPorId(btnDl.getAttribute('data-download-checkpoint')); return; }
+            const btnDel = e.target.closest('[data-delete-checkpoint]');
+            if (btnDel) { eliminarCheckpointPorId(btnDel.getAttribute('data-delete-checkpoint')); }
+        });
 
         // Tabs
         document.querySelectorAll('.editor-tab-btn').forEach(btn => {
@@ -2315,12 +2611,6 @@
             }
         });
 
-        window.addEventListener('beforeunload', (e) => {
-            if (hasUnsavedChanges) {
-                e.preventDefault();
-                e.returnValue = '';
-            }
-        });
     }
 
     // ==================== INIT ====================
@@ -2328,22 +2618,57 @@
         if (window.bootstrap) {
             const mp = document.getElementById('modalPagina');
             const mf = document.getElementById('modalFiltro');
+            const mpr = document.getElementById('modalProgreso');
             if (mp) modalPaginaBs = new bootstrap.Modal(mp);
             if (mf) modalFiltroBs = new bootstrap.Modal(mf);
+            if (mpr) modalProgresoBs = new bootstrap.Modal(mpr);
         }
         bindEventos();
+        actualizarBadgeProgreso();
 
         const sesCache = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-        if (!sesCache) {
-            showOverlay('Verificando sesión...', 'Comprobando acceso de Administrador');
-        }
-        try {
-            const sesVerificada = await window.SUPERVISION_AUTH.ensureFirebaseSession();
-            hideOverlay();
-            await iniciarEditorConSesion(sesVerificada);
-        } catch (err) {
-            hideOverlay();
-            mostrarGateLogin();
+
+        if (sesCache && sesCache.role === 'admin') {
+            // Pintado instantáneo en 0ms desde sesión y caché/borrador local sin pantalla de carga
+            activarWorkspaceInmediato(sesCache);
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                window.SUPERVISION_AUTH.ensureFirebaseSession().then((fbSes) => {
+                    if (!fbSes) {
+                        sesionActual = null;
+                        mostrarGateLogin();
+                        return;
+                    }
+                    if (fbSes.role !== 'admin') {
+                        sesionActual = fbSes;
+                        mostrarGateDenegado(fbSes);
+                        return;
+                    }
+                    sesionActual = fbSes;
+                    const lblNom = document.getElementById('lblAdminNombre');
+                    const lblMail = document.getElementById('lblAdminEmail');
+                    if (lblNom) lblNom.textContent = fbSes.displayName || fbSes.supervisor || 'Administrador';
+                    if (lblMail) lblMail.textContent = fbSes.email ? `(${fbSes.email})` : '';
+                    sincronizarRemotoEnSegundoPlano({ mostrarOverlaySiTarda: false });
+                }).catch(() => {});
+            }
+        } else if (sesCache && sesCache.role !== 'admin') {
+            mostrarGateDenegado(sesCache);
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                window.SUPERVISION_AUTH.ensureFirebaseSession().then((fbSes) => {
+                    if (!fbSes) mostrarGateLogin();
+                    else if (fbSes.role === 'admin') iniciarEditorConSesion(fbSes);
+                }).catch(() => {});
+            }
+        } else {
+            showOverlayDelayed('', 350);
+            try {
+                const sesVerificada = await window.SUPERVISION_AUTH.ensureFirebaseSession();
+                hideOverlay();
+                await iniciarEditorConSesion(sesVerificada, { desdeLoginManual: false });
+            } catch (err) {
+                hideOverlay();
+                mostrarGateLogin();
+            }
         }
     });
 })();

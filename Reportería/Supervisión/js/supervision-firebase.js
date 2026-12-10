@@ -507,13 +507,19 @@ window.SUPERVISION_FB = (function () {
         const user = cred && cred.user;
         if (!user) throw new Error('No se pudo iniciar sesión.');
 
-        if (esEmailAdminBootstrap(user.email) && !user.emailVerified) {
-            try { await sdk.sendEmailVerification(user); } catch (e) {}
-            await sdk.signOut(auth);
-            return {
-                needsEmailVerification: true,
-                email: user.email || emailLimpio
-            };
+        if (esEmailAdminBootstrap(user.email)) {
+            if (!user.emailVerified) {
+                try { await user.reload(); } catch (e) {}
+            }
+            if (!user.emailVerified) {
+                try { await sdk.sendEmailVerification(user); } catch (e) {}
+                await sdk.signOut(auth);
+                return {
+                    needsEmailVerification: true,
+                    email: user.email || emailLimpio
+                };
+            }
+            try { await user.getIdToken(true); } catch (e) {}
         }
 
         const esAdmin = await verificarEsAdmin(user);
@@ -529,7 +535,7 @@ window.SUPERVISION_FB = (function () {
         const emailLimpio = normalizarEmail(email);
         const pass = String(password || '');
         if (!esEmailValido(emailLimpio)) {
-            throw new Error('Ingresa tu correo corporativo autorizado (ej. nizaguirre@grupomacdel.com).');
+            throw new Error('Ingresa tu correo corporativo (ej. nizaguirre@grupomacdel.com).');
         }
         if (pass.length < 6) {
             throw new Error('La contraseña debe tener al menos 6 caracteres.');
@@ -539,6 +545,10 @@ window.SUPERVISION_FB = (function () {
         try {
             cred = await sdk.createUserWithEmailAndPassword(auth, emailLimpio, pass);
         } catch (err) {
+            // Si la cuenta ya fue creada (ej. después de confirmar el correo), iniciar sesión automáticamente
+            if (err && err.code === 'auth/email-already-in-use') {
+                return await iniciarSesionCorreo({ email: emailLimpio, password: pass });
+            }
             throw new Error(traducirErrorAuth(err));
         }
         const user = cred && cred.user;
@@ -661,8 +671,14 @@ window.SUPERVISION_FB = (function () {
     async function resolverSesionActualFirebase() {
         const user = await waitForAuthReady();
         if (!user) return null;
-        if (esEmailAdminBootstrap(user.email) && !user.emailVerified) {
-            return null;
+        if (esEmailAdminBootstrap(user.email)) {
+            if (!user.emailVerified) {
+                try { await user.reload(); } catch (e) {}
+            }
+            if (!user.emailVerified) {
+                return null;
+            }
+            try { await user.getIdToken(true); } catch (e) {}
         }
         const esAdmin = await verificarEsAdmin(user);
         if (esAdmin) {

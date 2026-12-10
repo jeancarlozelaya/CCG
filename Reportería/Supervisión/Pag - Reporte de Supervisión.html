@@ -21,12 +21,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.4">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.5">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.0.4"></script>
-    <script src="js/supervision-firebase.js?v=3.0.4"></script>
-    <script src="js/supervision-auth.js?v=3.0.4"></script>
+    <script src="js/supervision-catalogos.js?v=3.0.5"></script>
+    <script src="js/supervision-firebase.js?v=3.0.5"></script>
+    <script src="js/supervision-auth.js?v=3.0.5"></script>
 </head>
 
 <body>
@@ -50,7 +50,7 @@
                     <i class="fas fa-user-shield"></i>
                 </div>
                 <h2 class="sup-gate-title">Iniciar sesión</h2>
-                <p class="sup-gate-sub">Acceso exclusivo para correos autorizados de <strong>Pisos Brillantes</strong>.</p>
+                <p class="sup-gate-sub">Ingresa con tu correo y contraseña.</p>
 
                 <div class="sup-gate-tabs" role="tablist">
                     <button type="button" class="sup-gate-tab active" id="gateTabLogin" onclick="cambiarModoGate('login')">
@@ -62,8 +62,8 @@
                 </div>
 
                 <div id="gateActivateInfo" class="sup-gate-info">
-                    <i class="fas fa-shield-alt" style="margin-right:5px;"></i>
-                    Solo los correos registrados por el administrador pueden activar su contraseña aquí.
+                    <i class="fas fa-info-circle" style="margin-right:5px;"></i>
+                    Si es tu primera vez entrando, ingresa tu correo corporativo y elige una contraseña.
                 </div>
 
                 <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
@@ -71,7 +71,7 @@
 
                 <form id="gateEmailForm" onsubmit="enviarFormularioGate(event)" novalidate>
                     <div class="sup-gate-field">
-                        <label for="gateEmailInput">Correo autorizado</label>
+                        <label for="gateEmailInput">Correo electrónico</label>
                         <input type="email" id="gateEmailInput" autocomplete="username" placeholder="usuario@grupomacdel.com" required>
                     </div>
 
@@ -96,13 +96,6 @@
                         <span>Ingresar</span>
                     </button>
                 </form>
-
-                <div class="sup-gate-divider"><span>o continúa con Google (solo autorizados)</span></div>
-
-                <button type="button" class="sup-gate-google-btn" id="gateBtnGoogle" onclick="iniciarConGoogleGate()">
-                    <i class="fab fa-google"></i>
-                    <span>Continuar con Google</span>
-                </button>
             </div>
         </div>
 
@@ -237,7 +230,7 @@
         const password = document.getElementById('gatePassInput')?.value || '';
 
         if (!email || !email.includes('@')) {
-            mostrarErrorGate('Ingresa tu correo autorizado (ej. usuario@grupomacdel.com).');
+            mostrarErrorGate('Ingresa tu correo electrónico (ej. usuario@grupomacdel.com).');
             document.getElementById('gateEmailInput')?.focus();
             return;
         }
@@ -248,12 +241,10 @@
         }
 
         const btnSubmit = document.getElementById('gateBtnSubmit');
-        const btnGoogle = document.getElementById('gateBtnGoogle');
         if (btnSubmit) {
             btnSubmit.disabled = true;
             btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modoGateActual === 'activate' ? 'Activando acceso...' : 'Ingresando...'}</span>`;
         }
-        if (btnGoogle) btnGoogle.disabled = true;
 
         try {
             const nueva = modoGateActual === 'activate'
@@ -277,7 +268,6 @@
                 btnSubmit.disabled = false;
                 cambiarModoGate(modoGateActual);
             }
-            if (btnGoogle) btnGoogle.disabled = false;
         }
     }
 
@@ -305,38 +295,6 @@
             if (contenido) contenido.style.display = 'none';
             if (gate) gate.style.display = 'flex';
             if (btn) btn.style.display = 'none';
-        }
-    }
-
-    async function iniciarConGoogleGate() {
-        ocultarMensajesGate();
-        const btn = document.getElementById('gateBtnGoogle');
-        const btnSubmit = document.getElementById('gateBtnSubmit');
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
-        }
-        if (btnSubmit) btnSubmit.disabled = true;
-        try {
-            const nueva = await window.SUPERVISION_AUTH.iniciarSesionGoogle({});
-            if (nueva) {
-                sincronizarEstadoSesionMenu();
-                if (window.Swal) {
-                    Swal.fire({
-                        icon: 'success',
-                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
-                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
-                    });
-                }
-            }
-        } catch (err) {
-            mostrarErrorGate(err?.message || 'No se pudo iniciar sesión con Google.');
-        } finally {
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fab fa-google"></i><span>Continuar con Google</span>';
-            }
-            if (btnSubmit) btnSubmit.disabled = false;
         }
     }
 

@@ -485,7 +485,7 @@ window.SUPERVISION_AUTH = (function () {
             html: `
                 <div style="text-align:left; font-size:0.9rem; color:${cText};">
                     <p style="margin:0 0 12px; color:${cMuted}; font-size:0.85rem; text-align:center; line-height:1.45;">
-                        Acceso exclusivo para correos autorizados de <strong>Pisos Brillantes</strong>.
+                        Ingresa con tu correo y contraseña.
                     </p>
 
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; border-radius:10px; background:${cTabBg}; margin-bottom:14px;">
@@ -498,12 +498,12 @@ window.SUPERVISION_AUTH = (function () {
                     </div>
 
                     <div id="pbModalActivateInfo" style="display:none; margin-bottom:12px; padding:9px 11px; border-radius:8px; background:${cNoteBg}; border:1px solid ${cNoteBorder}; color:${cNoteText}; font-size:0.81rem; line-height:1.45;">
-                        <i class="fas fa-shield-alt" style="margin-right:5px;"></i>
-                        Solo los correos registrados por el administrador pueden activar su contraseña aquí.
+                        <i class="fas fa-info-circle" style="margin-right:5px;"></i>
+                        Si es tu primera vez entrando, ingresa tu correo corporativo y elige una contraseña.
                     </div>
 
                     <div style="margin-bottom:10px;">
-                        <label for="pbModalEmail" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Correo autorizado</label>
+                        <label for="pbModalEmail" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Correo electrónico</label>
                         <input id="pbModalEmail" type="email" autocomplete="username" placeholder="usuario@grupomacdel.com"
                             style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
                     </div>
@@ -533,18 +533,6 @@ window.SUPERVISION_AUTH = (function () {
                     </button>
 
                     <div id="pbModalAuthMsg" style="display:none; margin-top:10px; padding:8px 10px; border-radius:8px; font-size:0.83rem; line-height:1.4;"></div>
-
-                    <div style="display:flex; align-items:center; gap:10px; margin:14px 0 12px; color:${cMuted}; font-size:0.78rem;">
-                        <span style="flex:1; height:1px; background:${cBorder};"></span>
-                        <span>o continúa con Google (solo autorizados)</span>
-                        <span style="flex:1; height:1px; background:${cBorder};"></span>
-                    </div>
-
-                    <button type="button" id="pbBtnGoogleLoginModal"
-                        style="width:100%; padding:10px 16px; border-radius:10px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-weight:600; font-size:0.92rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px;">
-                        <i class="fab fa-google" style="color:#ea4335; font-size:1rem;"></i>
-                        <span>Continuar con Google</span>
-                    </button>
                 </div>
             `,
             showConfirmButton: false,
@@ -562,7 +550,6 @@ window.SUPERVISION_AUTH = (function () {
                 const btnTogglePass = document.getElementById('pbModalTogglePass');
                 const btnForgot = document.getElementById('pbBtnForgotPass');
                 const btnSubmit = document.getElementById('pbBtnEmailSubmitModal');
-                const btnGoogle = document.getElementById('pbBtnGoogleLoginModal');
                 const msgEl = document.getElementById('pbModalAuthMsg');
 
                 function showMsg(texto, tipo = 'err') {
@@ -646,7 +633,7 @@ window.SUPERVISION_AUTH = (function () {
                     const email = (emailInput?.value || '').trim();
                     const password = passInput?.value || '';
                     if (!email || !email.includes('@')) {
-                        showMsg('Ingresa tu correo autorizado.', 'err');
+                        showMsg('Ingresa tu correo electrónico.', 'err');
                         emailInput?.focus();
                         return;
                     }
@@ -657,7 +644,6 @@ window.SUPERVISION_AUTH = (function () {
                     }
 
                     btnSubmit.disabled = true;
-                    if (btnGoogle) btnGoogle.disabled = true;
                     btnSubmit.innerHTML = `<i class="fas fa-spinner fa-spin"></i><span>${modo === 'activate' ? 'Activando acceso...' : 'Verificando...'}</span>`;
 
                     try {
@@ -676,7 +662,6 @@ window.SUPERVISION_AUTH = (function () {
                     } catch (err) {
                         showMsg(err?.message || 'No se pudo iniciar sesión.', 'err');
                         btnSubmit.disabled = false;
-                        if (btnGoogle) btnGoogle.disabled = false;
                         setModo(modo);
                     }
                 }
@@ -687,24 +672,6 @@ window.SUPERVISION_AUTH = (function () {
                 });
                 emailInput?.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') { e.preventDefault(); passInput?.focus(); }
-                });
-
-                btnGoogle?.addEventListener('click', async () => {
-                    hideMsg();
-                    btnGoogle.disabled = true;
-                    if (btnSubmit) btnSubmit.disabled = true;
-                    btnGoogle.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Verificando cuenta...</span>';
-                    try {
-                        const res = await window.SUPERVISION_FB.iniciarSesionGoogle({});
-                        saveSession(res);
-                        sesionResultado = getSession();
-                        Swal.close();
-                    } catch (err) {
-                        showMsg(err?.message || 'No se pudo iniciar sesión con Google.', 'err');
-                        btnGoogle.disabled = false;
-                        if (btnSubmit) btnSubmit.disabled = false;
-                        btnGoogle.innerHTML = '<i class="fab fa-google" style="color:#ea4335; font-size:1rem;"></i><span>Continuar con Google</span>';
-                    }
                 });
 
                 setTimeout(() => emailInput?.focus(), 60);

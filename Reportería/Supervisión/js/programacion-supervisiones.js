@@ -247,21 +247,6 @@ async function iniciarSesionCorreoDesdeAgenda() {
     }
 }
 
-async function iniciarSesionGoogleDesdeAgenda() {
-    if (!window.SUPERVISION_AUTH) return;
-    try {
-        const nueva = await window.SUPERVISION_AUTH.iniciarSesionGoogle();
-        if (nueva) {
-            sesionActual = nueva;
-            await activarWorkspaceConSesion();
-        }
-    } catch (err) {
-        if (err && err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
-            Swal.fire('No se pudo iniciar sesión', err.message || 'Intenta nuevamente.', 'error');
-        }
-    }
-}
-
 function detenerSuscripcionesAgenda() {
     try { if (typeof unsubProgramaciones === 'function') unsubProgramaciones(); } catch (e) {}
     try { if (typeof unsubReportes === 'function') unsubReportes(); } catch (e) {}
@@ -307,7 +292,7 @@ function actualizarModalConfig() {
         if (btnOut) btnOut.style.display = 'block';
     } else {
         if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
-        if (descEl) descEl.textContent = 'Inicia sesión con tu correo autorizado para gestionar la programación.';
+        if (descEl) descEl.textContent = 'Inicia sesión con tu correo y contraseña para gestionar la programación.';
         if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
         if (btnGestSup) btnGestSup.style.display = 'none';
         if (btnPwd) btnPwd.style.display = 'none';

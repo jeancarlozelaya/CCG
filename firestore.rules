@@ -1,0 +1,403 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL HARDENED PRIMITIVES ====================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email in ['pibrisadmin@gmail.com', 'jeancarlozelaya@gmail.com'];
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/sup_admins/$(request.auth.uid)));
+    }
+
+    function isActiveUser() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo';
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalNumberOrNull(data, field) {
+      return !(field in data) || data[field] == null || data[field] is int || data[field] is float;
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+
+    function isValidSupAdmin(data) {
+      return data.keys().hasAll(['uid', 'nombre', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'nombre', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.nombre, 2, 100) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupUsuario(data) {
+      return data.keys().hasAll(['uid', 'nombre', 'role', 'estado', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'nombre', 'role', 'estado', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.nombre, 2, 100) &&
+        data.role in ['admin', 'supervisor'] &&
+        data.estado in ['Activo', 'Deshabilitado'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupUsuarioPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 3, 160) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupSupervisor(data) {
+      return data.keys().hasAll(['nombre', 'estado', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nombre', 'estado', 'linkedUid', 'createdAt', 'updatedAt']) &&
+        isValidString(data.nombre, 2, 100) &&
+        data.estado in ['Activo', 'Deshabilitado'] &&
+        (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupProgramacion(data) {
+      return data.keys().hasAll([
+          'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
+          'fechaProgramada', 'horaProgramada', 'mes', 'anio', 'notas', 'estado',
+          'fechaRealizada', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
+          'fechaProgramada', 'horaProgramada', 'horaFin', 'mes', 'anio', 'notas', 'estado',
+          'fechaRealizada', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.supervisorUid) &&
+        isValidString(data.supervisor, 2, 100) &&
+        isValidString(data.proyecto, 2, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        isValidString(data.subUbicacion, 0, 160) &&
+        isValidString(data.fechaProgramada, 10, 10) &&
+        data.fechaProgramada.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isValidString(data.horaProgramada, 5, 5) &&
+        data.horaProgramada.matches('^[0-9]{2}:[0-9]{2}$') &&
+        (!('horaFin' in data) || (isValidString(data.horaFin, 5, 5) && data.horaFin.matches('^[0-9]{2}:[0-9]{2}$'))) &&
+        data.mes is int && data.mes >= 1 && data.mes <= 12 &&
+        data.anio is int && data.anio >= 2020 && data.anio <= 2100 &&
+        isValidString(data.notas, 0, 500) &&
+        data.estado in ['Programada', 'Realizada', 'Cancelada'] &&
+        isValidString(data.fechaRealizada, 0, 30) &&
+        isValidString(data.motivoCancelacion, 0, 500) &&
+        isValidString(data.canceladoPor, 0, 100) &&
+        isValidString(data.fechaCancelacion, 0, 30) &&
+        (data.estado != 'Cancelada' || data.motivoCancelacion.size() >= 3) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupReporte(data) {
+      return data.keys().hasAll([
+          'reporteId', 'supervisorUid', 'supervisor', 'proyecto', 'ubicacion',
+          'subUbicacion', 'fecha', 'fechaIso', 'hora', 'dia', 'mes', 'anio',
+          'hallazgos', 'url', 'seleccionMultiple', 'programacionId',
+          'eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'reporteId', 'supervisorUid', 'supervisor', 'proyecto', 'ubicacion',
+          'subUbicacion', 'fecha', 'fechaIso', 'hora', 'dia', 'mes', 'anio',
+          'puntaje', 'hallazgos', 'url', 'seleccionMultiple', 'programacionId',
+          'eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.reporteId) &&
+        isValidId(data.supervisorUid) &&
+        isValidString(data.supervisor, 2, 100) &&
+        isValidString(data.proyecto, 2, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        isValidString(data.subUbicacion, 0, 160) &&
+        isValidString(data.fecha, 8, 20) &&
+        isValidString(data.fechaIso, 10, 10) &&
+        data.fechaIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isValidString(data.hora, 0, 20) &&
+        data.dia is int && data.dia >= 1 && data.dia <= 31 &&
+        data.mes is int && data.mes >= 1 && data.mes <= 12 &&
+        data.anio is int && data.anio >= 2020 && data.anio <= 2100 &&
+        isOptionalNumberOrNull(data, 'puntaje') &&
+        data.hallazgos is int && data.hallazgos >= 0 && data.hallazgos <= 500 &&
+        isValidString(data.url, 0, 500) &&
+        isValidString(data.seleccionMultiple, 0, 300) &&
+        isValidString(data.programacionId, 0, 128) &&
+        data.eliminado is bool &&
+        isValidString(data.fechaEliminacion, 0, 20) &&
+        isValidString(data.horaEliminacion, 0, 20) &&
+        isValidString(data.eliminadoPor, 0, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupHallazgo(data) {
+      return data.keys().hasAll([
+          'idHallazgo', 'reporteId', 'supervisorUid', 'supervisor', 'proyecto',
+          'ubicacion', 'subUbicacion', 'area', 'hallazgo', 'observacion',
+          'prioridad', 'estado', 'responsable', 'fechaCreacion', 'fechaCreacionIso',
+          'hora', 'fechaLimite', 'fechaCierre', 'accionCorrectiva', 'cerradoPor',
+          'fotoAntesUrl', 'fotoDespuesUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'idHallazgo', 'reporteId', 'supervisorUid', 'supervisor', 'proyecto',
+          'ubicacion', 'subUbicacion', 'area', 'hallazgo', 'observacion',
+          'prioridad', 'estado', 'responsable', 'fechaCreacion', 'fechaCreacionIso',
+          'hora', 'fechaLimite', 'fechaCierre', 'horasResolucion', 'accionCorrectiva',
+          'cerradoPor', 'fotoAntesUrl', 'fotoDespuesUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.idHallazgo) &&
+        isValidString(data.reporteId, 0, 128) &&
+        isValidId(data.supervisorUid) &&
+        isValidString(data.supervisor, 2, 100) &&
+        isValidString(data.proyecto, 2, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        isValidString(data.subUbicacion, 0, 160) &&
+        isValidString(data.area, 1, 120) &&
+        isValidString(data.hallazgo, 2, 500) &&
+        isValidString(data.observacion, 0, 1000) &&
+        data.prioridad in ['Crítica', 'Media', 'Baja'] &&
+        data.estado in ['Abierto', 'En Proceso', 'Cerrado'] &&
+        isValidString(data.responsable, 0, 120) &&
+        isValidString(data.fechaCreacion, 0, 20) &&
+        isValidString(data.fechaCreacionIso, 0, 20) &&
+        isValidString(data.hora, 0, 20) &&
+        isValidString(data.fechaLimite, 0, 20) &&
+        isValidString(data.fechaCierre, 0, 20) &&
+        isOptionalNumberOrNull(data, 'horasResolucion') &&
+        isValidString(data.accionCorrectiva, 0, 1000) &&
+        isValidString(data.cerradoPor, 0, 120) &&
+        isValidString(data.fotoAntesUrl, 0, 500) &&
+        isValidString(data.fotoDespuesUrl, 0, 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // 1. Trusted Admins Registry
+    match /sup_admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) && isValidSupAdmin(incoming()) &&
+        incoming().uid == uid && incoming().createdAt == request.time && isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 2. Non-PII User Profiles + Isolated PII Subcollection
+    match /sup_usuarios/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) && isValidSupUsuario(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isOwner(uid) && incoming().role == 'supervisor' && incoming().estado == 'Activo')
+        );
+      allow update: if isVerifiedUser() && isValidId(uid) && isValidSupUsuario(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().role == existing().role &&
+            incoming().estado == existing().estado &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(uid) && docId == 'info' && (isOwner(uid) || isAdmin());
+        allow list: if false;
+        allow create: if isVerifiedUser() && isValidId(uid) && docId == 'info' &&
+          isValidSupUsuarioPrivate(incoming()) &&
+          incoming().uid == uid &&
+          incoming().updatedAt == request.time &&
+          (isOwner(uid) || isAdmin());
+        allow update: if isVerifiedUser() && isValidId(uid) && docId == 'info' &&
+          isValidSupUsuarioPrivate(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']) &&
+          (isOwner(uid) || isAdmin());
+        allow delete: if isValidId(uid) && docId == 'info' && isAdmin();
+      }
+    }
+
+    // 3. Supervisor Roster (Admin-managed, no PII)
+    match /sup_supervisores/{supervisorId} {
+      allow get: if isSignedIn() && isValidId(supervisorId) && (isAdmin() || existing().estado == 'Activo');
+      allow list: if isSignedIn() && (isAdmin() || resource.data.estado == 'Activo');
+      allow create: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
+        incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isAdmin();
+      allow delete: if isValidId(supervisorId) && isAdmin();
+    }
+
+    // 4. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock)
+    match /sup_programaciones/{progId} {
+      allow get: if isSignedIn() && isValidId(progId) &&
+        (isAdmin() || existing().supervisorUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Programada')
+        );
+      allow update: if isVerifiedUser() && isValidId(progId) && isValidSupProgramacion(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && existing().estado != 'Realizada') ||
+          (
+            isActiveUser() &&
+            existing().supervisorUid == request.auth.uid &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            existing().estado == 'Programada' &&
+            (
+              // Action: Cancel schedule with mandatory reason
+              (
+                incoming().estado == 'Cancelada' &&
+                incoming().motivoCancelacion.size() >= 3 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion', 'updatedAt'])
+              ) ||
+              // Action: Mark schedule completed upon report submission
+              (
+                incoming().estado == 'Realizada' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'fechaRealizada', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(progId) && isAdmin() && existing().estado != 'Realizada';
+    }
+
+    // 5. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin)
+    match /sup_reportes/{reporteId} {
+      allow get: if isSignedIn() && isValidId(reporteId) &&
+        (isAdmin() || existing().supervisorUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+        incoming().reporteId == reporteId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().eliminado == false)
+        );
+      allow update: if isVerifiedUser() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+        incoming().reporteId == existing().reporteId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin (soft delete, restore, PDF link sync)
+          isAdmin() ||
+          // Tier 2: Owner supervisor updating Drive PDF URL right after upload
+          (
+            isActiveUser() &&
+            existing().supervisorUid == request.auth.uid &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            existing().eliminado == false &&
+            incoming().eliminado == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(reporteId) && isAdmin();
+    }
+
+    // 6. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close)
+    match /sup_hallazgos/{hallazgoId} {
+      allow get: if isSignedIn() && isValidId(hallazgoId) &&
+        (isAdmin() || existing().supervisorUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (isAdmin() || resource.data.supervisorUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto')
+        );
+      allow update: if isVerifiedUser() && isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+        incoming().idHallazgo == existing().idHallazgo &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().estado != 'Cerrado' ||
+          (
+            incoming().fotoDespuesUrl.size() >= 10 &&
+            incoming().accionCorrectiva.size() >= 2 &&
+            incoming().cerradoPor.size() >= 2
+          )
+        ) &&
+        (
+          // Tier 1: Admin full attendance/update
+          isAdmin() ||
+          // Tier 2: Owner supervisor attending / closing hallazgo or syncing Drive photo URL
+          (
+            isActiveUser() &&
+            existing().supervisorUid == request.auth.uid &&
+            incoming().supervisorUid == existing().supervisorUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'estado', 'responsable', 'accionCorrectiva', 'cerradoPor',
+              'fotoAntesUrl', 'fotoDespuesUrl', 'fechaCierre', 'horasResolucion', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(hallazgoId) && isAdmin();
+    }
+  }
+}

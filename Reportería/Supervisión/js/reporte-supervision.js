@@ -2146,11 +2146,16 @@ document.addEventListener('DOMContentLoaded', async function() {
         $selectSubUbicacion = $('#select-sub-ubicacion');
         $fechaInput = $('#fecha-supervision');
         $btnPag1Siguiente = $('#btn-pag1-siguiente');
-        if (window.SUPERVISION_AUTH && !window.SUPERVISION_AUTH.getSession()) {
-            const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
-            if (!nuevaSesion) {
-                window.location.href = 'Pag - Reporte de Supervisión.html';
-                return;
+        if (window.SUPERVISION_AUTH) {
+            if (typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                await window.SUPERVISION_AUTH.ensureFirebaseSession();
+            }
+            if (!window.SUPERVISION_AUTH.getSession()) {
+                const nuevaSesion = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
+                if (!nuevaSesion) {
+                    window.location.href = 'Pag - Reporte de Supervisión.html';
+                    return;
+                }
             }
         }
         inicializarProyectosUbicaciones();
@@ -2732,6 +2737,8 @@ function poblarSelectSupervisoresReporte(listaPersonalizada) {
     } catch (e) {}
 }
 
+let programacionIdActual = '';
+
 function aplicarPrefillProgramacionDesdeURL() {
     try {
         const params = new URLSearchParams(window.location.search);
@@ -2739,7 +2746,9 @@ function aplicarPrefillProgramacionDesdeURL() {
         const ubicacion = (params.get('ubicacion') || '').trim();
         const subUbicacion = (params.get('subUbicacion') || '').trim();
         const supervisor = (params.get('supervisor') || '').trim();
-        if (!proyecto && !ubicacion && !subUbicacion && !supervisor) return;
+        const progId = (params.get('programacionId') || '').trim();
+        if (progId) programacionIdActual = progId;
+        if (!proyecto && !ubicacion && !subUbicacion && !supervisor && !progId) return;
 
         // Fecha siempre actual y bloqueada
         aplicarFechaBloqueadaHoy();
@@ -3184,6 +3193,7 @@ async function generatePDF() {
 
         const reporteParaGuardar = {
             reporteId: reporteIdSesion,
+            programacionId: programacionIdActual || '',
             supervisor: data.supervisor || '',
             proyecto, ubicacion, subUbicacion,
             fecha: data.fecha || fechaFormateada,
@@ -3440,9 +3450,48 @@ async function procesarColaDeEnvio(listaDeReportes) {
             $status.html('<span class="badge bg-info text-dark"><i class="fas fa-spinner fa-spin"></i> Subiendo...</span>').fadeIn();
             if ($row.length) $row[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
             try {
+                // Normalizar fechaIso (YYYY-MM-DD) para Firestore
+                const rawF = String(reporte.fecha || '').trim();
+                let fechaIsoFb = '';
+                const mDm = rawF.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                if (mDm) {
+                    fechaIsoFb = `${mDm[3]}-${mDm[2].padStart(2, '0')}-${mDm[1].padStart(2, '0')}`;
+                } else if (/^\d{4}-\d{2}-\d{2}/.test(rawF)) {
+                    fechaIsoFb = rawF.slice(0, 10);
+                } else {
+                    const hoyNow = new Date();
+                    fechaIsoFb = `${hoyNow.getFullYear()}-${String(hoyNow.getMonth() + 1).padStart(2, '0')}-${String(hoyNow.getDate()).padStart(2, '0')}`;
+                }
+
+                // 1) Guardar inmediatamente en Firebase Firestore (tiempo real <100ms)
+                let fbRes = null;
+                if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.guardarReporteYHallazgos === 'function') {
+                    try {
+                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos({
+                            reporte: {
+                                reporteId: reporte.reporteId || '',
+                                supervisor: reporte.supervisor || '',
+                                proyecto: reporte.proyecto,
+                                ubicacion: reporte.ubicacion || '',
+                                subUbicacion: reporte.subUbicacion || '',
+                                fecha: reporte.fecha,
+                                fechaIso: fechaIsoFb,
+                                hora: reporte.hora || '',
+                                puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
+                                seleccionMultiple: reporte.resumenExtra || ''
+                            },
+                            hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
+                            programacionId: reporte.programacionId || ''
+                        });
+                    } catch (fbErr) {
+                        console.warn('No se pudo guardar en Firestore (continuando con Drive):', fbErr);
+                    }
+                }
+
+                // 2) Subir PDF y fotos Antes a Google Drive (almacenamiento de archivos)
                 const requestData = {
                     action: 'enviarReporte',
-                    reporteId: reporte.reporteId || '',
+                    reporteId: (fbRes && fbRes.reporteId) || reporte.reporteId || '',
                     supervisor: reporte.supervisor || '',
                     proyecto: reporte.proyecto,
                     ubicacion: reporte.ubicacion,
@@ -3466,8 +3515,19 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     if (jsonResp && jsonResp.success === false) {
                         throw new Error(jsonResp.error || 'Error en servidor');
                     }
-                    if (jsonResp && jsonResp.hallazgosCreados > 0) {
-                        hallazgosCreadosMsg = ` (+${jsonResp.hallazgosCreados} hallazgo${jsonResp.hallazgosCreados > 1 ? 's' : ''})`;
+                    const pdfUrl = (jsonResp && (jsonResp.pdfUrl || jsonResp.fileUrl)) || '';
+                    if (fbRes && window.SUPERVISION_FB) {
+                        if (pdfUrl && typeof window.SUPERVISION_FB.actualizarUrlReporte === 'function') {
+                            await window.SUPERVISION_FB.actualizarUrlReporte(fbRes.reporteId, pdfUrl);
+                        }
+                        if (Array.isArray(jsonResp && jsonResp.hallazgosDetalle) && jsonResp.hallazgosDetalle.length &&
+                            typeof window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive === 'function') {
+                            await window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive(jsonResp.hallazgosDetalle, fbRes.hallazgoIds || []);
+                        }
+                    }
+                    const cantH = (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length) || (jsonResp && jsonResp.hallazgosCreados) || 0;
+                    if (cantH > 0) {
+                        hallazgosCreadosMsg = ` (+${cantH} hallazgo${cantH > 1 ? 's' : ''})`;
                     }
                 } catch (corsErr) {
                     // Fallback no-cors para navegadores o políticas estrictas
@@ -3476,6 +3536,9 @@ async function procesarColaDeEnvio(listaDeReportes) {
                         mode: 'no-cors',
                         body: JSON.stringify(requestData)
                     });
+                    if (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length > 0) {
+                        hallazgosCreadosMsg = ` (+${fbRes.hallazgoIds.length} hallazgo${fbRes.hallazgoIds.length > 1 ? 's' : ''})`;
+                    }
                 }
                 await marcarComoSincronizado(reporte.id);
                 $status.html(`<span class="badge bg-success"><i class="fas fa-check"></i> Enviado${hallazgosCreadosMsg}</span>`);

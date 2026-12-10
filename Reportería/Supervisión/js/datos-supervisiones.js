@@ -22,6 +22,26 @@
         let proyectoPapeleraActual = '';
         let listaProyectosDisponibles = [];
 
+        // Estado en tiempo real (Firestore onSnapshot)
+        let rawReportesAnioFB = [];
+        let rawHallazgosTodosFB = [];
+        let unsubReportesFB = null;
+        let unsubHallazgosFB = null;
+        let anioSuscritoFB = null;
+        let uidSuscritoFB = null;
+        let primerSnapshotDashRecibido = false;
+
+        function detenerSuscripcionesDashboard() {
+            try { if (typeof unsubReportesFB === 'function') unsubReportesFB(); } catch (e) {}
+            try { if (typeof unsubHallazgosFB === 'function') unsubHallazgosFB(); } catch (e) {}
+            unsubReportesFB = null;
+            unsubHallazgosFB = null;
+            anioSuscritoFB = null;
+            uidSuscritoFB = null;
+            primerSnapshotDashRecibido = false;
+        }
+        window.addEventListener('beforeunload', detenerSuscripcionesDashboard);
+
         function getSessionToken() {
             const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : sesionActual;
             return (ses && ses.token) ? ses.token : '';
@@ -160,7 +180,10 @@
                 selectAnio.appendChild(opt);
             });
 
-            // Requerir sesión activa de Supervisor o Administrador
+            // Requerir sesión activa de Supervisor o Administrador (Firebase Google Auth)
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                await window.SUPERVISION_AUTH.ensureFirebaseSession();
+            }
             sesionActual = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
             if (!sesionActual && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
                 sesionActual = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
@@ -199,6 +222,7 @@
 
         function aplicarEstadoPerfilUI() {
             const $btnPapelera = document.getElementById('btnVerPapelera');
+            const $btnImportar = document.getElementById('btnImportarSheets');
             const $indicadorAdmin = document.getElementById('indicadorAdmin');
             const $wrapSup = document.getElementById('wrapFiltroSupervisor');
             const $subtitulo = document.getElementById('perfilSubtitulo');
@@ -206,16 +230,18 @@
             if (modoAdmin) {
                 if ($indicadorAdmin) $indicadorAdmin.classList.add('active');
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
+                if ($btnImportar) $btnImportar.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
                 if ($subtitulo) {
-                    $subtitulo.textContent = 'Vista consolidada de todos los proyectos y supervisores';
+                    $subtitulo.textContent = 'Vista en tiempo real de todos los proyectos y supervisores';
                 }
             } else {
                 if ($indicadorAdmin) $indicadorAdmin.classList.remove('active');
                 if ($btnPapelera) $btnPapelera.style.display = 'none';
+                if ($btnImportar) $btnImportar.style.display = 'none';
                 if ($wrapSup) $wrapSup.style.display = 'none';
                 if ($subtitulo) {
-                    $subtitulo.textContent = `Perfil de ${sesionActual ? sesionActual.supervisor : 'Supervisor'} · Tus supervisiones y hallazgos`;
+                    $subtitulo.textContent = `Perfil de ${sesionActual ? sesionActual.supervisor : 'Supervisor'} · Tus supervisiones y hallazgos en tiempo real`;
                 }
             }
         }
@@ -306,72 +332,109 @@
             } catch (e) {}
         }
 
+        function reconstruirDatasetDashboardDesdeSnapshots() {
+            const mesNum = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
+            const anioNum = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
+
+            const reportesAnio = rawReportesAnioFB.filter(r => Number(r.anio) === anioNum && r.eliminado !== true);
+            const reportesMes = reportesAnio.filter(r => Number(r.mes) === mesNum);
+
+            const anualRegistros = reportesAnio.map(r => ({
+                m: Number(r.mes) || 1,
+                p: r.proyecto || '',
+                s: r.supervisor || '',
+                c: 1
+            }));
+
+            const proySet = new Set(listaProyectosDisponibles);
+            reportesAnio.forEach(r => { if (r.proyecto) proySet.add(r.proyecto); });
+            rawHallazgosTodosFB.forEach(h => { if (h.proyecto) proySet.add(h.proyecto); });
+
+            const supSet = new Set(
+                (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
+                    ? window.SUPERVISION_AUTH.getCachedSupervisores()
+                    : []
+            );
+            reportesAnio.forEach(r => { if (r.supervisor) supSet.add(r.supervisor); });
+            rawHallazgosTodosFB.forEach(h => { if (h.supervisor) supSet.add(h.supervisor); });
+
+            rawDatasetMes = {
+                listaReportes: reportesMes,
+                anualRegistros: anualRegistros,
+                hallazgosLista: rawHallazgosTodosFB,
+                proyectos: Array.from(proySet),
+                supervisores: Array.from(supSet)
+            };
+
+            sincronizarSelectoresDesdeDataset(rawDatasetMes);
+            aplicarFiltrosLocalesYRenderizar();
+            if (reporteModalActual) {
+                renderizarModalHallazgosDeReporte(reporteModalActual);
+            }
+        }
+
         async function consultarDatos(forzarOverlay = false) {
-            const mesVal = document.getElementById('filtroMes').value;
-            const anio = document.getElementById('filtroAnio').value;
+            if (!sesionActual || !window.SUPERVISION_FB) return;
+            const anioNum = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
 
-            const seq = ++consultaDatosSeq;
-            const cachedInfo = !forzarOverlay ? leerDatosCache(mesVal, anio) : null;
-
-            if (cachedInfo) {
-                rawDatasetMes = cachedInfo;
-                sincronizarSelectoresDesdeDataset(cachedInfo);
-                aplicarFiltrosLocalesYRenderizar();
-                setRefreshSpin(true);
-            } else {
-                showLoading();
-                if (!rawDatasetMes) {
-                    document.getElementById('dashboardContent').style.display = 'none';
-                }
-                document.getElementById('alertNoData').style.display = 'none';
+            // Si ya estamos suscritos al mismo año y usuario, recalcular en memoria en 0ms
+            if (!forzarOverlay && unsubReportesFB && anioSuscritoFB === anioNum && uidSuscritoFB === sesionActual.uid) {
+                reconstruirDatasetDashboardDesdeSnapshots();
+                return;
             }
 
+            if (forzarOverlay && unsubReportesFB && anioSuscritoFB === anioNum && uidSuscritoFB === sesionActual.uid) {
+                reconstruirDatasetDashboardDesdeSnapshots();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Sincronizado en tiempo real',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+                });
+                return;
+            }
+
+            detenerSuscripcionesDashboard();
+            anioSuscritoFB = anioNum;
+            uidSuscritoFB = sesionActual.uid;
+            primerSnapshotDashRecibido = false;
+
+            showLoading();
+            document.getElementById('alertNoData').style.display = 'none';
+
             try {
-                const data = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'obtenerDatosPorSesion',
-                        mes: mesVal,
-                        anio: anio,
-                        sessionToken: getSessionToken()
-                    })
-                }).then(r => r.json());
-
-                if (!cachedInfo) hideLoading();
-                setRefreshSpin(false);
-                if (seq !== consultaDatosSeq) return;
-
-                if (data.status === 'error') {
-                    const msg = String(data.message || '');
-                    if (/sesi[oó]n expirada|no autorizada/i.test(msg) && window.SUPERVISION_AUTH) {
-                        window.SUPERVISION_AUTH.clearSession();
-                        const nuevaSes = await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true });
-                        if (nuevaSes) {
-                            sesionActual = nuevaSes;
-                            modoAdmin = nuevaSes.role === 'admin';
-                            aplicarEstadoPerfilUI();
-                            consultarDatos(true);
-                        } else {
-                            window.location.href = 'Pag - Reporte de Supervisión.html';
+                unsubReportesFB = await window.SUPERVISION_FB.suscribirReportes(
+                    anioNum,
+                    sesionActual,
+                    (lista) => {
+                        rawReportesAnioFB = Array.isArray(lista) ? lista : [];
+                        if (!primerSnapshotDashRecibido) {
+                            primerSnapshotDashRecibido = true;
+                            hideLoading();
+                            setRefreshSpin(false);
                         }
-                        return;
+                        reconstruirDatasetDashboardDesdeSnapshots();
+                    },
+                    (err) => {
+                        hideLoading();
+                        setRefreshSpin(false);
+                        console.error('Error suscripción reportes:', err);
+                        Swal.fire('Error', 'No se pudo conectar en tiempo real con los reportes.', 'error');
                     }
-                    if (!cachedInfo) Swal.fire('Error', msg || 'No se pudieron cargar los datos.', 'error');
-                    return;
-                }
+                );
 
-                const info = data.data || {};
-                rawDatasetMes = info;
-                guardarDatosCache(mesVal, anio, info);
-                sincronizarSelectoresDesdeDataset(info);
-                aplicarFiltrosLocalesYRenderizar();
+                unsubHallazgosFB = await window.SUPERVISION_FB.suscribirHallazgos(
+                    sesionActual,
+                    (lista) => {
+                        rawHallazgosTodosFB = Array.isArray(lista) ? lista : [];
+                        reconstruirDatasetDashboardDesdeSnapshots();
+                    },
+                    (err) => console.warn('Error suscripción hallazgos:', err)
+                );
             } catch (err) {
+                hideLoading();
                 setRefreshSpin(false);
-                if (!cachedInfo) {
-                    hideLoading();
-                    console.error('Error:', err);
-                    Swal.fire('Error', 'Problema de conexión con el servidor.', 'error');
-                }
+                console.error('Error iniciando Firestore Dashboard:', err);
+                Swal.fire('Error', err.message || 'No se pudo conectar con la base de datos.', 'error');
             }
         }
 
@@ -958,101 +1021,80 @@
             ejecutarEliminacion(item, proyecto);
         }
 
-        function ejecutarEliminacion(item, proyecto) {
-            const mesVal = document.getElementById('filtroMes').value;
-            const anio = document.getElementById('filtroAnio').value;
-
+        async function ejecutarEliminacion(item, proyecto) {
+            const reporteId = item.id || item.reporteId;
+            if (!reporteId) {
+                Swal.fire('Error', 'No se encontró el identificador del reporte.', 'error');
+                return;
+            }
             showLoading();
-
-            fetch(URL_SCRIPT_GOOGLE, {
-                method: 'POST',
-                body: JSON.stringify({
-                    action: 'eliminarReporte',
-                    proyecto: proyecto,
-                    mes: mesVal,
-                    anio: anio,
-                    ...getAuthPayload(),
-                    rowNumber: item.rowNumber,
-                    fileUrl: item.url,
-                    supervisor: item.supervisor,
-                    fechaReporte: item.fecha,
-                    ubicacion: item.ubicacion,
-                    subUbicacion: item.subUbicacion
-                })
-            })
-            .then(res => res.json())
-            .then(data => {
+            try {
+                await window.SUPERVISION_FB.moverReporteAPapelera(
+                    reporteId,
+                    (sesionActual && sesionActual.supervisor) || 'ADMINISTRADOR'
+                );
                 hideLoading();
-                if (data.status === 'success') {
-                    invalidarDatosCacheSesion();
-                    Swal.fire('Eliminado', data.data.message, 'success').then(() => consultarDatos(true));
-                } else {
-                    Swal.fire('Error', data.message, 'error');
-                }
-            })
-            .catch(() => {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Movido a la papelera',
+                    text: 'El reporte se puede restaurar en cualquier momento desde la Papelera General.',
+                    timer: 1800,
+                    showConfirmButton: false
+                });
+            } catch (e) {
                 hideLoading();
-                Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
-            });
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudo eliminar el reporte.', 'error');
+            }
         }
 
         // =========================================================
-        // PAPELERA (SOLO ADMINISTRADOR, SIN CONTRASEÑA DE PROYECTO)
+        // PAPELERA GENERAL EN TIEMPO REAL (SOLO ADMINISTRADOR)
         // =========================================================
-        async function abrirPapelera(proyectoForzado = '') {
+        async function abrirPapelera() {
             if (!modoAdmin) {
                 Swal.fire('Acceso restringido', 'Solo el Modo Administrador puede acceder a la papelera.', 'warning');
                 return;
             }
 
-            let proyecto = proyectoForzado || document.getElementById('filtroProyecto').value;
-            if (!proyecto || proyecto === 'TODOS') {
-                if (listaProyectosDisponibles.length === 0) {
-                    Swal.fire('Atención', 'No hay proyectos disponibles.', 'warning');
-                    return;
-                }
-                const opciones = {};
-                listaProyectosDisponibles.forEach(p => { opciones[p] = p; });
-                const sel = await Swal.fire({
-                    title: 'Papelera de Reciclaje',
-                    text: 'Selecciona el proyecto cuya papelera deseas revisar:',
-                    input: 'select',
-                    inputOptions: opciones,
-                    inputPlaceholder: 'Seleccionar proyecto...',
-                    showCancelButton: true,
-                    confirmButtonText: 'Abrir papelera',
-                    cancelButtonText: 'Cancelar'
-                });
-                restaurarEstadoBody();
-                if (!sel.isConfirmed || !sel.value) return;
-                proyecto = sel.value;
-            }
-
-            proyectoPapeleraActual = proyecto;
+            proyectoPapeleraActual = 'TODOS';
 
             showLoading();
             try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({ action: 'obtenerPapelera', proyecto: proyecto, ...getAuthPayload() })
-                }).then(r => r.json());
-
+                datosPapeleraGlobal = await window.SUPERVISION_FB.obtenerPapeleraGeneral();
                 hideLoading();
 
-                if (resp.status !== 'success') {
-                    Swal.fire('Error', resp.message, 'error');
-                    return;
+                const selProy = document.getElementById('papeleraFiltroProyecto');
+                if (selProy) {
+                    const prevVal = selProy.value || 'TODOS';
+                    const proys = Array.from(new Set(datosPapeleraGlobal.map(it => it.proyecto).filter(Boolean)))
+                        .sort((a, b) => a.localeCompare(b, 'es'));
+                    selProy.innerHTML = '<option value="TODOS">Todos los proyectos</option>' +
+                        proys.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+                    selProy.value = (prevVal !== 'TODOS' && proys.includes(prevVal)) ? prevVal : 'TODOS';
                 }
-
-                datosPapeleraGlobal = resp.data.items;
-                document.getElementById('papeleraProyectoNombre').textContent = proyecto;
-                renderizarPapelera(datosPapeleraGlobal);
+                filtrarPapeleraLocal();
                 modalPapelera.show();
             } catch (e) {
                 hideLoading();
                 console.error(e);
-                Swal.fire('Error', 'No se pudo cargar la papelera.', 'error');
+                Swal.fire('Error', e.message || 'No se pudo cargar la papelera.', 'error');
             }
+        }
+
+        function filtrarPapeleraLocal() {
+            const selProy = document.getElementById('papeleraFiltroProyecto');
+            const filtro = selProy ? selProy.value : 'TODOS';
+            const lista = filtro === 'TODOS'
+                ? datosPapeleraGlobal
+                : datosPapeleraGlobal.filter(it => it.proyecto === filtro);
+            const lbl = document.getElementById('papeleraProyectoNombre');
+            if (lbl) {
+                lbl.textContent = filtro === 'TODOS'
+                    ? `General (${lista.length})`
+                    : `${filtro} (${lista.length})`;
+            }
+            renderizarPapelera(lista);
         }
 
         function renderizarPapelera(items) {
@@ -1066,23 +1108,28 @@
             }
             vacia.style.display = 'none';
 
-            items.forEach((it, idx) => {
+            items.forEach((it) => {
+                const origIdx = datosPapeleraGlobal.indexOf(it);
                 const ubic = it.ubicacion || '-';
                 const sub = it.subUbicacion || '-';
                 const fechaElim = it.fechaEliminacion || '-';
                 const horaElim = it.horaEliminacion ? ' ' + it.horaEliminacion : '';
+                const proyBadge = it.proyecto
+                    ? `<span class="badge badge-proyecto">${escapeHtml(it.proyecto)}</span>`
+                    : '<span class="text-muted small">-</span>';
 
                 const tr = document.createElement('tr');
                 tr.innerHTML = `
                     <td class="fw-bold">${escapeHtml(it.fechaReporte || '-')}</td>
+                    <td>${proyBadge}</td>
                     <td>${escapeHtml(it.supervisor || '-')}</td>
                     <td>${ubic !== '-' ? `<span class="badge badge-ubicacion">${escapeHtml(ubic)}</span>` : '-'}</td>
                     <td>${sub !== '-' ? `<span class="badge badge-sub">${escapeHtml(sub)}</span>` : '-'}</td>
                     <td class="small text-muted">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</td>
                     <td class="text-center">
-                        ${it.url ? `<button class="btn btn-action btn-pdf" onclick="verPDF('${it.url}')" title="Ver PDF"><i class="fas fa-eye"></i></button>` : ''}
-                        <button class="btn btn-action btn-restore" onclick="confirmarRestaurar(${idx})" title="Restaurar"><i class="fas fa-undo"></i></button>
-                        <button class="btn btn-action btn-delete" onclick="confirmarEliminarDefinitivo(${idx})" title="Borrar definitivamente"><i class="fas fa-trash-alt"></i></button>
+                        ${it.url ? `<button class="btn btn-action btn-pdf" onclick="verPDF('${escapeHtml(it.url)}')" title="Ver PDF"><i class="fas fa-eye"></i></button>` : ''}
+                        <button class="btn btn-action btn-restore" onclick="confirmarRestaurar(${origIdx})" title="Restaurar"><i class="fas fa-undo"></i></button>
+                        <button class="btn btn-action btn-delete" onclick="confirmarEliminarDefinitivo(${origIdx})" title="Borrar definitivamente"><i class="fas fa-trash-alt"></i></button>
                     </td>
                 `;
                 tbody.appendChild(tr);
@@ -1094,8 +1141,8 @@
             const item = datosPapeleraGlobal[index];
             if (!item) return;
 
-            const proyecto = proyectoPapeleraActual || document.getElementById('filtroProyecto').value;
-            if (!proyecto || proyecto === 'TODOS') return;
+            const proyecto = item.proyecto || '';
+            if (!proyecto) return;
 
             const result = await swalConInput({
                 title: 'Restaurar Reporte',
@@ -1103,6 +1150,7 @@
                     <div class="text-start">
                         <p>El reporte se restaurará a su hoja original del mes en <strong>${escapeHtml(proyecto)}</strong>.</p>
                         <div class="alert alert-info small mt-2 mb-0">
+                            <strong>Proyecto:</strong> ${escapeHtml(proyecto)}<br>
                             <strong>Fecha:</strong> ${escapeHtml(item.fechaReporte || '-')}<br>
                             <strong>Supervisor:</strong> ${escapeHtml(item.supervisor || '-')}<br>
                             <strong>Ubicación:</strong> ${escapeHtml(item.ubicacion || '-')}
@@ -1121,32 +1169,19 @@
 
             showLoading();
             try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'restaurarReporte',
-                        proyecto: proyecto,
-                        ...getAuthPayload(),
-                        papeleraRow: item.rowNumber
-                    })
-                }).then(r => r.json());
-
+                await window.SUPERVISION_FB.restaurarReporteDePapelera(item.id || item.reporteId);
                 hideLoading();
-
-                if (resp.status === 'success') {
-                    invalidarDatosCacheSesion();
-                    Swal.fire('Restaurado', resp.data.message, 'success')
-                        .then(() => {
-                            abrirPapelera(proyecto);
-                            consultarDatos(false);
-                        });
-                } else {
-                    Swal.fire('Error', resp.message, 'error');
-                }
+                datosPapeleraGlobal = datosPapeleraGlobal.filter(x => (x.id || x.reporteId) !== (item.id || item.reporteId));
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Reporte restaurado',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+                });
             } catch (e) {
                 hideLoading();
                 console.error(e);
-                Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
+                Swal.fire('Error', e.message || 'No se pudo restaurar el reporte.', 'error');
             }
         }
 
@@ -1155,14 +1190,13 @@
             const item = datosPapeleraGlobal[index];
             if (!item) return;
 
-            const proyecto = proyectoPapeleraActual || document.getElementById('filtroProyecto').value;
-            if (!proyecto || proyecto === 'TODOS') return;
+            const proyecto = item.proyecto || 'General';
 
             const result = await swalConInput({
                 title: 'Eliminar DEFINITIVAMENTE',
                 html: `
                     <div class="text-start">
-                        <p>El registro se eliminará de la papelera de <strong>${escapeHtml(proyecto)}</strong> y el PDF se moverá a la carpeta basurero de Drive.</p>
+                        <p>El registro se eliminará permanentemente de la papelera de <strong>${escapeHtml(proyecto)}</strong>.</p>
                         <div class="alert alert-danger small mt-2 mb-0">
                             <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
                         </div>
@@ -1180,29 +1214,103 @@
 
             showLoading();
             try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'eliminarDefinitivo',
-                        proyecto: proyecto,
-                        ...getAuthPayload(),
-                        papeleraRow: item.rowNumber,
-                        fileUrl: item.url
-                    })
-                }).then(r => r.json());
-
+                await window.SUPERVISION_FB.eliminarReporteDefinitivo(item.id || item.reporteId);
                 hideLoading();
-
-                if (resp.status === 'success') {
-                    Swal.fire('Eliminado definitivamente', resp.data.message, 'success')
-                        .then(() => abrirPapelera(proyecto));
-                } else {
-                    Swal.fire('Error', resp.message, 'error');
-                }
+                datosPapeleraGlobal = datosPapeleraGlobal.filter(x => (x.id || x.reporteId) !== (item.id || item.reporteId));
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Eliminado definitivamente',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+                });
             } catch (e) {
                 hideLoading();
                 console.error(e);
-                Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
+                Swal.fire('Error', e.message || 'No se pudo eliminar definitivamente.', 'error');
+            }
+        }
+
+        // =========================================================
+        // IMPORTAR HISTÓRICO DESDE GOOGLE SHEETS (SOLO ADMIN)
+        // =========================================================
+        async function abrirImportarDesdeSheets() {
+            if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.importarHistoricoDesdeSheets !== 'function') {
+                return;
+            }
+            const mesActual = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
+            const anioActual = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
+
+            const { value: formValues, isConfirmed } = await Swal.fire({
+                title: 'Importar histórico desde Google Sheets',
+                html: `
+                    <div class="text-start">
+                        <p class="small text-muted mb-3">
+                            Trae los reportes, hallazgos y programación existentes en tus hojas de Google Sheets del periodo seleccionado hacia la base de datos en tiempo real. No duplica registros existentes.
+                        </p>
+                        <div class="row g-2 mb-3">
+                            <div class="col-7">
+                                <label class="form-label small fw-semibold mb-1" for="impMes">Mes</label>
+                                <select id="impMes" class="form-select form-select-sm">
+                                    ${mesesNombres.map((m, i) => `<option value="${i + 1}" ${i + 1 === mesActual ? 'selected' : ''}>${m}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="col-5">
+                                <label class="form-label small fw-semibold mb-1" for="impAnio">Año</label>
+                                <input type="number" id="impAnio" class="form-control form-control-sm" value="${anioActual}" min="2023" max="2035">
+                            </div>
+                        </div>
+                        <div class="mb-1">
+                            <label class="form-label small fw-semibold mb-1" for="impPwd">Contraseña de administrador del Script</label>
+                            <div class="input-group input-group-sm">
+                                <input type="password" id="impPwd" class="form-control" placeholder="Contraseña del script de Google">
+                                <button type="button" class="btn btn-outline-secondary" id="impTogglePwd" tabindex="-1" title="Mostrar/ocultar">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                `,
+                showCancelButton: true,
+                confirmButtonText: 'Importar ahora',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#2C73D2',
+                didOpen: () => {
+                    const btn = document.getElementById('impTogglePwd');
+                    const inp = document.getElementById('impPwd');
+                    if (btn && inp) {
+                        btn.addEventListener('click', () => {
+                            const show = inp.type === 'password';
+                            inp.type = show ? 'text' : 'password';
+                            btn.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+                        });
+                    }
+                },
+                preConfirm: () => {
+                    const mes = parseInt(document.getElementById('impMes').value, 10);
+                    const anio = parseInt(document.getElementById('impAnio').value, 10);
+                    const adminPassword = String(document.getElementById('impPwd').value || '').trim();
+                    if (!adminPassword) {
+                        Swal.showValidationMessage('Ingresa la contraseña de administrador del Script de Google.');
+                        return false;
+                    }
+                    return { mes, anio, adminPassword };
+                }
+            });
+            if (!isConfirmed || !formValues) return;
+
+            showLoading();
+            try {
+                const res = await window.SUPERVISION_FB.importarHistoricoDesdeSheets(formValues);
+                hideLoading();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Importación completada',
+                    html: `Se sincronizaron a tiempo real:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.`
+                });
+            } catch (err) {
+                hideLoading();
+                console.error(err);
+                Swal.fire('Error al importar', err.message || 'Verifica la contraseña e intenta de nuevo.', 'error');
             }
         }
 
@@ -1640,32 +1748,13 @@
 
             showLoading();
             try {
-                const resp = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'eliminarHallazgo',
-                        proyecto: proyecto,
-                        ...getAuthPayload(),
-                        idHallazgo: idHallazgo
-                    })
-                }).then(r => r.json());
+                await window.SUPERVISION_FB.eliminarHallazgoAdmin(idHallazgo);
                 hideLoading();
-                if (resp.status === 'success') {
-                    if (rawDatasetMes && Array.isArray(rawDatasetMes.hallazgosLista)) {
-                        rawDatasetMes.hallazgosLista = rawDatasetMes.hallazgosLista.filter(x => x.idHallazgo !== idHallazgo);
-                        guardarDatosCache(document.getElementById('filtroMes').value, document.getElementById('filtroAnio').value, rawDatasetMes);
-                        aplicarFiltrosLocalesYRenderizar();
-                    }
-                    if (reporteModalActual) {
-                        renderizarModalHallazgosDeReporte(reporteModalActual);
-                    }
-                    Swal.fire({ icon: 'success', title: 'Hallazgo eliminado', toast: true, position: 'top-end', showConfirmButton: false, timer: 2000 });
-                } else {
-                    Swal.fire('Error', resp.message || 'No se pudo eliminar.', 'error');
-                }
+                Swal.fire({ icon: 'success', title: 'Hallazgo eliminado', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
             } catch (e) {
                 hideLoading();
-                Swal.fire('Error', 'Error de conexión.', 'error');
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudo eliminar el hallazgo.', 'error');
             }
         }
 

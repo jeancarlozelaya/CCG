@@ -11,7 +11,6 @@ const MESES_ES = [
 const DIAS_SEMANA_ES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
 let sesionActual = null;
-let modoLoginInline = 'supervisor';
 let vistaActual = 'calendario';
 let programacionMes = [];
 let borradoresAgenda = [];
@@ -23,6 +22,17 @@ let anioActivo = new Date().getFullYear();
 let fechaSeleccionada = obtenerFechaHoyISO();
 let lunesSemanaActiva = obtenerLunesDeFecha(obtenerFechaHoyISO());
 let modalProgramacion = null;
+
+// Estado en tiempo real (Firestore onSnapshot)
+let rawProgramacionesAnio = [];
+let rawReportesAnio = [];
+let rawHallazgosTodos = [];
+let unsubProgramaciones = null;
+let unsubReportes = null;
+let unsubHallazgos = null;
+let anioSuscrito = null;
+let uidSuscrito = null;
+let primerSnapshotRecibido = false;
 
 function getDraftStorageKey() {
     if (!sesionActual) return '';
@@ -210,42 +220,31 @@ function renderEstadoHtml(item) {
 // SESIÓN Y CONFIGURACIÓN
 // =========================================================
 
-function seleccionarModoLogin(modo) {
-    modoLoginInline = modo === 'admin' ? 'admin' : 'supervisor';
-    document.getElementById('tabLoginSup')?.classList.toggle('active', modoLoginInline === 'supervisor');
-    document.getElementById('tabLoginAdmin')?.classList.toggle('active', modoLoginInline === 'admin');
-    const wrap = document.getElementById('wrapLoginSupSelect');
-    const sel = document.getElementById('loginSupervisorSelect');
-    if (wrap) wrap.style.display = modoLoginInline === 'admin' ? 'none' : 'block';
-    if (sel) sel.required = modoLoginInline !== 'admin';
-    document.getElementById('loginPasswordInput')?.focus();
+async function iniciarSesionGoogleDesdeAgenda() {
+    if (!window.SUPERVISION_AUTH) return;
+    try {
+        const nueva = await window.SUPERVISION_AUTH.iniciarSesionGoogle();
+        if (nueva) {
+            sesionActual = nueva;
+            await activarWorkspaceConSesion();
+        }
+    } catch (err) {
+        if (err && err.code !== 'auth/popup-closed-by-user' && err.code !== 'auth/cancelled-popup-request') {
+            Swal.fire('No se pudo iniciar sesión', err.message || 'Intenta nuevamente.', 'error');
+        }
+    }
 }
 
-async function enviarLoginInline(ev) {
-    ev.preventDefault();
-    const esAdmin = modoLoginInline === 'admin';
-    const supervisor = document.getElementById('loginSupervisorSelect').value;
-    const password = document.getElementById('loginPasswordInput').value;
-
-    if (!esAdmin && !supervisor) {
-        Swal.fire('Selecciona tu usuario', 'Elige tu nombre de supervisor para continuar.', 'warning');
-        return;
-    }
-    if (!password) {
-        Swal.fire('Contraseña requerida', 'Ingresa tu contraseña.', 'warning');
-        return;
-    }
-
-    showLoading();
-    try {
-        sesionActual = await window.SUPERVISION_AUTH.iniciarSesionAPI({ supervisor, password, esAdmin });
-        hideLoading();
-        document.getElementById('loginPasswordInput').value = '';
-        await activarWorkspaceConSesion();
-    } catch (err) {
-        hideLoading();
-        Swal.fire('Acceso denegado', err.message || 'Credenciales incorrectas.', 'error');
-    }
+function detenerSuscripcionesAgenda() {
+    try { if (typeof unsubProgramaciones === 'function') unsubProgramaciones(); } catch (e) {}
+    try { if (typeof unsubReportes === 'function') unsubReportes(); } catch (e) {}
+    try { if (typeof unsubHallazgos === 'function') unsubHallazgos(); } catch (e) {}
+    unsubProgramaciones = null;
+    unsubReportes = null;
+    unsubHallazgos = null;
+    anioSuscrito = null;
+    uidSuscrito = null;
+    primerSnapshotRecibido = false;
 }
 
 function abrirConfig() {
@@ -265,28 +264,26 @@ function actualizarModalConfig() {
     const iconEl = document.getElementById('cfgSessionIcon');
     const btnGestSup = document.getElementById('btnCfgGestionSupervisores');
     const btnPwd = document.getElementById('btnCfgCambiarPwd');
-    const lblPwd = document.getElementById('lblCfgCambiarPwd');
     const btnOut = document.getElementById('btnCfgCerrarSesion');
+
+    if (btnPwd) btnPwd.style.display = 'none';
 
     if (sesionActual) {
         const esAdmin = sesionActual.role === 'admin';
         if (nombreEl) nombreEl.textContent = esAdmin ? 'Administrador' : sesionActual.supervisor;
         if (descEl) {
             descEl.textContent = esAdmin
-                ? 'Acceso completo al equipo, cumplimiento, hallazgos, supervisores y programación conjunta.'
-                : 'Solo tú y el administrador pueden ver y editar tu programación personal.';
+                ? 'Acceso en tiempo real al equipo, cumplimiento, hallazgos, supervisores y programación conjunta.'
+                : 'Sincronización en tiempo real. Solo tú y el administrador ven tu programación.';
         }
         if (iconEl) iconEl.className = esAdmin ? 'fas fa-user-shield text-warning' : 'fas fa-user-check text-success';
         if (btnGestSup) btnGestSup.style.display = esAdmin ? 'block' : 'none';
-        if (btnPwd) btnPwd.style.display = 'block';
-        if (lblPwd) lblPwd.textContent = esAdmin ? 'Restablecer contraseña de supervisor' : 'Cambiar mi contraseña';
         if (btnOut) btnOut.style.display = 'block';
     } else {
         if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
-        if (descEl) descEl.textContent = 'Inicia sesión como supervisor o administrador para gestionar la programación.';
+        if (descEl) descEl.textContent = 'Inicia sesión con Google para gestionar la programación.';
         if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
         if (btnGestSup) btnGestSup.style.display = 'none';
-        if (btnPwd) btnPwd.style.display = 'none';
         if (btnOut) btnOut.style.display = 'none';
     }
 }
@@ -296,40 +293,58 @@ async function abrirGestionSupervisoresDesdeAgenda() {
     if (!sesionActual || sesionActual.role !== 'admin') return;
     if (!window.SUPERVISION_AUTH || typeof window.SUPERVISION_AUTH.abrirModalGestionSupervisores !== 'function') return;
     const huboCambios = await window.SUPERVISION_AUTH.abrirModalGestionSupervisores({
-        onChanged: (activos) => refrescarSelectsSupervisores(activos)
+        onChanged: (activos) => {
+            refrescarSelectsSupervisores(activos);
+            reconstruirVistaDesdeSnapshots();
+        }
     });
     if (huboCambios) {
-        await cargarAgendaMes({ forzarRefresco: true });
+        reconstruirVistaDesdeSnapshots();
     }
 }
 
-async function abrirCambioPasswordDesdeConfig(supervisorObjetivo = '') {
+async function abrirCambioPasswordDesdeConfig() {
     cerrarConfig();
-    if (!sesionActual) return;
-    await window.SUPERVISION_AUTH.abrirModalCambiarPassword({ supervisorObjetivo });
+    Swal.fire('Acceso con Google', 'El inicio de sesión ahora se protege con tu cuenta de Google.', 'info');
 }
 
 async function cambiarUsuarioDesdeConfig() {
     cerrarConfig();
+    detenerSuscripcionesAgenda();
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cerrarSesionCompleta === 'function') {
+        await window.SUPERVISION_AUTH.cerrarSesionCompleta();
+    }
     const nueva = await window.SUPERVISION_AUTH.abrirModalLogin();
     if (nueva) {
         sesionActual = nueva;
         await activarWorkspaceConSesion();
+    } else {
+        sesionActual = null;
+        mostrarVistaLogin();
     }
 }
 
-function cerrarSesionDesdeConfig() {
+async function cerrarSesionDesdeConfig() {
     cerrarConfig();
-    window.SUPERVISION_AUTH.clearSession();
+    detenerSuscripcionesAgenda();
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cerrarSesionCompleta === 'function') {
+        await window.SUPERVISION_AUTH.cerrarSesionCompleta();
+    } else if (window.SUPERVISION_AUTH) {
+        window.SUPERVISION_AUTH.clearSession();
+    }
     sesionActual = null;
     programacionMes = [];
     borradoresAgenda = [];
     resumenEquipoMes = [];
     hallazgosMes = [];
+    rawProgramacionesAnio = [];
+    rawReportesAnio = [];
+    rawHallazgosTodos = [];
     mostrarVistaLogin();
 }
 
 function mostrarVistaLogin() {
+    detenerSuscripcionesAgenda();
     document.getElementById('vistaWorkspace').style.display = 'none';
     document.getElementById('vistaLogin').style.display = 'flex';
     actualizarModalConfig();
@@ -345,14 +360,13 @@ async function activarWorkspaceConSesion() {
     document.getElementById('btnVistaEquipo').style.display = esAdmin ? 'inline-flex' : 'none';
     const btnGestTop = document.getElementById('btnGestionSupervisoresTop');
     if (btnGestTop) btnGestTop.style.display = esAdmin ? 'inline-flex' : 'none';
-    document.getElementById('lblBtnPwdTop').textContent = esAdmin ? 'Contraseñas' : 'Cambiar contraseña';
 
     document.getElementById('tituloAgenda').textContent = esAdmin
         ? 'Panel de Programación del Equipo'
         : `Agenda de ${sesionActual.supervisor}`;
     document.getElementById('subtituloAgenda').textContent = esAdmin
-        ? 'Administrador · Vista conjunta de programación, cumplimiento y hallazgos'
-        : 'Supervisor · Plan por día y hora sin traslapes';
+        ? 'Administrador · Vista en tiempo real de programación, cumplimiento y hallazgos'
+        : 'Supervisor · Plan por día y hora en tiempo real';
 
     if (!esAdmin && vistaActual === 'equipo') {
         vistaActual = 'calendario';
@@ -560,8 +574,129 @@ function guardarSnapshotLocalEnCache() {
     });
 }
 
+function reconstruirVistaDesdeSnapshots() {
+    if (!sesionActual) return;
+    const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
+    const norm = v => String(v || '').trim().toLowerCase();
+
+    const reportesMes = rawReportesAnio.filter(r =>
+        Number(r.anio) === Number(anioActivo) && Number(r.mes) === Number(mesActivo)
+    );
+
+    // Cruzar programaciones del mes con reportes del mes para detectar realizadas automáticamente
+    const progMesLista = rawProgramacionesAnio
+        .filter(p => String(p.fechaProgramada || '').startsWith(prefijoMes))
+        .map(p => {
+            if (p.estado === 'Cancelada' || p.cancelada) {
+                return { ...p, cancelada: true, realizada: false, estado: 'Cancelada' };
+            }
+            let realizada = p.estado === 'Realizada' || Boolean(p.realizada);
+            let fechaReal = p.fechaRealizada || p.fechaRealizacion || '';
+            if (!realizada) {
+                const matchRep = reportesMes.find(r =>
+                    (r.programacionId && r.programacionId === p.id) ||
+                    (norm(r.supervisor) === norm(p.colaborador || p.supervisor) &&
+                     norm(r.proyecto) === norm(p.proyecto) &&
+                     String(r.fechaIso || '') === String(p.fechaProgramada || ''))
+                );
+                if (matchRep) {
+                    realizada = true;
+                    fechaReal = matchRep.fecha || matchRep.fechaIso || '';
+                }
+            }
+            const estado = realizada ? 'Realizada' : resolverEstadoLocal({ ...p, realizada: false });
+            return {
+                ...p,
+                colaborador: p.colaborador || p.supervisor || '',
+                realizada,
+                cancelada: false,
+                fechaRealizacion: fechaReal,
+                estado
+            };
+        });
+
+    // Construir resumen por supervisor (para vista Equipo del Admin y KPIs)
+    const mapaSup = new Map();
+    const registrarSup = (nombre) => {
+        const limpio = String(nombre || '').trim();
+        if (!limpio) return null;
+        const k = norm(limpio);
+        if (!mapaSup.has(k)) {
+            mapaSup.set(k, {
+                supervisor: limpio,
+                programadas: 0,
+                realizadasProgramadas: 0,
+                pendientes: 0,
+                atrasadas: 0,
+                totalReportesMes: 0,
+                sumaPuntaje: 0,
+                conteoPuntaje: 0,
+                puntajePromedio: null,
+                hallazgosAbiertos: 0,
+                hallazgosEnProceso: 0,
+                hallazgosCerrados: 0,
+                cumplimientoPct: 0
+            });
+        }
+        return mapaSup.get(k);
+    };
+
+    if (sesionActual.role === 'admin') {
+        const baseSups = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
+            ? window.SUPERVISION_AUTH.getCachedSupervisores()
+            : SUPERVISORES_LIST;
+        baseSups.forEach(registrarSup);
+    } else if (sesionActual.supervisor) {
+        registrarSup(sesionActual.supervisor);
+    }
+
+    progMesLista.forEach(p => {
+        if (p.cancelada || p.estado === 'Cancelada') return;
+        const row = registrarSup(p.colaborador || p.supervisor);
+        if (!row) return;
+        row.programadas++;
+        if (p.realizada || p.estado === 'Realizada') row.realizadasProgramadas++;
+        else if (p.estado === 'Atrasada') row.atrasadas++;
+        else row.pendientes++;
+    });
+
+    reportesMes.forEach(r => {
+        const row = registrarSup(r.supervisor);
+        if (!row) return;
+        row.totalReportesMes++;
+        if (r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje))) {
+            row.sumaPuntaje += Number(r.puntaje);
+            row.conteoPuntaje++;
+        }
+    });
+
+    rawHallazgosTodos.forEach(h => {
+        const row = registrarSup(h.supervisor);
+        if (!row) return;
+        if (h.estado === 'Cerrado') row.hallazgosCerrados++;
+        else if (h.estado === 'En Proceso') row.hallazgosEnProceso++;
+        else row.hallazgosAbiertos++;
+    });
+
+    const resumenLista = Array.from(mapaSup.values()).map(row => {
+        row.puntajePromedio = row.conteoPuntaje > 0
+            ? Number((row.sumaPuntaje / row.conteoPuntaje).toFixed(1))
+            : null;
+        row.cumplimientoPct = row.programadas > 0
+            ? Math.round((row.realizadasProgramadas / row.programadas) * 100)
+            : (row.totalReportesMes > 0 ? 100 : 0);
+        return row;
+    }).sort((a, b) => a.supervisor.localeCompare(b.supervisor, 'es'));
+
+    aplicarDatosAgenda({
+        programacion: progMesLista,
+        resumenPorSupervisor: resumenLista,
+        hallazgosDetalle: rawHallazgosTodos
+    });
+}
+
 async function cargarAgendaMes({ forzarRefresco = false } = {}) {
-    if (!sesionActual || !sesionActual.token) {
+    if (!sesionActual || !window.SUPERVISION_FB) {
         mostrarVistaLogin();
         return;
     }
@@ -570,66 +705,77 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     mesActivo = mesSolicitado;
     anioActivo = anioSolicitado;
 
-    const seq = ++solicitudAgendaSeq;
-    const cached = window.SUPERVISION_AUTH
-        ? window.SUPERVISION_AUTH.getCachedAgenda(mesSolicitado, anioSolicitado)
-        : null;
-
-    if (cached) {
-        aplicarDatosAgenda(cached);
+    // Si ya estamos suscritos al mismo año y usuario, recalcular en memoria al instante (0ms)
+    if (!forzarRefresco && unsubProgramaciones && anioSuscrito === anioSolicitado && uidSuscrito === sesionActual.uid) {
+        reconstruirVistaDesdeSnapshots();
+        return;
     }
 
-    const usarOverlay = !cached && !forzarRefresco;
-    if (usarOverlay) showLoading();
+    detenerSuscripcionesAgenda();
+    anioSuscrito = anioSolicitado;
+    uidSuscrito = sesionActual.uid;
+    primerSnapshotRecibido = false;
+
+    if (!forzarRefresco) showLoading();
     else marcarRefrescoAgenda(true);
 
+    const onErr = (err) => {
+        hideLoading();
+        marcarRefrescoAgenda(false);
+        console.error('Error en suscripción Firestore:', err);
+        Swal.fire('Error de sincronización', 'No se pudo conectar en tiempo real con la base de datos.', 'error');
+    };
+
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerAgendaSupervisor',
-                sessionToken: sesionActual.token,
-                mes: mesSolicitado,
-                anio: anioSolicitado
-            })
-        }).then(r => r.json());
+        unsubProgramaciones = await window.SUPERVISION_FB.suscribirProgramaciones(
+            anioSolicitado,
+            sesionActual,
+            (lista) => {
+                rawProgramacionesAnio = lista;
+                if (!primerSnapshotRecibido) {
+                    primerSnapshotRecibido = true;
+                    hideLoading();
+                    marcarRefrescoAgenda(false);
+                }
+                reconstruirVistaDesdeSnapshots();
+            },
+            onErr
+        );
 
-        if (usarOverlay) hideLoading();
-        else marcarRefrescoAgenda(false);
+        unsubReportes = await window.SUPERVISION_FB.suscribirReportes(
+            anioSolicitado,
+            sesionActual,
+            (lista) => {
+                rawReportesAnio = lista;
+                reconstruirVistaDesdeSnapshots();
+            },
+            (err) => console.warn('Error suscribirReportes:', err)
+        );
 
-        if (seq !== solicitudAgendaSeq) return;
-
-        if (resp.status !== 'success') {
-            const msg = String(resp.message || 'No se pudo cargar la agenda.');
-            if (msg.toLowerCase().includes('sesión') || msg.toLowerCase().includes('autorizada')) {
-                window.SUPERVISION_AUTH.clearSession();
-                sesionActual = null;
-                mostrarVistaLogin();
-            }
-            if (!cached || forzarRefresco) Swal.fire('Aviso', msg, 'warning');
-            return;
-        }
-
-        const data = resp.data || {};
-        if (window.SUPERVISION_AUTH) {
-            window.SUPERVISION_AUTH.setCachedAgenda(mesSolicitado, anioSolicitado, data);
-        }
-        aplicarDatosAgenda(data);
+        unsubHallazgos = await window.SUPERVISION_FB.suscribirHallazgos(
+            sesionActual,
+            (lista) => {
+                rawHallazgosTodos = lista;
+                reconstruirVistaDesdeSnapshots();
+            },
+            (err) => console.warn('Error suscribirHallazgos:', err)
+        );
 
         if (forzarRefresco) {
-            Swal.fire({
-                icon: 'success',
-                title: 'Agenda actualizada',
-                toast: true, position: 'top-end', showConfirmButton: false, timer: 1500
-            });
+            setTimeout(() => {
+                marcarRefrescoAgenda(false);
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Sincronizado en tiempo real',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+                });
+            }, 350);
         }
     } catch (e) {
-        if (usarOverlay) hideLoading();
-        else marcarRefrescoAgenda(false);
+        hideLoading();
+        marcarRefrescoAgenda(false);
         console.error(e);
-        if (!cached) {
-            Swal.fire('Error', 'No se pudo conectar con el servidor.', 'error');
-        }
+        Swal.fire('Error', e.message || 'No se pudo iniciar la sincronización en tiempo real.', 'error');
     }
 }
 
@@ -1198,14 +1344,9 @@ function renderizarTablaEquipo() {
                     <span class="text-success fw-semibold">${halCerrados} cerrados</span>
                 </td>
                 <td class="text-center">
-                    <div class="d-inline-flex gap-1">
-                        <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="verAgendaDeSupervisor('${supEsc}')">
-                            Ver agenda
-                        </button>
-                        <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirCambioPasswordDesdeConfig('${supEsc}')" title="Restablecer contraseña">
-                            <i class="fas fa-key"></i>
-                        </button>
-                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="verAgendaDeSupervisor('${supEsc}')">
+                        Ver agenda
+                    </button>
                 </td>
             </tr>
         `;
@@ -1654,28 +1795,17 @@ async function guardarProgramacion(ev) {
     }
 
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'guardarProgramacion',
-                sessionToken: sesionActual.token,
-                id: id,
-                fechaProgramada: fechaProgramada,
-                horaInicio: horaInicio,
-                horaFin: horaFin,
-                colaborador: colaborador,
-                proyecto: proyecto,
-                ubicacion: ubicacion,
-                subUbicacion: subUbicacion,
-                notas: notas,
-                activa: true
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success') {
-            Swal.fire('No se pudo guardar', resp.message || 'Verifica los datos e intenta nuevamente.', 'error');
-            return;
-        }
+        await window.SUPERVISION_FB.editarProgramacionAdmin(id, {
+            fechaProgramada,
+            horaInicio,
+            horaFin,
+            supervisor: colaborador,
+            colaborador,
+            proyecto,
+            ubicacion,
+            subUbicacion,
+            notas
+        });
 
         modalProgramacion.hide();
         fechaSeleccionada = fechaProgramada;
@@ -1684,52 +1814,22 @@ async function guardarProgramacion(ev) {
         const mFecha = fechaProgramada.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         const nuevoMes = mFecha ? parseInt(mFecha[2], 10) : mesActivo;
         const nuevoAnio = mFecha ? parseInt(mFecha[1], 10) : anioActivo;
-        const cambioDeMes = (nuevoMes !== mesActivo || nuevoAnio !== anioActivo);
-
-        const savedItem = (resp.data && resp.data.item) ? resp.data.item : {
-            id: (resp.data && resp.data.id) || id,
-            fechaProgramada,
-            horaInicio,
-            horaFin,
-            colaborador,
-            proyecto,
-            ubicacion,
-            subUbicacion,
-            notas,
-            realizada: false,
-            cancelada: false,
-            fechaRealizacion: '',
-            estado: resolverEstadoLocal({ fechaProgramada, realizada: false })
-        };
-
-        if (cambioDeMes) {
-            if (id) {
-                programacionMes = programacionMes.filter(p => p.id !== id);
-                recalcularResumenLocal();
-                guardarSnapshotLocalEnCache();
-            }
+        if (nuevoMes !== mesActivo || nuevoAnio !== anioActivo) {
             mesActivo = nuevoMes;
             anioActivo = nuevoAnio;
             document.getElementById('filtroMes').value = String(mesActivo);
             document.getElementById('filtroAnio').value = String(anioActivo);
             cargarAgendaMes();
-        } else {
-            const idx = programacionMes.findIndex(p => p.id === savedItem.id);
-            if (idx >= 0) programacionMes[idx] = savedItem;
-            else programacionMes.push(savedItem);
-            recalcularResumenLocal();
-            guardarSnapshotLocalEnCache();
-            renderizarTodo();
         }
 
         Swal.fire({
             icon: 'success',
             title: 'Programación actualizada',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
         });
     } catch (e) {
         console.error(e);
-        Swal.fire('Error', 'Error de conexión al guardar la programación.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo actualizar la programación.', 'error');
     } finally {
         if (btnGuardar) {
             btnGuardar.disabled = false;
@@ -1773,55 +1873,38 @@ async function enviarBorradoresAgenda() {
     showLoading(`Enviando ${borradoresAgenda.length} supervisión(es)...`);
 
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'guardarProgramacionesLote',
-                sessionToken: sesionActual.token,
-                items: borradoresAgenda.map(b => ({
-                    fechaProgramada: b.fechaProgramada,
-                    horaInicio: b.horaInicio,
-                    horaFin: b.horaFin,
-                    colaborador: b.colaborador,
-                    proyecto: b.proyecto,
-                    ubicacion: b.ubicacion,
-                    subUbicacion: b.subUbicacion,
-                    notas: b.notas
-                }))
-            })
-        }).then(r => r.json());
+        const res = await window.SUPERVISION_FB.guardarProgramacionesLote(
+            borradoresAgenda.map(b => ({
+                fechaProgramada: b.fechaProgramada,
+                horaInicio: b.horaInicio,
+                horaFin: b.horaFin,
+                supervisor: b.colaborador,
+                colaborador: b.colaborador,
+                proyecto: b.proyecto,
+                ubicacion: b.ubicacion,
+                subUbicacion: b.subUbicacion,
+                notas: b.notas
+            })),
+            sesionActual
+        );
 
         hideLoading();
-        if (resp.status !== 'success') {
-            Swal.fire('No se pudo enviar la agenda', resp.message || 'Verifica los horarios e intenta nuevamente.', 'error');
-            return;
-        }
-
-        const creados = (resp.data && Array.isArray(resp.data.items)) ? resp.data.items : [];
-        const prefijoMes = `${anioActivo}-${String(mesActivo).padStart(2, '0')}`;
-        creados.forEach(item => {
-            if (String(item.fechaProgramada || '').startsWith(prefijoMes)) {
-                programacionMes.push(item);
-            }
-        });
-
+        const cantidad = (res && res.cantidad) || borradoresAgenda.length;
         borradoresAgenda = [];
         guardarBorradoresEnStorage();
-        recalcularResumenLocal();
-        guardarSnapshotLocalEnCache();
         renderizarTodo();
 
         Swal.fire({
             icon: 'success',
-            title: 'Agenda enviada correctamente',
-            text: `Se registraron ${creados.length} supervisión(es) en tu programación.`,
-            timer: 2400,
+            title: 'Agenda enviada al instante',
+            text: `Se registraron ${cantidad} supervisión(es) en tu programación.`,
+            timer: 2000,
             showConfirmButton: false
         });
     } catch (e) {
         hideLoading();
         console.error(e);
-        Swal.fire('Error', 'Error de conexión al enviar la agenda.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo enviar la agenda.', 'error');
     } finally {
         if (btn) {
             btn.disabled = false;
@@ -1861,45 +1944,17 @@ async function cancelarProgramacionConfirm(id) {
 
     marcarRefrescoAgenda(true);
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'cancelarProgramacion',
-                sessionToken: sesionActual.token,
-                id: id,
-                motivo: String(motivo).trim()
-            })
-        }).then(r => r.json());
+        await window.SUPERVISION_FB.cancelarProgramacion(id, String(motivo).trim(), sesionActual);
         marcarRefrescoAgenda(false);
-
-        if (resp.status !== 'success') {
-            Swal.fire('No se pudo cancelar', resp.message || 'Intenta nuevamente.', 'error');
-            return;
-        }
-
-        const idx = programacionMes.findIndex(p => p.id === id);
-        if (idx >= 0) {
-            programacionMes[idx] = {
-                ...programacionMes[idx],
-                cancelada: true,
-                estado: 'Cancelada',
-                motivoCancelacion: (resp.data && resp.data.motivoCancelacion) || String(motivo).trim(),
-                canceladoPor: (resp.data && resp.data.canceladoPor) || sesionActual.supervisor,
-                fechaCancelacion: (resp.data && resp.data.fechaCancelacion) || ''
-            };
-        }
-        recalcularResumenLocal();
-        guardarSnapshotLocalEnCache();
-        renderizarTodo();
 
         Swal.fire({
             icon: 'success',
             title: 'Supervisión cancelada',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
         });
     } catch (e) {
         marcarRefrescoAgenda(false);
-        Swal.fire('Error', 'No se pudo cancelar la supervisión.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo cancelar la supervisión.', 'error');
     }
 }
 
@@ -1928,34 +1983,17 @@ async function eliminarProgramacionConfirm(id) {
 
     marcarRefrescoAgenda(true);
     try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'eliminarProgramacion',
-                sessionToken: sesionActual.token,
-                id: id
-            })
-        }).then(r => r.json());
+        await window.SUPERVISION_FB.eliminarProgramacionAdmin(id);
         marcarRefrescoAgenda(false);
-
-        if (resp.status !== 'success') {
-            Swal.fire('Error', resp.message || 'No se pudo eliminar.', 'error');
-            return;
-        }
-
-        programacionMes = programacionMes.filter(p => p.id !== id);
-        recalcularResumenLocal();
-        guardarSnapshotLocalEnCache();
-        renderizarTodo();
 
         Swal.fire({
             icon: 'success',
             title: 'Programación eliminada',
-            toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 1600
         });
     } catch (e) {
         marcarRefrescoAgenda(false);
-        Swal.fire('Error', 'No se pudo eliminar la programación.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo eliminar la programación.', 'error');
     }
 }
 
@@ -1966,6 +2004,7 @@ function iniciarSupervisionProgramada(id) {
     if (est === 'Realizada' || est === 'Cancelada' || item.esBorrador) return;
 
     const params = new URLSearchParams();
+    params.set('programacionId', item.id);
     if (item.proyecto) params.set('proyecto', item.proyecto);
     if (item.ubicacion) params.set('ubicacion', item.ubicacion);
     if (item.subUbicacion) params.set('subUbicacion', item.subUbicacion);
@@ -1977,6 +2016,8 @@ function iniciarSupervisionProgramada(id) {
 // =========================================================
 // ARRANQUE
 // =========================================================
+
+window.addEventListener('beforeunload', detenerSuscripcionesAgenda);
 
 window.addEventListener('DOMContentLoaded', async () => {
     modalProgramacion = new bootstrap.Modal(document.getElementById('modalProgramacion'));
@@ -2013,6 +2054,10 @@ window.addEventListener('DOMContentLoaded', async () => {
         detectarChoqueHorarioLocal();
     });
     document.getElementById('mpColaborador')?.addEventListener('change', detectarChoqueHorarioLocal);
+
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+        await window.SUPERVISION_AUTH.ensureFirebaseSession();
+    }
 
     if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
         window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {

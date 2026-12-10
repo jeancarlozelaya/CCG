@@ -6,8 +6,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
-    <link rel="preconnect" href="https://script.google.com" crossorigin>
-    <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2C73D2">
     <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
@@ -16,17 +15,17 @@
     <script src="../../js/pibrisa-core.js"></script>
     <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
     <title>Pisos Brillantes - Supervisión</title>
-    <!-- FontAwesome CSS -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <link rel="stylesheet" href="../../css/menu-page.css">
-    <link rel="stylesheet" href="css/menu-supervision.css">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.0.0">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js"></script>
-    <script src="js/supervision-auth.js?v=2.8.0"></script>
+    <script src="js/supervision-firebase.js?v=3.0.0"></script>
+    <script src="js/supervision-auth.js?v=3.0.0"></script>
 </head>
 
 <body>
@@ -43,41 +42,21 @@
 
     <div class="app-container">
 
-        <!-- ==================== PANTALLA DE INICIO DE SESIÓN (ANTES DE MOSTRAR MENÚ) ==================== -->
+        <!-- ==================== PANTALLA DE INICIO DE SESIÓN CON GOOGLE ==================== -->
         <div id="menuLoginGate" class="sup-gate-wrap" style="display:none;">
             <div class="sup-gate-card">
                 <div class="sup-gate-icon">
-                    <i class="fas fa-user-lock"></i>
+                    <i class="fas fa-user-shield"></i>
                 </div>
                 <h2 class="sup-gate-title">Iniciar sesión</h2>
-                <p class="sup-gate-sub">Ingresa con tu usuario de supervisor o administrador para acceder al módulo de supervisión.</p>
+                <p class="sup-gate-sub">Ingresa con tu cuenta de Google para acceder en tiempo real al módulo de supervisión.</p>
 
-                <div class="sup-gate-tabs" role="tablist" aria-label="Tipo de acceso">
-                    <button type="button" class="sup-gate-tab active" id="gateTabSup" onclick="seleccionarTipoLoginGate('supervisor')">
-                        <i class="fas fa-user"></i>Supervisor
-                    </button>
-                    <button type="button" class="sup-gate-tab" id="gateTabAdmin" onclick="seleccionarTipoLoginGate('admin')">
-                        <i class="fas fa-user-shield"></i>Administrador
-                    </button>
-                </div>
+                <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
 
-                <form id="formGateLogin" onsubmit="enviarLoginGate(event)">
-                    <div class="sup-gate-field" id="gateWrapSupervisor">
-                        <label for="gateSelectSupervisor">Supervisor</label>
-                        <select id="gateSelectSupervisor" required>
-                            <option value="">Seleccionar supervisor...</option>
-                        </select>
-                    </div>
-                    <div class="sup-gate-field">
-                        <label for="gateInputPassword">Contraseña</label>
-                        <input type="password" id="gateInputPassword" placeholder="Ingresa tu contraseña" autocomplete="current-password" required>
-                    </div>
-                    <div id="gateErrorMsg" class="sup-gate-error" role="alert"></div>
-                    <button type="submit" class="sup-gate-submit" id="gateBtnSubmit">
-                        <i class="fas fa-sign-in-alt"></i>
-                        <span>Ingresar</span>
-                    </button>
-                </form>
+                <button type="button" class="sup-gate-google-btn" id="gateBtnGoogle" onclick="iniciarConGoogleGate()">
+                    <i class="fab fa-google"></i>
+                    <span>Continuar con Google</span>
+                </button>
             </div>
         </div>
 
@@ -126,41 +105,6 @@
         e.preventDefault();
     });
 
-    let modoLoginGate = 'supervisor';
-
-    function poblarSupervisoresGate(listaPersonalizada) {
-        const sel = document.getElementById('gateSelectSupervisor');
-        if (!sel) return;
-        const prev = sel.value;
-        const lista = Array.isArray(listaPersonalizada)
-            ? listaPersonalizada
-            : ((window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
-                ? window.SUPERVISION_AUTH.getCachedSupervisores()
-                : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-                    ? window.SUPERVISION_CATALOGOS.SUPERVISORES
-                    : []));
-        sel.innerHTML = '<option value="">Seleccionar supervisor...</option>';
-        lista.forEach(s => {
-            const opt = document.createElement('option');
-            opt.value = s;
-            opt.textContent = s;
-            if (prev && prev === s) opt.selected = true;
-            sel.appendChild(opt);
-        });
-    }
-
-    function seleccionarTipoLoginGate(tipo) {
-        modoLoginGate = tipo === 'admin' ? 'admin' : 'supervisor';
-        document.getElementById('gateTabSup')?.classList.toggle('active', modoLoginGate === 'supervisor');
-        document.getElementById('gateTabAdmin')?.classList.toggle('active', modoLoginGate === 'admin');
-        const wrap = document.getElementById('gateWrapSupervisor');
-        const sel = document.getElementById('gateSelectSupervisor');
-        if (wrap) wrap.style.display = modoLoginGate === 'admin' ? 'none' : 'block';
-        if (sel) sel.required = modoLoginGate !== 'admin';
-        ocultarErrorGate();
-        document.getElementById('gateInputPassword')?.focus();
-    }
-
     function mostrarErrorGate(msg) {
         const el = document.getElementById('gateErrorMsg');
         if (!el) return;
@@ -196,7 +140,6 @@
                 btn.title = sesion.role === 'admin' ? 'Sesión activa: Administrador' : 'Sesión activa: ' + sesion.supervisor;
                 if (icon) icon.className = sesion.role === 'admin' ? 'fas fa-user-shield' : 'fas fa-user-check';
             }
-            window.SUPERVISION_AUTH.prefetchAgendaMesActual();
         } else {
             if (contenido) contenido.style.display = 'none';
             if (gate) gate.style.display = 'flex';
@@ -204,45 +147,34 @@
         }
     }
 
-    async function enviarLoginGate(ev) {
-        ev.preventDefault();
+    async function iniciarConGoogleGate() {
         ocultarErrorGate();
-        const esAdmin = modoLoginGate === 'admin';
-        const supervisor = document.getElementById('gateSelectSupervisor')?.value || '';
-        const password = document.getElementById('gateInputPassword')?.value || '';
-        const btnSubmit = document.getElementById('gateBtnSubmit');
-
-        if (!esAdmin && !supervisor) {
-            mostrarErrorGate('Selecciona tu nombre de supervisor.');
-            return;
+        const btn = document.getElementById('gateBtnGoogle');
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
         }
-        if (!password) {
-            mostrarErrorGate('Ingresa tu contraseña.');
-            return;
-        }
-
-        if (btnSubmit) {
-            btnSubmit.disabled = true;
-            btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Verificando...</span>';
-        }
-
         try {
-            const nueva = await window.SUPERVISION_AUTH.iniciarSesionAPI({ supervisor, password, esAdmin });
-            document.getElementById('gateInputPassword').value = '';
-            sincronizarEstadoSesionMenu();
-            if (window.Swal) {
-                Swal.fire({
-                    icon: 'success',
-                    title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
-                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
-                });
+            const nueva = await window.SUPERVISION_AUTH.iniciarSesionGoogle({});
+            if (nueva) {
+                sincronizarEstadoSesionMenu();
+                if (window.Swal) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Bienvenido, ' + nueva.supervisor,
+                        toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                    });
+                }
             }
         } catch (err) {
-            mostrarErrorGate(err.message || 'Credenciales incorrectas.');
+            const msg = (err && err.code === 'auth/popup-closed-by-user')
+                ? 'Se cerró la ventana antes de completar el inicio de sesión.'
+                : (err?.message || 'No se pudo iniciar sesión con Google.');
+            mostrarErrorGate(msg);
         } finally {
-            if (btnSubmit) {
-                btnSubmit.disabled = false;
-                btnSubmit.innerHTML = '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fab fa-google"></i><span>Continuar con Google</span>';
             }
         }
     }
@@ -259,13 +191,13 @@
         const res = await Swal.fire({
             title: esAdmin ? 'Administrador' : sesion.supervisor,
             text: esAdmin
-                ? 'Tienes acceso completo a programación, reportes, gestión de supervisores y revisión.'
-                : 'Tu usuario se cargará automáticamente en el Reporte y en tu Programación.',
+                ? 'Acceso completo en tiempo real a programación, reportes, hallazgos y supervisores.'
+                : 'Tu perfil se carga automáticamente en reportes, programación y hallazgos.',
             icon: 'info',
-            showDenyButton: true,
+            showDenyButton: esAdmin,
             showCancelButton: true,
-            confirmButtonText: 'Cambiar usuario',
-            denyButtonText: esAdmin ? 'Gestionar supervisores' : 'Cambiar contraseña',
+            confirmButtonText: 'Cambiar cuenta',
+            denyButtonText: 'Gestionar supervisores',
             cancelButtonText: 'Cerrar sesión',
             confirmButtonColor: '#2563eb',
             denyButtonColor: '#0f766e',
@@ -283,14 +215,8 @@
                     });
                 }
             });
-        } else if (res.isDenied) {
-            if (esAdmin && typeof window.SUPERVISION_AUTH.abrirModalGestionSupervisores === 'function') {
-                await window.SUPERVISION_AUTH.abrirModalGestionSupervisores({
-                    onChanged: (activos) => poblarSupervisoresGate(activos)
-                });
-            } else {
-                await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
-            }
+        } else if (res.isDenied && esAdmin) {
+            await window.SUPERVISION_AUTH.abrirModalGestionSupervisores();
         } else if (res.dismiss === Swal.DismissReason.cancel) {
             window.SUPERVISION_AUTH.clearSession();
             sincronizarEstadoSesionMenu();
@@ -302,13 +228,11 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        poblarSupervisoresGate();
+    document.addEventListener('DOMContentLoaded', async () => {
         sincronizarEstadoSesionMenu();
-        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
-            window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
-                poblarSupervisoresGate(activos);
-            });
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+            await window.SUPERVISION_AUTH.ensureFirebaseSession();
+            sincronizarEstadoSesionMenu();
         }
     });
 </script>

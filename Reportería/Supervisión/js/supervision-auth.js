@@ -1,14 +1,12 @@
 // =========================================================================
-// SESIÓN DE SUPERVISORES (Pisos Brillantes)
-// Compartido entre Menú de Supervisión, Reporte y Programación
+// SESIÓN DE SUPERVISORES (Pisos Brillantes — Firebase Auth + Firestore)
+// Compartido entre Menú de Supervisión, Reporte, Programación, Hallazgos y Datos
 // =========================================================================
 
 window.SUPERVISION_AUTH = (function () {
-    const STORAGE_KEY = 'pibrisa_sup_session_v1';
-
-    function getEndpoint() {
-        return (window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS) || '';
-    }
+    const STORAGE_KEY = 'pibrisa_sup_session_v2';
+    const SUPERVISORES_CACHE_KEY = 'pibrisa_sup_roster_v2';
+    const PROYECTOS_CACHE_KEY = 'pibrisa_sup_proyectos_v2';
 
     function getDefaultSupervisores() {
         return (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
@@ -16,15 +14,21 @@ window.SUPERVISION_AUTH = (function () {
             : [];
     }
 
-    const SUPERVISORES_CACHE_KEY = 'pibrisa_sup_roster_v1';
-    let supervisoresFetchPromise = null;
+    function escapeHtml(str) {
+        return String(str === null || str === undefined ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
 
     function getCachedSupervisores() {
         try {
             const raw = localStorage.getItem(SUPERVISORES_CACHE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (parsed && Array.isArray(parsed.activos)) {
+                if (parsed && Array.isArray(parsed.activos) && parsed.activos.length) {
                     return parsed.activos;
                 }
             }
@@ -53,77 +57,6 @@ window.SUPERVISION_AUTH = (function () {
         return getCachedSupervisores();
     }
 
-    function escapeHtml(str) {
-        return String(str === null || str === undefined ? '' : str)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
-    }
-
-    function getSession() {
-        try {
-            const raw = sessionStorage.getItem(STORAGE_KEY);
-            if (!raw) return null;
-            const parsed = JSON.parse(raw);
-            if (!parsed || !parsed.token || !parsed.role || !parsed.supervisor) return null;
-            if (parsed.exp && Date.now() > Number(parsed.exp)) {
-                sessionStorage.removeItem(STORAGE_KEY);
-                return null;
-            }
-            return parsed;
-        } catch (e) {
-            return null;
-        }
-    }
-
-    const AGENDA_CACHE_PREFIX = 'pibrisa_sup_agenda_v1:';
-    const PROYECTOS_CACHE_KEY = 'pibrisa_sup_proyectos_v1';
-    let prefetchPromise = null;
-
-    function getAgendaCacheKey(sesion, mes, anio) {
-        if (!sesion) return '';
-        const mesPad = String(Number(mes) || 1).padStart(2, '0');
-        return `${AGENDA_CACHE_PREFIX}${sesion.role}:${sesion.supervisor}:${anio}-${mesPad}`;
-    }
-
-    function getCachedAgenda(mes, anio, maxAgeMs = 15 * 60 * 1000) {
-        try {
-            const sesion = getSession();
-            const key = getAgendaCacheKey(sesion, mes, anio);
-            if (!key) return null;
-            const raw = sessionStorage.getItem(key);
-            if (!raw) return null;
-            const parsed = JSON.parse(raw);
-            if (!parsed || !parsed.data || !parsed.ts) return null;
-            if (Date.now() - Number(parsed.ts) > maxAgeMs) return null;
-            return parsed.data;
-        } catch (e) {
-            return null;
-        }
-    }
-
-    function setCachedAgenda(mes, anio, data) {
-        try {
-            const sesion = getSession();
-            const key = getAgendaCacheKey(sesion, mes, anio);
-            if (!key || !data) return;
-            sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
-        } catch (e) {}
-    }
-
-    function clearAgendaCache() {
-        try {
-            const toRemove = [];
-            for (let i = 0; i < sessionStorage.length; i++) {
-                const k = sessionStorage.key(i);
-                if (k && k.startsWith(AGENDA_CACHE_PREFIX)) toRemove.push(k);
-            }
-            toRemove.forEach(k => sessionStorage.removeItem(k));
-        } catch (e) {}
-    }
-
     function getCachedProyectos() {
         try {
             const raw = sessionStorage.getItem(PROYECTOS_CACHE_KEY);
@@ -147,177 +80,28 @@ window.SUPERVISION_AUTH = (function () {
         } catch (e) {}
     }
 
-    async function cargarSupervisoresActivosAPI(forzar = false) {
-        const url = getEndpoint();
-        if (!url) return getCachedSupervisores();
-        if (!forzar && supervisoresFetchPromise) return supervisoresFetchPromise;
-
-        const prom = fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerSupervisores',
-                forzar: Boolean(forzar)
-            })
-        })
-            .then(r => r.json())
-            .then(resp => {
-                if (resp && resp.status === 'success' && resp.data && Array.isArray(resp.data.supervisoresActivos)) {
-                    setCachedSupervisores(resp.data.supervisoresActivos);
-                    return getCachedSupervisores();
-                }
-                return getCachedSupervisores();
-            })
-            .catch(() => getCachedSupervisores())
-            .finally(() => {
-                if (supervisoresFetchPromise === prom) supervisoresFetchPromise = null;
-            });
-
-        if (!forzar) supervisoresFetchPromise = prom;
-        return prom;
-    }
-
-    async function obtenerSupervisoresAdminAPI(forzar = true) {
-        const sesion = getSession();
-        if (!sesion || sesion.role !== 'admin' || !sesion.token) {
-            throw new Error('Se requiere sesión de administrador.');
+    function getSession() {
+        try {
+            const raw = sessionStorage.getItem(STORAGE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.uid || !parsed.role || !parsed.supervisor) return null;
+            return parsed;
+        } catch (e) {
+            return null;
         }
-        const url = getEndpoint();
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerSupervisores',
-                sessionToken: sesion.token,
-                forzar: Boolean(forzar)
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success' || !resp.data) {
-            throw new Error(resp.message || 'No se pudo cargar la lista de supervisores.');
-        }
-        if (Array.isArray(resp.data.supervisoresActivos)) {
-            setCachedSupervisores(resp.data.supervisoresActivos);
-        }
-        return Array.isArray(resp.data.supervisores) ? resp.data.supervisores : [];
-    }
-
-    async function agregarSupervisorAPI({ nombre, passwordInicial }) {
-        const sesion = getSession();
-        if (!sesion || sesion.role !== 'admin' || !sesion.token) {
-            throw new Error('Se requiere sesión de administrador.');
-        }
-        const url = getEndpoint();
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'guardarSupervisor',
-                sessionToken: sesion.token,
-                nombre: String(nombre || '').trim(),
-                passwordInicial: String(passwordInicial || '').trim()
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success' || !resp.data) {
-            throw new Error(resp.message || 'No se pudo agregar el supervisor.');
-        }
-        if (Array.isArray(resp.data.supervisoresActivos)) {
-            setCachedSupervisores(resp.data.supervisoresActivos);
-        }
-        clearAgendaCache();
-        return resp.data;
-    }
-
-    async function cambiarEstadoSupervisorAPI({ nombre, estado }) {
-        const sesion = getSession();
-        if (!sesion || sesion.role !== 'admin' || !sesion.token) {
-            throw new Error('Se requiere sesión de administrador.');
-        }
-        const url = getEndpoint();
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'cambiarEstadoSupervisor',
-                sessionToken: sesion.token,
-                nombre: String(nombre || '').trim(),
-                estado: String(estado || '').trim()
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success' || !resp.data) {
-            throw new Error(resp.message || 'No se pudo actualizar el estado del supervisor.');
-        }
-        if (Array.isArray(resp.data.supervisoresActivos)) {
-            setCachedSupervisores(resp.data.supervisoresActivos);
-        }
-        clearAgendaCache();
-        return resp.data;
-    }
-
-    async function eliminarSupervisorAPI({ nombre }) {
-        const sesion = getSession();
-        if (!sesion || sesion.role !== 'admin' || !sesion.token) {
-            throw new Error('Se requiere sesión de administrador.');
-        }
-        const url = getEndpoint();
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'eliminarSupervisor',
-                sessionToken: sesion.token,
-                nombre: String(nombre || '').trim()
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success' || !resp.data) {
-            throw new Error(resp.message || 'No se pudo eliminar el supervisor.');
-        }
-        if (Array.isArray(resp.data.supervisoresActivos)) {
-            setCachedSupervisores(resp.data.supervisoresActivos);
-        }
-        clearAgendaCache();
-        return resp.data;
-    }
-
-    function prefetchAgendaMesActual() {
-        const sesion = getSession();
-        const url = getEndpoint();
-        if (!sesion || !sesion.token || !url) return Promise.resolve(null);
-        const hoy = new Date();
-        const mes = hoy.getMonth() + 1;
-        const anio = hoy.getFullYear();
-        if (getCachedAgenda(mes, anio, 90 * 1000)) return Promise.resolve(getCachedAgenda(mes, anio));
-        if (prefetchPromise) return prefetchPromise;
-
-        prefetchPromise = fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerAgendaSupervisor',
-                sessionToken: sesion.token,
-                mes,
-                anio
-            })
-        })
-            .then(r => r.json())
-            .then(resp => {
-                if (resp && resp.status === 'success' && resp.data) {
-                    setCachedAgenda(mes, anio, resp.data);
-                    return resp.data;
-                }
-                return null;
-            })
-            .catch(() => null)
-            .finally(() => { prefetchPromise = null; });
-
-        return prefetchPromise;
     }
 
     function saveSession(data) {
         try {
-            clearAgendaCache();
+            if (!data || !data.uid) return;
             sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
-                token: data.token,
+                uid: data.uid,
+                token: data.token || `fb:${data.uid}`,
                 role: data.role,
                 supervisor: data.supervisor,
-                exp: data.exp || (Date.now() + 24 * 60 * 60 * 1000)
+                displayName: data.displayName || data.supervisor,
+                email: data.email || ''
             }));
         } catch (e) {}
     }
@@ -325,252 +109,189 @@ window.SUPERVISION_AUTH = (function () {
     function clearSession() {
         try {
             sessionStorage.removeItem(STORAGE_KEY);
-            clearAgendaCache();
         } catch (e) {}
-    }
-
-    async function iniciarSesionAPI({ supervisor, password, esAdmin }) {
-        const url = getEndpoint();
-        if (!url) throw new Error('Endpoint de supervisión no configurado.');
-
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'validarSesionSupervisor',
-                supervisor: esAdmin ? 'ADMINISTRADOR' : supervisor,
-                esAdmin: Boolean(esAdmin),
-                password: password
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success' || !resp.data) {
-            throw new Error(resp.message || 'No se pudo validar el acceso.');
-        }
-        if (!resp.data.valida || !resp.data.token) {
-            throw new Error(resp.data.message || 'Credenciales incorrectas.');
-        }
-        saveSession(resp.data);
-        prefetchAgendaMesActual();
-        return getSession();
-    }
-
-    async function cambiarPasswordAPI({ passwordActual, passwordNueva, supervisorObjetivo }) {
-        const sesion = getSession();
-        if (!sesion || !sesion.token) {
-            throw new Error('Debes iniciar sesión primero.');
-        }
-        const url = getEndpoint();
-        const resp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'cambiarPasswordSupervisor',
-                sessionToken: sesion.token,
-                supervisor: supervisorObjetivo || sesion.supervisor,
-                passwordActual: passwordActual || '',
-                passwordNueva: passwordNueva
-            })
-        }).then(r => r.json());
-
-        if (resp.status !== 'success') {
-            throw new Error(resp.message || 'No se pudo actualizar la contraseña.');
-        }
-        return resp.data;
-    }
-
-    function poblarSelectOpciones(selectEl, lista, placeholder, valorPreservar) {
-        if (!selectEl) return;
-        const val = valorPreservar !== undefined ? valorPreservar : selectEl.value;
-        let html = placeholder ? `<option value="">${escapeHtml(placeholder)}</option>` : '';
-        html += (lista || []).map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-        selectEl.innerHTML = html;
-        if (val && (lista || []).includes(val)) {
-            selectEl.value = val;
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
+            window.SUPERVISION_FB.cerrarSesionGoogle().catch(() => {});
         }
     }
 
-    async function abrirModalLogin({ onSuccess, allowCancel = true } = {}) {
-        const supervisores = getSupervisores();
-        const opcionesHtml = supervisores
+    async function ensureFirebaseSession() {
+        if (!window.SUPERVISION_FB) return getSession();
+        try {
+            const fbSes = await window.SUPERVISION_FB.resolverSesionActualFirebase();
+            if (fbSes && fbSes.uid) {
+                saveSession(fbSes);
+                return getSession();
+            }
+            sessionStorage.removeItem(STORAGE_KEY);
+            return null;
+        } catch (err) {
+            console.warn('Error verificando sesión Firebase:', err);
+            return null;
+        }
+    }
+
+    async function pedirNombreSupervisorPrimerIngreso(supervisoresActivos, displayName) {
+        const opciones = (supervisoresActivos || [])
             .map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`)
             .join('');
 
-        const result = await Swal.fire({
-            title: 'Iniciar sesión',
+        const res = await Swal.fire({
+            title: 'Vincula tu perfil de supervisor',
             html: `
                 <div style="text-align:left; font-size:0.92rem;">
-                    <div style="margin-bottom:12px;">
-                        <label for="pbSupTipo" style="display:block;font-weight:600;margin-bottom:4px;">Tipo de acceso</label>
-                        <select id="pbSupTipo" class="swal2-select" style="width:100%;margin:0;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.95rem;">
-                            <option value="supervisor">Supervisor</option>
-                            <option value="admin">Administrador</option>
-                        </select>
-                    </div>
-                    <div id="pbSupWrapNombre" style="margin-bottom:12px;">
-                        <label for="pbSupNombre" style="display:block;font-weight:600;margin-bottom:4px;">Supervisor</label>
-                        <select id="pbSupNombre" class="swal2-select" style="width:100%;margin:0;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.95rem;">
-                            <option value="">Seleccionar supervisor...</option>
-                            ${opcionesHtml}
+                    <p style="margin:0 0 12px; color:#64748b;">
+                        Es tu primer ingreso con Google. Selecciona tu nombre en la lista o escríbelo para asociar tus supervisiones y hallazgos.
+                    </p>
+                    <div style="margin-bottom:10px;">
+                        <label for="pbFirstSupSelect" style="display:block;font-weight:600;margin-bottom:4px;">Supervisor registrado</label>
+                        <select id="pbFirstSupSelect" class="swal2-select" style="width:100%;margin:0;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.94rem;">
+                            <option value="">Seleccionar de la lista...</option>
+                            ${opciones}
                         </select>
                     </div>
                     <div>
-                        <label for="pbSupPwd" style="display:block;font-weight:600;margin-bottom:4px;">Contraseña</label>
-                        <input id="pbSupPwd" type="password" class="swal2-input" placeholder="Ingresa tu contraseña" style="width:100%;margin:0;padding:9px 12px;height:auto;font-size:0.95rem;">
+                        <label for="pbFirstSupCustom" style="display:block;font-weight:600;margin-bottom:4px;">O escribe tu nombre completo</label>
+                        <input id="pbFirstSupCustom" type="text" class="swal2-input" value="${escapeHtml(displayName || '')}" placeholder="Ej. Juan Pérez" style="width:100%;margin:0;padding:8px 12px;height:auto;font-size:0.94rem;">
                     </div>
                 </div>
             `,
-            showCancelButton: allowCancel,
-            confirmButtonText: 'Ingresar',
-            cancelButtonText: 'Cancelar',
+            confirmButtonText: 'Continuar',
             confirmButtonColor: '#2563eb',
-            focusConfirm: false,
-            didOpen: () => {
-                const tipo = document.getElementById('pbSupTipo');
-                const wrap = document.getElementById('pbSupWrapNombre');
-                const pwd = document.getElementById('pbSupPwd');
-                const selSup = document.getElementById('pbSupNombre');
-                if (tipo && wrap) {
-                    tipo.addEventListener('change', () => {
-                        wrap.style.display = tipo.value === 'admin' ? 'none' : 'block';
-                    });
-                }
-                if (pwd) {
-                    pwd.addEventListener('keydown', (e) => {
-                        if (e.key === 'Enter') Swal.clickConfirm();
-                    });
-                }
-                cargarSupervisoresActivosAPI(false).then(activos => {
-                    if (selSup && document.body.contains(selSup)) {
-                        poblarSelectOpciones(selSup, activos, 'Seleccionar supervisor...');
-                    }
-                });
-            },
-            preConfirm: async () => {
-                const tipo = document.getElementById('pbSupTipo')?.value || 'supervisor';
-                const esAdmin = tipo === 'admin';
-                const supervisor = document.getElementById('pbSupNombre')?.value || '';
-                const password = document.getElementById('pbSupPwd')?.value || '';
-
-                if (!esAdmin && !supervisor) {
-                    Swal.showValidationMessage('Selecciona tu nombre de supervisor.');
+            showCancelButton: true,
+            cancelButtonText: 'Cancelar',
+            allowOutsideClick: false,
+            preConfirm: () => {
+                const sel = (document.getElementById('pbFirstSupSelect')?.value || '').trim();
+                const custom = (document.getElementById('pbFirstSupCustom')?.value || '').trim();
+                const elegido = sel || custom;
+                if (elegido.length < 2) {
+                    Swal.showValidationMessage('Selecciona o escribe tu nombre completo.');
                     return false;
                 }
-                if (!password) {
-                    Swal.showValidationMessage('Ingresa tu contraseña.');
-                    return false;
-                }
-
-                try {
-                    return await iniciarSesionAPI({ supervisor, password, esAdmin });
-                } catch (err) {
-                    Swal.showValidationMessage(err.message || 'No se pudo iniciar sesión.');
-                    return false;
-                }
+                return elegido;
             }
         });
 
-        if (result.isConfirmed && result.value) {
-            if (typeof onSuccess === 'function') onSuccess(result.value);
-            return result.value;
+        if (!res.isConfirmed || !res.value) {
+            clearSession();
+            return null;
         }
-        return null;
+        const ses = await window.SUPERVISION_FB.completarRegistroSupervisor(res.value);
+        saveSession(ses);
+        return getSession();
     }
 
-    async function abrirModalCambiarPassword({ supervisorObjetivo } = {}) {
-        const sesion = getSession();
-        if (!sesion) return false;
-        const esAdmin = sesion.role === 'admin';
-        const supervisores = getSupervisores();
-        const supSelectHtml = esAdmin
-            ? `
-                <div style="margin-bottom:12px;">
-                    <label for="pbChgSup" style="display:block;font-weight:600;margin-bottom:4px;">Supervisor</label>
-                    <select id="pbChgSup" class="swal2-select" style="width:100%;margin:0;padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:0.95rem;">
-                        ${supervisores.map(s => `<option value="${escapeHtml(s)}" ${s === supervisorObjetivo ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-                    </select>
-                </div>
-            `
-            : `
-                <div style="margin-bottom:12px;">
-                    <label for="pbChgActual" style="display:block;font-weight:600;margin-bottom:4px;">Contraseña actual</label>
-                    <input id="pbChgActual" type="password" class="swal2-input" placeholder="Contraseña actual" style="width:100%;margin:0;padding:9px 12px;height:auto;font-size:0.95rem;">
-                </div>
-            `;
+    async function iniciarSesionGoogle({ supervisorSeleccionado = '' } = {}) {
+        if (!window.SUPERVISION_FB) {
+            throw new Error('Firebase no está disponible en esta página.');
+        }
+        const res = await window.SUPERVISION_FB.iniciarSesionGoogle({ supervisorSeleccionado });
+        if (res && res.needsSupervisorSelection) {
+            return await pedirNombreSupervisorPrimerIngreso(res.supervisoresActivos, res.user?.displayName || '');
+        }
+        saveSession(res);
+        return getSession();
+    }
 
-        const res = await Swal.fire({
-            title: esAdmin ? 'Restablecer contraseña de supervisor' : 'Cambiar mi contraseña',
+    async function cargarSupervisoresActivosAPI() {
+        if (!window.SUPERVISION_FB) return getCachedSupervisores();
+        try {
+            const activos = await window.SUPERVISION_FB.listarSupervisoresActivos();
+            if (Array.isArray(activos) && activos.length) {
+                setCachedSupervisores(activos);
+            }
+            return getCachedSupervisores();
+        } catch (e) {
+            return getCachedSupervisores();
+        }
+    }
+
+    async function obtenerSupervisoresAdminAPI() {
+        if (!window.SUPERVISION_FB) return [];
+        const lista = await window.SUPERVISION_FB.listarSupervisoresAdmin();
+        setCachedSupervisores(lista.filter(s => s.estado === 'Activo').map(s => s.nombre));
+        return lista;
+    }
+
+    async function agregarSupervisorAPI({ nombre }) {
+        const data = await window.SUPERVISION_FB.agregarSupervisor(nombre);
+        if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
+        return data;
+    }
+
+    async function cambiarEstadoSupervisorAPI({ id, nombre, estado, linkedUid }) {
+        const data = await window.SUPERVISION_FB.cambiarEstadoSupervisor({ id, nombre, estado, linkedUid });
+        if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
+        return data;
+    }
+
+    async function eliminarSupervisorAPI({ id, nombre }) {
+        const data = await window.SUPERVISION_FB.eliminarSupervisor({ id, nombre });
+        if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
+        return data;
+    }
+
+    async function abrirModalLogin({ onSuccess, allowCancel = true } = {}) {
+        let sesionResultado = null;
+
+        await Swal.fire({
+            title: 'Iniciar sesión',
             html: `
-                <div style="text-align:left; font-size:0.92rem;">
-                    ${supSelectHtml}
-                    <div style="margin-bottom:12px;">
-                        <label for="pbChgNueva" style="display:block;font-weight:600;margin-bottom:4px;">Nueva contraseña</label>
-                        <input id="pbChgNueva" type="password" class="swal2-input" placeholder="Mínimo 4 caracteres" style="width:100%;margin:0;padding:9px 12px;height:auto;font-size:0.95rem;">
-                    </div>
-                    <div>
-                        <label for="pbChgConf" style="display:block;font-weight:600;margin-bottom:4px;">Confirmar nueva contraseña</label>
-                        <input id="pbChgConf" type="password" class="swal2-input" placeholder="Repite la nueva contraseña" style="width:100%;margin:0;padding:9px 12px;height:auto;font-size:0.95rem;">
-                    </div>
+                <div style="text-align:center; font-size:0.92rem;">
+                    <p style="margin:0 0 16px; color:#64748b; line-height:1.45;">
+                        Inicia sesión con tu cuenta de Google para acceder en tiempo real a tus supervisiones, programación y hallazgos.
+                    </p>
+                    <button type="button" id="pbBtnGoogleLoginModal"
+                        style="width:100%; padding:11px 16px; border-radius:10px; border:1px solid #cbd5e1; background:#ffffff; color:#0f172a; font-weight:600; font-size:0.95rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:10px; box-shadow:0 2px 6px rgba(15,23,42,0.08);">
+                        <i class="fab fa-google" style="color:#ea4335; font-size:1.05rem;"></i>
+                        <span>Continuar con Google</span>
+                    </button>
+                    <div id="pbGoogleLoginModalErr" style="display:none; margin-top:12px; padding:8px 10px; border-radius:8px; background:#fef2f2; color:#b91c1c; font-size:0.84rem; text-align:left;"></div>
                 </div>
             `,
-            showCancelButton: true,
-            confirmButtonText: 'Guardar contraseña',
+            showConfirmButton: false,
+            showCancelButton: allowCancel,
             cancelButtonText: 'Cancelar',
-            confirmButtonColor: '#2563eb',
-            focusConfirm: false,
+            allowOutsideClick: allowCancel,
             didOpen: () => {
-                if (esAdmin) {
-                    const sel = document.getElementById('pbChgSup');
-                    cargarSupervisoresActivosAPI(false).then(activos => {
-                        if (sel && document.body.contains(sel)) {
-                            const lista = supervisorObjetivo && !activos.includes(supervisorObjetivo)
-                                ? [supervisorObjetivo, ...activos]
-                                : activos;
-                            poblarSelectOpciones(sel, lista, '', supervisorObjetivo || sel.value);
+                const btn = document.getElementById('pbBtnGoogleLoginModal');
+                const errEl = document.getElementById('pbGoogleLoginModalErr');
+                if (!btn) return;
+                btn.addEventListener('click', async () => {
+                    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+                    btn.disabled = true;
+                    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Conectando con Google...</span>';
+                    try {
+                        const res = await window.SUPERVISION_FB.iniciarSesionGoogle({});
+                        if (res && res.needsSupervisorSelection) {
+                            Swal.close();
+                            sesionResultado = await pedirNombreSupervisorPrimerIngreso(res.supervisoresActivos, res.user?.displayName || '');
+                            return;
                         }
-                    });
-                }
-            },
-            preConfirm: async () => {
-                const pwdActual = document.getElementById('pbChgActual')?.value || '';
-                const pwdNueva = (document.getElementById('pbChgNueva')?.value || '').trim();
-                const pwdConf = (document.getElementById('pbChgConf')?.value || '').trim();
-                const targetSup = esAdmin ? (document.getElementById('pbChgSup')?.value || '') : sesion.supervisor;
-
-                if (!esAdmin && !pwdActual) {
-                    Swal.showValidationMessage('Ingresa tu contraseña actual.');
-                    return false;
-                }
-                if (pwdNueva.length < 4) {
-                    Swal.showValidationMessage('La nueva contraseña debe tener al menos 4 caracteres.');
-                    return false;
-                }
-                if (pwdNueva !== pwdConf) {
-                    Swal.showValidationMessage('Las contraseñas nuevas no coinciden.');
-                    return false;
-                }
-                try {
-                    return await cambiarPasswordAPI({
-                        passwordActual: pwdActual,
-                        passwordNueva: pwdNueva,
-                        supervisorObjetivo: targetSup
-                    });
-                } catch (err) {
-                    Swal.showValidationMessage(err.message || 'No se pudo cambiar la contraseña.');
-                    return false;
-                }
+                        saveSession(res);
+                        sesionResultado = getSession();
+                        Swal.close();
+                    } catch (err) {
+                        const msg = (err && err.code === 'auth/popup-closed-by-user')
+                            ? 'Se cerró la ventana de Google antes de completar el acceso.'
+                            : (err?.message || 'No se pudo iniciar sesión con Google.');
+                        if (errEl) {
+                            errEl.textContent = msg;
+                            errEl.style.display = 'block';
+                        }
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="fab fa-google" style="color:#ea4335; font-size:1.05rem;"></i><span>Continuar con Google</span>';
+                    }
+                });
             }
         });
 
-        if (res.isConfirmed && res.value) {
-            Swal.fire({
-                icon: 'success',
-                title: 'Contraseña actualizada',
-                text: `Se actualizó la contraseña de ${res.value.supervisor}.`,
-                timer: 2200,
-                showConfirmButton: false
-            });
-            return true;
+        if (sesionResultado) {
+            if (typeof onSuccess === 'function') onSuccess(sesionResultado);
+            return sesionResultado;
         }
-        return false;
+        return null;
     }
 
     async function abrirModalGestionSupervisores({ onChanged } = {}) {
@@ -586,23 +307,20 @@ window.SUPERVISION_AUTH = (function () {
 
         let rosterActual = [];
         let huboCambios = false;
-        let confirmarDeleteNombre = '';
+        let confirmarDeleteId = '';
         let confirmarDeleteTimer = null;
-        let editandoPwdNombre = '';
 
         await Swal.fire({
             title: 'Gestionar Supervisores',
-            width: '660px',
+            width: '620px',
             html: `
                 <div style="text-align:left; font-size:0.9rem; color:${cText};">
                     <div style="background:${cBgCard}; border:1px solid ${cBorder}; border-radius:12px; padding:12px; margin-bottom:12px;">
-                        <div style="font-weight:700; font-size:0.84rem; margin-bottom:8px; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
+                        <div style="font-weight:700; font-size:0.82rem; margin-bottom:8px; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
                             Agregar nuevo supervisor
                         </div>
-                        <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:8px; align-items:center;">
-                            <input id="pbNewSupNombre" type="text" maxlength="80" placeholder="Nombre completo"
-                                style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.9rem;">
-                            <input id="pbNewSupPwd" type="password" maxlength="64" placeholder="Contraseña inicial (mín. 4)"
+                        <div style="display:grid; grid-template-columns:1fr auto; gap:8px; align-items:center;">
+                            <input id="pbNewSupNombre" type="text" maxlength="80" placeholder="Nombre completo del supervisor"
                                 style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.9rem;">
                             <button type="button" id="pbBtnAddSup"
                                 style="padding:8px 14px; border:none; border-radius:8px; background:#2563eb; color:#ffffff; font-weight:600; font-size:0.88rem; cursor:pointer; white-space:nowrap;">
@@ -614,7 +332,7 @@ window.SUPERVISION_AUTH = (function () {
                     <div id="pbGestSupMsg" style="display:none; padding:8px 12px; border-radius:8px; font-size:0.84rem; font-weight:600; margin-bottom:10px;"></div>
 
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="font-weight:700; font-size:0.84rem; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
+                        <span style="font-weight:700; font-size:0.82rem; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
                             Supervisores registrados
                         </span>
                         <span id="pbGestSupCount" style="font-size:0.8rem; color:${cMuted};">Cargando...</span>
@@ -636,7 +354,6 @@ window.SUPERVISION_AUTH = (function () {
                 const listaEl = document.getElementById('pbGestSupLista');
                 const countEl = document.getElementById('pbGestSupCount');
                 const inputNombre = document.getElementById('pbNewSupNombre');
-                const inputPwd = document.getElementById('pbNewSupPwd');
                 const btnAdd = document.getElementById('pbBtnAddSup');
 
                 function mostrarMsg(texto, tipo = 'ok') {
@@ -672,23 +389,18 @@ window.SUPERVISION_AUTH = (function () {
                     if (countEl) {
                         countEl.textContent = `${activosCnt} activo${activosCnt === 1 ? '' : 's'}${deshabCnt > 0 ? ` · ${deshabCnt} deshabilitado${deshabCnt === 1 ? '' : 's'}` : ''}`;
                     }
-
                     if (!rosterActual.length) {
                         listaEl.innerHTML = `<div style="padding:24px; text-align:center; color:${cMuted};">No hay supervisores registrados.</div>`;
                         return;
                     }
-
                     listaEl.innerHTML = rosterActual.map((sup, idx) => {
                         const activo = sup.estado === 'Activo';
                         const nomEsc = escapeHtml(sup.nombre);
-                        const badgeBg = activo
-                            ? (isDark ? 'rgba(16,185,129,0.2)' : '#dcfce7')
-                            : (isDark ? 'rgba(245,158,11,0.2)' : '#fef3c7');
-                        const badgeCol = activo
-                            ? (isDark ? '#6ee7b7' : '#15803d')
-                            : (isDark ? '#fcd34d' : '#b45309');
-                        const isConfirmDel = confirmarDeleteNombre === sup.nombre;
-                        const isEditPwd = editandoPwdNombre === sup.nombre;
+                        const idEsc = escapeHtml(sup.id);
+                        const uidEsc = escapeHtml(sup.linkedUid || '');
+                        const badgeBg = activo ? (isDark ? 'rgba(16,185,129,0.2)' : '#dcfce7') : (isDark ? 'rgba(245,158,11,0.2)' : '#fef3c7');
+                        const badgeCol = activo ? (isDark ? '#6ee7b7' : '#15803d') : (isDark ? '#fcd34d' : '#b45309');
+                        const isConfirmDel = confirmarDeleteId === sup.id;
 
                         return `
                             <div style="padding:10px 12px; ${idx > 0 ? `border-top:1px solid ${cBorder};` : ''}">
@@ -700,34 +412,16 @@ window.SUPERVISION_AUTH = (function () {
                                         </span>
                                     </div>
                                     <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                        <button type="button" data-action="toggle" data-nombre="${nomEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}"
+                                        <button type="button" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}"
                                             style="padding:5px 9px; border-radius:7px; border:1px solid ${cBorder}; background:${cBgCard}; color:${activo ? '#d97706' : '#059669'}; font-size:0.78rem; font-weight:600; cursor:pointer;">
                                             <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}" style="margin-right:4px;"></i>${activo ? 'Deshabilitar' : 'Habilitar'}
                                         </button>
-                                        <button type="button" data-action="pwd-open" data-nombre="${nomEsc}" title="Cambiar contraseña"
-                                            style="padding:5px 9px; border-radius:7px; border:1px solid ${cBorder}; background:${cBgCard}; color:#2563eb; font-size:0.78rem; font-weight:600; cursor:pointer;">
-                                            <i class="fas fa-key"></i>
-                                        </button>
-                                        <button type="button" data-action="delete" data-nombre="${nomEsc}"
+                                        <button type="button" data-action="delete" data-id="${idEsc}" data-nombre="${nomEsc}"
                                             style="padding:5px 9px; border-radius:7px; border:1px solid ${isConfirmDel ? '#dc2626' : cBorder}; background:${isConfirmDel ? '#dc2626' : cBgCard}; color:${isConfirmDel ? '#ffffff' : '#dc2626'}; font-size:0.78rem; font-weight:600; cursor:pointer;">
                                             <i class="fas fa-trash-alt" style="margin-right:4px;"></i>${isConfirmDel ? 'Confirmar' : 'Eliminar'}
                                         </button>
                                     </div>
                                 </div>
-                                ${isEditPwd ? `
-                                    <div style="display:flex; gap:6px; margin-top:8px; padding-top:8px; border-top:1px dashed ${cBorder};">
-                                        <input type="password" data-pwd-input="${nomEsc}" maxlength="64" placeholder="Nueva contraseña (mín. 4)"
-                                            style="flex:1; padding:6px 10px; border-radius:7px; border:1px solid ${cBorder}; background:${cBgCard}; color:${cText}; font-size:0.84rem;">
-                                        <button type="button" data-action="pwd-save" data-nombre="${nomEsc}"
-                                            style="padding:6px 11px; border:none; border-radius:7px; background:#2563eb; color:#ffffff; font-size:0.8rem; font-weight:600; cursor:pointer;">
-                                            Guardar
-                                        </button>
-                                        <button type="button" data-action="pwd-cancel"
-                                            style="padding:6px 9px; border:1px solid ${cBorder}; border-radius:7px; background:${cBgCard}; color:${cMuted}; font-size:0.8rem; cursor:pointer;">
-                                            Cancelar
-                                        </button>
-                                    </div>
-                                ` : ''}
                             </div>
                         `;
                     }).join('');
@@ -735,40 +429,31 @@ window.SUPERVISION_AUTH = (function () {
 
                 async function cargarListaInicial() {
                     try {
-                        rosterActual = await obtenerSupervisoresAdminAPI(true);
+                        rosterActual = await obtenerSupervisoresAdminAPI();
                         renderLista();
                     } catch (err) {
                         if (countEl) countEl.textContent = 'Error';
-                        if (listaEl) {
-                            listaEl.innerHTML = `<div style="padding:20px; text-align:center; color:#dc2626;">${escapeHtml(err.message || 'No se pudo cargar.')}</div>`;
-                        }
+                        if (listaEl) listaEl.innerHTML = `<div style="padding:20px; text-align:center; color:#dc2626;">${escapeHtml(err.message || 'No se pudo cargar.')}</div>`;
                     }
                 }
 
                 async function manejarAgregar() {
                     ocultarMsg();
                     const nombre = (inputNombre?.value || '').trim();
-                    const pwd = (inputPwd?.value || '').trim();
                     if (nombre.length < 2) {
                         mostrarMsg('Ingresa un nombre válido (mínimo 2 caracteres).', 'err');
                         inputNombre?.focus();
-                        return;
-                    }
-                    if (pwd.length < 4) {
-                        mostrarMsg('La contraseña inicial debe tener al menos 4 caracteres.', 'err');
-                        inputPwd?.focus();
                         return;
                     }
                     btnAdd.disabled = true;
                     const orig = btnAdd.innerHTML;
                     btnAdd.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                     try {
-                        const data = await agregarSupervisorAPI({ nombre, passwordInicial: pwd });
-                        rosterActual = Array.isArray(data.supervisores) ? data.supervisores : await obtenerSupervisoresAdminAPI(true);
+                        const data = await agregarSupervisorAPI({ nombre });
+                        rosterActual = data.supervisores || [];
                         inputNombre.value = '';
-                        inputPwd.value = '';
                         renderLista();
-                        mostrarMsg(`Supervisor "${nombre}" agregado correctamente.`, 'ok');
+                        mostrarMsg(`Supervisor "${nombre}" agregado en tiempo real.`, 'ok');
                         notificarCambio(data.supervisoresActivos);
                     } catch (err) {
                         mostrarMsg(err.message || 'No se pudo agregar el supervisor.', 'err');
@@ -779,7 +464,7 @@ window.SUPERVISION_AUTH = (function () {
                 }
 
                 btnAdd?.addEventListener('click', manejarAgregar);
-                inputPwd?.addEventListener('keydown', (e) => {
+                inputNombre?.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') { e.preventDefault(); manejarAgregar(); }
                 });
 
@@ -787,54 +472,22 @@ window.SUPERVISION_AUTH = (function () {
                     const btn = ev.target.closest('button[data-action]');
                     if (!btn) return;
                     const action = btn.getAttribute('data-action');
+                    const id = btn.getAttribute('data-id') || '';
                     const nombre = btn.getAttribute('data-nombre') || '';
+                    const linkedUid = btn.getAttribute('data-uid') || '';
                     ocultarMsg();
 
-                    if (action === 'pwd-open') {
-                        editandoPwdNombre = editandoPwdNombre === nombre ? '' : nombre;
-                        renderLista();
-                        const inp = listaEl.querySelector(`input[data-pwd-input="${CSS.escape(nombre)}"]`);
-                        inp?.focus();
-                        return;
-                    }
-                    if (action === 'pwd-cancel') {
-                        editandoPwdNombre = '';
-                        renderLista();
-                        return;
-                    }
-                    if (action === 'pwd-save') {
-                        const inp = listaEl.querySelector(`input[data-pwd-input="${CSS.escape(nombre)}"]`);
-                        const nueva = (inp?.value || '').trim();
-                        if (nueva.length < 4) {
-                            mostrarMsg('La nueva contraseña debe tener al menos 4 caracteres.', 'err');
-                            inp?.focus();
-                            return;
-                        }
-                        btn.disabled = true;
-                        btn.textContent = '...';
-                        try {
-                            await cambiarPasswordAPI({ passwordNueva: nueva, supervisorObjetivo: nombre });
-                            editandoPwdNombre = '';
-                            renderLista();
-                            mostrarMsg(`Contraseña actualizada para ${nombre}.`, 'ok');
-                        } catch (err) {
-                            mostrarMsg(err.message || 'No se pudo actualizar la contraseña.', 'err');
-                            btn.disabled = false;
-                            btn.textContent = 'Guardar';
-                        }
-                        return;
-                    }
                     if (action === 'toggle') {
                         const nextEstado = btn.getAttribute('data-next');
                         btn.disabled = true;
                         try {
-                            const data = await cambiarEstadoSupervisorAPI({ nombre, estado: nextEstado });
-                            rosterActual = Array.isArray(data.supervisores) ? data.supervisores : await obtenerSupervisoresAdminAPI(true);
-                            confirmarDeleteNombre = '';
+                            const data = await cambiarEstadoSupervisorAPI({ id, nombre, estado: nextEstado, linkedUid });
+                            rosterActual = data.supervisores || [];
+                            confirmarDeleteId = '';
                             renderLista();
                             mostrarMsg(
                                 nextEstado === 'Deshabilitado'
-                                    ? `${nombre} fue deshabilitado y ya no podrá iniciar sesión.`
+                                    ? `${nombre} fue deshabilitado.`
                                     : `${nombre} fue habilitado nuevamente.`,
                                 'ok'
                             );
@@ -845,30 +498,30 @@ window.SUPERVISION_AUTH = (function () {
                         }
                         return;
                     }
+
                     if (action === 'delete') {
-                        if (confirmarDeleteNombre !== nombre) {
-                            confirmarDeleteNombre = nombre;
+                        if (confirmarDeleteId !== id) {
+                            confirmarDeleteId = id;
                             if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
                             confirmarDeleteTimer = setTimeout(() => {
-                                confirmarDeleteNombre = '';
+                                confirmarDeleteId = '';
                                 if (document.body.contains(listaEl)) renderLista();
                             }, 4500);
                             renderLista();
-                            mostrarMsg(`Haz clic nuevamente en "Confirmar" para eliminar a ${nombre} (sus reportes históricos se conservan).`, 'err');
+                            mostrarMsg(`Haz clic nuevamente en "Confirmar" para eliminar a ${nombre}.`, 'err');
                             return;
                         }
                         if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
                         btn.disabled = true;
                         try {
-                            const data = await eliminarSupervisorAPI({ nombre });
-                            rosterActual = Array.isArray(data.supervisores) ? data.supervisores : await obtenerSupervisoresAdminAPI(true);
-                            confirmarDeleteNombre = '';
-                            if (editandoPwdNombre === nombre) editandoPwdNombre = '';
+                            const data = await eliminarSupervisorAPI({ id, nombre });
+                            rosterActual = data.supervisores || [];
+                            confirmarDeleteId = '';
                             renderLista();
                             mostrarMsg(`Supervisor "${nombre}" eliminado.`, 'ok');
                             notificarCambio(data.supervisoresActivos);
                         } catch (err) {
-                            mostrarMsg(err.message || 'No se pudo eliminar el supervisor.', 'err');
+                            mostrarMsg(err.message || 'No se pudo eliminar.', 'err');
                             btn.disabled = false;
                         }
                     }
@@ -884,10 +537,18 @@ window.SUPERVISION_AUTH = (function () {
         return huboCambios;
     }
 
+    // Compatibilidad con llamadas legadas
+    function prefetchAgendaMesActual() { return Promise.resolve(null); }
+    function getCachedAgenda() { return null; }
+    function setCachedAgenda() {}
+    function clearAgendaCache() {}
+
     return {
         getSession,
         saveSession,
         clearSession,
+        ensureFirebaseSession,
+        iniciarSesionGoogle,
         getSupervisores,
         getCachedSupervisores,
         setCachedSupervisores,
@@ -902,10 +563,7 @@ window.SUPERVISION_AUTH = (function () {
         getCachedProyectos,
         setCachedProyectos,
         prefetchAgendaMesActual,
-        iniciarSesionAPI,
-        cambiarPasswordAPI,
         abrirModalLogin,
-        abrirModalCambiarPassword,
         abrirModalGestionSupervisores
     };
 })();

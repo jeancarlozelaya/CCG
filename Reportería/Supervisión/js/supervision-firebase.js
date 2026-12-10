@@ -1,0 +1,1301 @@
+// =========================================================================
+// PIBRISA — CLIENTE FIREBASE FIRESTORE EN TIEMPO REAL (MÓDULO SUPERVISIÓN)
+// -------------------------------------------------------------------------
+// Zero-build CDN ESM (Firebase v11.4.0) cargado dinámicamente para máxima
+// compatibilidad con HTML estático, GitHub Pages y validación de scripts.
+// =========================================================================
+
+window.SUPERVISION_FB = (function () {
+    const BOOTSTRAP_ADMIN_EMAILS = ['pibrisadmin@gmail.com', 'jeancarlozelaya@gmail.com'];
+    const SDK_VERSION = '11.4.0';
+
+    const OperationType = Object.freeze({
+        CREATE: 'create',
+        UPDATE: 'update',
+        DELETE: 'delete',
+        LIST: 'list',
+        GET: 'get',
+        WRITE: 'write'
+    });
+
+    let initPromise = null;
+    let sdk = null;
+    let app = null;
+    let auth = null;
+    let db = null;
+    let googleProvider = null;
+    let fbConfig = null;
+    let authReadyResolved = false;
+    let authReadyResolveFn = null;
+    const authReadyPromise = new Promise((resolve) => { authReadyResolveFn = resolve; });
+    const authListeners = new Set();
+
+    function resolverConfigUrl() {
+        try {
+            return new URL('../../firebase-applet-config.json', window.location.href).href;
+        } catch (e) {
+            return '/firebase-applet-config.json';
+        }
+    }
+
+    function slugId(str, prefix = 'id') {
+        const clean = String(str || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-zA-Z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .toLowerCase()
+            .slice(0, 80);
+        return `${prefix}_${clean || 'item'}`.slice(0, 120);
+    }
+
+    function generarIdSeguro(prefix = 'doc') {
+        const rand = Math.random().toString(36).slice(2, 8);
+        return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
+    }
+
+    function truncar(val, max) {
+        return String(val === null || val === undefined ? '' : val).trim().slice(0, max);
+    }
+
+    function handleFirestoreError(error, operationType, path) {
+        const currentUser = auth ? auth.currentUser : null;
+        const errInfo = {
+            error: error instanceof Error ? error.message : String(error),
+            authInfo: {
+                userId: currentUser ? currentUser.uid : null,
+                email: currentUser ? currentUser.email : null,
+                emailVerified: currentUser ? currentUser.emailVerified : null,
+                isAnonymous: currentUser ? currentUser.isAnonymous : null,
+                tenantId: currentUser ? currentUser.tenantId : null,
+                providerInfo: currentUser && Array.isArray(currentUser.providerData)
+                    ? currentUser.providerData.map(p => ({
+                        providerId: p.providerId,
+                        email: p.email
+                    }))
+                    : []
+            },
+            operationType: operationType,
+            path: path || null
+        };
+        const msg = JSON.stringify(errInfo);
+        console.error('Firestore Error: ', msg);
+        throw new Error(msg);
+    }
+
+    async function testConnection() {
+        if (!db || !sdk) return;
+        try {
+            await sdk.getDocFromServer(sdk.doc(db, 'test', 'connection'));
+        } catch (error) {
+            if (error instanceof Error && error.message.includes('the client is offline')) {
+                console.error('Please check your Firebase configuration.');
+            }
+        }
+    }
+
+    async function ensureInit() {
+        if (initPromise) return initPromise;
+        initPromise = (async () => {
+            const [cfgResp, appMod, authMod, fsMod] = await Promise.all([
+                fetch(resolverConfigUrl(), { cache: 'no-cache' }),
+                import(`https://www.gstatic.com/firebasejs/${SDK_VERSION}/firebase-app.js`),
+                import(`https://www.gstatic.com/firebasejs/${SDK_VERSION}/firebase-auth.js`),
+                import(`https://www.gstatic.com/firebasejs/${SDK_VERSION}/firebase-firestore.js`)
+            ]);
+            if (!cfgResp.ok) {
+                throw new Error('No se pudo cargar firebase-applet-config.json.');
+            }
+            fbConfig = await cfgResp.json();
+            sdk = {
+                initializeApp: appMod.initializeApp,
+                getApps: appMod.getApps,
+                getApp: appMod.getApp,
+                getAuth: authMod.getAuth,
+                GoogleAuthProvider: authMod.GoogleAuthProvider,
+                signInWithPopup: authMod.signInWithPopup,
+                signOut: authMod.signOut,
+                onAuthStateChanged: authMod.onAuthStateChanged,
+                getFirestore: fsMod.getFirestore,
+                collection: fsMod.collection,
+                doc: fsMod.doc,
+                getDoc: fsMod.getDoc,
+                getDocFromServer: fsMod.getDocFromServer,
+                getDocs: fsMod.getDocs,
+                setDoc: fsMod.setDoc,
+                updateDoc: fsMod.updateDoc,
+                deleteDoc: fsMod.deleteDoc,
+                writeBatch: fsMod.writeBatch,
+                query: fsMod.query,
+                where: fsMod.where,
+                limit: fsMod.limit,
+                onSnapshot: fsMod.onSnapshot,
+                serverTimestamp: fsMod.serverTimestamp
+            };
+
+            app = sdk.getApps().length ? sdk.getApp() : sdk.initializeApp(fbConfig);
+            db = sdk.getFirestore(app, fbConfig.firestoreDatabaseId);
+            auth = sdk.getAuth(app);
+            googleProvider = new sdk.GoogleAuthProvider();
+            googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+            if (typeof window !== 'undefined') {
+                testConnection();
+            }
+
+            sdk.onAuthStateChanged(auth, (user) => {
+                if (!authReadyResolved) {
+                    authReadyResolved = true;
+                    authReadyResolveFn(user || null);
+                }
+                authListeners.forEach(fn => {
+                    try { fn(user || null); } catch (e) {}
+                });
+            });
+
+            return { app, auth, db, sdk, fbConfig };
+        })().catch((err) => {
+            initPromise = null;
+            throw err;
+        });
+        return initPromise;
+    }
+
+    async function waitForAuthReady() {
+        await ensureInit();
+        return authReadyPromise;
+    }
+
+    function onAuthChange(cb) {
+        if (typeof cb !== 'function') return () => {};
+        authListeners.add(cb);
+        ensureInit().then(() => {
+            if (authReadyResolved && auth) cb(auth.currentUser || null);
+        }).catch(() => {});
+        return () => authListeners.delete(cb);
+    }
+
+    function esEmailAdminBootstrap(email) {
+        return BOOTSTRAP_ADMIN_EMAILS.includes(String(email || '').trim().toLowerCase());
+    }
+
+    async function verificarEsAdmin(user) {
+        if (!user || !user.emailVerified) return false;
+        if (esEmailAdminBootstrap(user.email)) return true;
+        try {
+            const snap = await sdk.getDoc(sdk.doc(db, 'sup_admins', user.uid));
+            return snap.exists();
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function obtenerPerfilUsuario(uid) {
+        await ensureInit();
+        const path = `sup_usuarios/${uid}`;
+        try {
+            const snap = await sdk.getDoc(sdk.doc(db, 'sup_usuarios', uid));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.GET, path);
+        }
+    }
+
+    async function guardarPerfilPrivado(uid, email) {
+        if (!uid || !email) return;
+        const path = `sup_usuarios/${uid}/private/info`;
+        try {
+            const ref = sdk.doc(db, 'sup_usuarios', uid, 'private', 'info');
+            const snap = await sdk.getDoc(ref);
+            const payload = {
+                uid: uid,
+                email: truncar(email, 160),
+                updatedAt: sdk.serverTimestamp()
+            };
+            if (snap.exists()) {
+                await sdk.updateDoc(ref, { email: payload.email, updatedAt: payload.updatedAt });
+            } else {
+                await sdk.setDoc(ref, payload);
+            }
+        } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function asegurarPerfilAdmin(user) {
+        const path = `sup_usuarios/${user.uid}`;
+        try {
+            const ref = sdk.doc(db, 'sup_usuarios', user.uid);
+            const snap = await sdk.getDoc(ref);
+            const nombre = truncar(
+                (snap.exists() && snap.data().nombre) || user.displayName || 'ADMINISTRADOR',
+                100
+            ) || 'ADMINISTRADOR';
+            if (!snap.exists()) {
+                await sdk.setDoc(ref, {
+                    uid: user.uid,
+                    nombre: nombre,
+                    role: 'admin',
+                    estado: 'Activo',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else if (snap.data().role !== 'admin' || snap.data().estado !== 'Activo') {
+                await sdk.updateDoc(ref, {
+                    role: 'admin',
+                    estado: 'Activo',
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+            await guardarPerfilPrivado(user.uid, user.email || BOOTSTRAP_ADMIN_EMAILS[0]);
+            await sembrarSupervisoresBaseSiVacio();
+            return {
+                uid: user.uid,
+                role: 'admin',
+                supervisor: 'ADMINISTRADOR',
+                displayName: nombre,
+                email: user.email || '',
+                token: `fb:${user.uid}`
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function registrarPerfilSupervisor(user, nombreSupervisor) {
+        const nombreLimpio = truncar(nombreSupervisor || user.displayName || 'Supervisor', 100);
+        if (nombreLimpio.length < 2) throw new Error('Selecciona o escribe un nombre de supervisor válido.');
+        const path = `sup_usuarios/${user.uid}`;
+        try {
+            const ref = sdk.doc(db, 'sup_usuarios', user.uid);
+            const snap = await sdk.getDoc(ref);
+            if (!snap.exists()) {
+                await sdk.setDoc(ref, {
+                    uid: user.uid,
+                    nombre: nombreLimpio,
+                    role: 'supervisor',
+                    estado: 'Activo',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else {
+                const d = snap.data();
+                if (d.estado === 'Deshabilitado') {
+                    throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
+                }
+                if (d.nombre !== nombreLimpio) {
+                    await sdk.updateDoc(ref, {
+                        nombre: nombreLimpio,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
+            await guardarPerfilPrivado(user.uid, user.email || '');
+            return {
+                uid: user.uid,
+                role: 'supervisor',
+                supervisor: nombreLimpio,
+                displayName: nombreLimpio,
+                email: user.email || '',
+                token: `fb:${user.uid}`
+            };
+        } catch (err) {
+            if (err && /deshabilitada/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function sembrarSupervisoresBaseSiVacio() {
+        const path = 'sup_supervisores';
+        try {
+            const existingSnap = await sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(1)));
+            if (!existingSnap.empty) return;
+            const base = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                ? window.SUPERVISION_CATALOGOS.SUPERVISORES.slice(0, 10)
+                : [];
+            if (!base.length) return;
+            const batch = sdk.writeBatch(db);
+            base.forEach(nombre => {
+                const limpio = truncar(nombre, 100);
+                if (limpio.length < 2) return;
+                const docId = slugId(limpio, 'sup');
+                batch.set(sdk.doc(db, path, docId), {
+                    nombre: limpio,
+                    estado: 'Activo',
+                    linkedUid: '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            });
+            await batch.commit();
+        } catch (err) {
+            console.warn('No se pudo sembrar catálogo inicial de supervisores:', err);
+        }
+    }
+
+    async function iniciarSesionGoogle({ supervisorSeleccionado = '' } = {}) {
+        await ensureInit();
+        const cred = await sdk.signInWithPopup(auth, googleProvider);
+        const user = cred && cred.user;
+        if (!user) throw new Error('No se pudo completar el inicio de sesión con Google.');
+        if (!user.emailVerified) {
+            await sdk.signOut(auth);
+            throw new Error('Tu cuenta de Google debe tener el correo verificado.');
+        }
+
+        const esAdmin = await verificarEsAdmin(user);
+        if (esAdmin) {
+            return await asegurarPerfilAdmin(user);
+        }
+
+        const perfil = await obtenerPerfilUsuario(user.uid);
+        if (perfil) {
+            if (perfil.estado === 'Deshabilitado') {
+                await sdk.signOut(auth);
+                throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
+            }
+            await guardarPerfilPrivado(user.uid, user.email || '');
+            return {
+                uid: user.uid,
+                role: perfil.role === 'admin' ? 'admin' : 'supervisor',
+                supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
+                displayName: perfil.nombre,
+                email: user.email || '',
+                token: `fb:${user.uid}`
+            };
+        }
+
+        // Nuevo supervisor sin perfil previo en Firestore
+        let nombreFinal = truncar(supervisorSeleccionado, 100);
+        if (!nombreFinal) {
+            const activos = await listarSupervisoresActivos();
+            return {
+                needsSupervisorSelection: true,
+                user: {
+                    uid: user.uid,
+                    displayName: user.displayName || '',
+                    email: user.email || ''
+                },
+                supervisoresActivos: activos
+            };
+        }
+        return await registrarPerfilSupervisor(user, nombreFinal);
+    }
+
+    async function completarRegistroSupervisor(nombreSupervisor) {
+        await ensureInit();
+        const user = auth && auth.currentUser;
+        if (!user) throw new Error('No hay una cuenta de Google activa.');
+        return await registrarPerfilSupervisor(user, nombreSupervisor);
+    }
+
+    async function resolverSesionActualFirebase() {
+        const user = await waitForAuthReady();
+        if (!user || !user.emailVerified) return null;
+        const esAdmin = await verificarEsAdmin(user);
+        if (esAdmin) {
+            return await asegurarPerfilAdmin(user);
+        }
+        const perfil = await obtenerPerfilUsuario(user.uid);
+        if (!perfil || perfil.estado === 'Deshabilitado') return null;
+        return {
+            uid: user.uid,
+            role: perfil.role === 'admin' ? 'admin' : 'supervisor',
+            supervisor: perfil.role === 'admin' ? 'ADMINISTRADOR' : perfil.nombre,
+            displayName: perfil.nombre,
+            email: user.email || '',
+            token: `fb:${user.uid}`
+        };
+    }
+
+    async function cerrarSesionGoogle() {
+        await ensureInit();
+        if (auth) await sdk.signOut(auth);
+    }
+
+    // =========================================================================
+    // SUPERVISORES (ADMIN + LISTA ACTIVA)
+    // =========================================================================
+
+    async function listarSupervisoresActivos() {
+        await ensureInit();
+        const path = 'sup_supervisores';
+        if (!auth || !auth.currentUser) {
+            return (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                ? [...window.SUPERVISION_CATALOGOS.SUPERVISORES]
+                : [];
+        }
+        try {
+            const q = sdk.query(sdk.collection(db, path), sdk.where('estado', '==', 'Activo'), sdk.limit(100));
+            const snap = await sdk.getDocs(q);
+            const nombres = snap.docs.map(d => String(d.data().nombre || '').trim()).filter(Boolean);
+            const fallback = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                ? window.SUPERVISION_CATALOGOS.SUPERVISORES
+                : [];
+            return Array.from(new Set(nombres.length ? nombres : fallback))
+                .sort((a, b) => a.localeCompare(b, 'es'));
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function listarSupervisoresAdmin() {
+        await ensureInit();
+        const path = 'sup_supervisores';
+        try {
+            const [supSnap, usrSnap] = await Promise.all([
+                sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(150))),
+                sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(150)))
+            ]);
+            const uidPorNombre = {};
+            usrSnap.docs.forEach(d => {
+                const u = d.data();
+                if (u.role === 'supervisor' && u.nombre) {
+                    uidPorNombre[String(u.nombre).trim().toLowerCase()] = { uid: d.id, estado: u.estado };
+                }
+            });
+            const lista = supSnap.docs.map(d => {
+                const data = d.data();
+                const matchUsr = uidPorNombre[String(data.nombre || '').trim().toLowerCase()];
+                return {
+                    id: d.id,
+                    nombre: data.nombre || '',
+                    estado: data.estado || 'Activo',
+                    linkedUid: data.linkedUid || (matchUsr ? matchUsr.uid : '')
+                };
+            }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+            return lista;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function agregarSupervisor(nombre) {
+        await ensureInit();
+        const limpio = truncar(nombre, 100);
+        if (limpio.length < 2) throw new Error('Ingresa un nombre válido.');
+        const docId = slugId(limpio, 'sup');
+        const path = `sup_supervisores/${docId}`;
+        try {
+            const ref = sdk.doc(db, 'sup_supervisores', docId);
+            const snap = await sdk.getDoc(ref);
+            if (snap.exists()) throw new Error('Ya existe un supervisor con ese nombre.');
+            await sdk.setDoc(ref, {
+                nombre: limpio,
+                estado: 'Activo',
+                linkedUid: '',
+                createdAt: sdk.serverTimestamp(),
+                updatedAt: sdk.serverTimestamp()
+            });
+            const lista = await listarSupervisoresAdmin();
+            return {
+                supervisores: lista,
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre)
+            };
+        } catch (err) {
+            if (/Ya existe/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.CREATE, path);
+        }
+    }
+
+    async function cambiarEstadoSupervisor({ id, nombre, estado, linkedUid }) {
+        await ensureInit();
+        const docId = id || slugId(nombre, 'sup');
+        const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const path = `sup_supervisores/${docId}`;
+        try {
+            const batch = sdk.writeBatch(db);
+            batch.update(sdk.doc(db, 'sup_supervisores', docId), {
+                estado: estadoNorm,
+                updatedAt: sdk.serverTimestamp()
+            });
+            if (linkedUid) {
+                const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
+                const usrSnap = await sdk.getDoc(usrRef);
+                if (usrSnap.exists() && usrSnap.data().role !== 'admin') {
+                    batch.update(usrRef, {
+                        estado: estadoNorm,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
+            await batch.commit();
+            const lista = await listarSupervisoresAdmin();
+            return {
+                supervisores: lista,
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre)
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarSupervisor({ id, nombre }) {
+        await ensureInit();
+        const docId = id || slugId(nombre, 'sup');
+        const path = `sup_supervisores/${docId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_supervisores', docId));
+            const lista = await listarSupervisoresAdmin();
+            return {
+                supervisores: lista,
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre)
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    // =========================================================================
+    // PROGRAMACIONES (TIEMPO REAL + LOTE + CANCELACIÓN)
+    // =========================================================================
+
+    function construirDocProgramacion(item, sesion) {
+        const fecha = truncar(item.fechaProgramada, 10);
+        const horaIni = truncar(item.horaInicio || item.horaProgramada || '08:00', 5);
+        const horaFin = truncar(item.horaFin || '', 5);
+        const parts = fecha.split('-');
+        const anio = parseInt(parts[0], 10) || new Date().getFullYear();
+        const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
+        const supNombre = truncar(item.supervisor || item.colaborador || sesion.supervisor, 100);
+        const supUid = truncar(
+            item.supervisorUid || (sesion.role === 'admin' && supNombre !== sesion.supervisor ? slugId(supNombre, 'sup') : sesion.uid),
+            128
+        );
+        const docData = {
+            supervisorUid: supUid,
+            supervisor: supNombre,
+            proyecto: truncar(item.proyecto, 120),
+            ubicacion: truncar(item.ubicacion || '', 160),
+            subUbicacion: truncar(item.subUbicacion || '', 160),
+            fechaProgramada: fecha,
+            horaProgramada: horaIni,
+            mes: mes,
+            anio: anio,
+            notas: truncar(item.notas || '', 500),
+            estado: item.estado || 'Programada',
+            fechaRealizada: truncar(item.fechaRealizada || '', 30),
+            motivoCancelacion: truncar(item.motivoCancelacion || '', 500),
+            canceladoPor: truncar(item.canceladoPor || '', 100),
+            fechaCancelacion: truncar(item.fechaCancelacion || '', 30),
+            createdAt: sdk.serverTimestamp(),
+            updatedAt: sdk.serverTimestamp()
+        };
+        if (/^[0-9]{2}:[0-9]{2}$/.test(horaFin)) {
+            docData.horaFin = horaFin;
+        }
+        return docData;
+    }
+
+    async function suscribirProgramaciones(anio, sesion, onData, onError) {
+        await ensureInit();
+        const user = auth && auth.currentUser;
+        if (!user || !sesion) return () => {};
+        const path = 'sup_programaciones';
+        const q = sesion.role === 'admin'
+            ? sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500))
+            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(300));
+
+        return sdk.onSnapshot(q, (snap) => {
+            const lista = snap.docs.map(d => {
+                const x = d.data();
+                const horaIni = x.horaProgramada || '08:00';
+                let horaFin = x.horaFin || '';
+                if (!horaFin && /^[0-9]{2}:[0-9]{2}$/.test(horaIni)) {
+                    const [hh, mm] = horaIni.split(':').map(Number);
+                    const tot = Math.min(23 * 60 + 59, hh * 60 + mm + 60);
+                    horaFin = `${String(Math.floor(tot / 60)).padStart(2, '0')}:${String(tot % 60).padStart(2, '0')}`;
+                }
+                const est = x.estado || 'Programada';
+                return {
+                    id: d.id,
+                    supervisorUid: x.supervisorUid || '',
+                    supervisor: x.supervisor || '',
+                    colaborador: x.supervisor || '',
+                    proyecto: x.proyecto || '',
+                    ubicacion: x.ubicacion || '',
+                    subUbicacion: x.subUbicacion || '',
+                    fechaProgramada: x.fechaProgramada || '',
+                    horaProgramada: horaIni,
+                    horaInicio: horaIni,
+                    horaFin: horaFin || '09:00',
+                    mes: Number(x.mes) || 1,
+                    anio: Number(x.anio) || Number(anio),
+                    notas: x.notas || '',
+                    estado: est,
+                    realizada: est === 'Realizada',
+                    cancelada: est === 'Cancelada',
+                    fechaRealizada: x.fechaRealizada || '',
+                    fechaRealizacion: x.fechaRealizada || '',
+                    motivoCancelacion: x.motivoCancelacion || '',
+                    canceladoPor: x.canceladoPor || '',
+                    fechaCancelacion: x.fechaCancelacion || ''
+                };
+            });
+            onData(lista);
+        }, (err) => {
+            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
+                if (typeof onError === 'function') onError(wrapped);
+            }
+        });
+    }
+
+    async function guardarProgramacionesLote(items, sesion) {
+        await ensureInit();
+        if (!Array.isArray(items) || !items.length) throw new Error('No hay programaciones para enviar.');
+        const path = 'sup_programaciones';
+        try {
+            // Si es Admin, intentar resolver linkedUid de cada supervisor
+            const mapaUids = {};
+            if (sesion.role === 'admin') {
+                const roster = await listarSupervisoresAdmin();
+                roster.forEach(r => {
+                    if (r.nombre && r.linkedUid) mapaUids[r.nombre.toLowerCase()] = r.linkedUid;
+                });
+            }
+            const batch = sdk.writeBatch(db);
+            const ids = [];
+            items.forEach((it) => {
+                const progId = generarIdSeguro('prg');
+                const supKey = String(it.supervisor || '').trim().toLowerCase();
+                const enriched = {
+                    ...it,
+                    supervisorUid: sesion.role === 'admin'
+                        ? (mapaUids[supKey] || slugId(it.supervisor || 'supervisor', 'sup'))
+                        : sesion.uid
+                };
+                batch.set(sdk.doc(db, path, progId), construirDocProgramacion(enriched, sesion));
+                ids.push(progId);
+            });
+            await batch.commit();
+            return { cantidad: ids.length, ids };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.CREATE, path);
+        }
+    }
+
+    async function editarProgramacionAdmin(progId, cambios) {
+        await ensureInit();
+        const path = `sup_programaciones/${progId}`;
+        try {
+            const fecha = truncar(cambios.fechaProgramada, 10);
+            const horaIni = truncar(cambios.horaInicio || cambios.horaProgramada || '08:00', 5);
+            const horaFin = truncar(cambios.horaFin || '', 5);
+            const parts = fecha.split('-');
+            const anio = parseInt(parts[0], 10) || new Date().getFullYear();
+            const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
+            const updatePayload = {
+                supervisor: truncar(cambios.supervisor || cambios.colaborador, 100),
+                proyecto: truncar(cambios.proyecto, 120),
+                ubicacion: truncar(cambios.ubicacion || '', 160),
+                subUbicacion: truncar(cambios.subUbicacion || '', 160),
+                fechaProgramada: fecha,
+                horaProgramada: horaIni,
+                mes: mes,
+                anio: anio,
+                notas: truncar(cambios.notas || '', 500),
+                updatedAt: sdk.serverTimestamp()
+            };
+            if (/^[0-9]{2}:[0-9]{2}$/.test(horaFin)) {
+                updatePayload.horaFin = horaFin;
+            }
+            await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), updatePayload);
+            return { id: progId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function cancelarProgramacion(progId, motivo, sesion) {
+        await ensureInit();
+        const motivoLimpio = truncar(motivo, 500);
+        if (motivoLimpio.length < 3) throw new Error('Indica el motivo de la cancelación.');
+        const path = `sup_programaciones/${progId}`;
+        const ahora = new Date();
+        const fechaCanc = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')} ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
+                estado: 'Cancelada',
+                motivoCancelacion: motivoLimpio,
+                canceladoPor: truncar(sesion.role === 'admin' ? 'ADMINISTRADOR' : sesion.supervisor, 100),
+                fechaCancelacion: fechaCanc,
+                updatedAt: sdk.serverTimestamp()
+            });
+            return { id: progId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function marcarProgramacionRealizada(progId) {
+        if (!progId) return;
+        await ensureInit();
+        const path = `sup_programaciones/${progId}`;
+        const hoy = new Date();
+        const fechaHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
+                estado: 'Realizada',
+                fechaRealizada: fechaHoy,
+                updatedAt: sdk.serverTimestamp()
+            });
+        } catch (err) {
+            console.warn('No se pudo actualizar estado de programación en Firestore:', err);
+        }
+    }
+
+    async function eliminarProgramacionAdmin(progId) {
+        await ensureInit();
+        const path = `sup_programaciones/${progId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_programaciones', progId));
+            return { id: progId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    // =========================================================================
+    // REPORTES Y HALLAZGOS (TIEMPO REAL + PAPELERA GENERAL)
+    // =========================================================================
+
+    function calcularFechaVencida(fechaLimite, estado) {
+        if (estado === 'Cerrado' || !fechaLimite) return false;
+        const s = String(fechaLimite).trim();
+        let iso = '';
+        const dm = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+        if (dm) iso = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+        else if (/^\d{4}-\d{2}-\d{2}/.test(s)) iso = s.slice(0, 10);
+        if (!iso) return false;
+        const hoy = new Date();
+        const hoyIso = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+        return iso < hoyIso;
+    }
+
+    async function suscribirReportes(anio, sesion, onData, onError) {
+        await ensureInit();
+        const user = auth && auth.currentUser;
+        if (!user || !sesion) return () => {};
+        const path = 'sup_reportes';
+        const q = sesion.role === 'admin'
+            ? sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500))
+            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400));
+
+        return sdk.onSnapshot(q, (snap) => {
+            const lista = snap.docs
+                .map(d => ({ id: d.id, ...d.data() }))
+                .filter(r => r.eliminado !== true);
+            onData(lista);
+        }, (err) => {
+            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
+                if (typeof onError === 'function') onError(wrapped);
+            }
+        });
+    }
+
+    async function suscribirHallazgos(sesion, onData, onError) {
+        await ensureInit();
+        const user = auth && auth.currentUser;
+        if (!user || !sesion) return () => {};
+        const path = 'sup_hallazgos';
+        const q = sesion.role === 'admin'
+            ? sdk.query(sdk.collection(db, path), sdk.limit(500))
+            : sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400));
+
+        return sdk.onSnapshot(q, (snap) => {
+            const lista = snap.docs.map(d => {
+                const h = d.data();
+                return {
+                    id: d.id,
+                    idHallazgo: h.idHallazgo || d.id,
+                    reporteId: h.reporteId || '',
+                    supervisorUid: h.supervisorUid || '',
+                    supervisor: h.supervisor || '',
+                    proyecto: h.proyecto || '',
+                    ubicacion: h.ubicacion || '',
+                    subUbicacion: h.subUbicacion || '',
+                    area: h.area || '',
+                    hallazgo: h.hallazgo || '',
+                    observacion: h.observacion || '',
+                    prioridad: h.prioridad || 'Media',
+                    estado: h.estado || 'Abierto',
+                    responsable: h.responsable || '',
+                    fechaCreacion: h.fechaCreacion || '',
+                    fechaCreacionIso: h.fechaCreacionIso || '',
+                    hora: h.hora || '',
+                    fechaLimite: h.fechaLimite || '',
+                    fechaCierre: h.fechaCierre || '',
+                    horasResolucion: h.horasResolucion !== undefined ? h.horasResolucion : null,
+                    accionCorrectiva: h.accionCorrectiva || '',
+                    cerradoPor: h.cerradoPor || '',
+                    fotoAntesUrl: h.fotoAntesUrl || '',
+                    fotoDespuesUrl: h.fotoDespuesUrl || '',
+                    vencido: calcularFechaVencida(h.fechaLimite, h.estado)
+                };
+            });
+            lista.sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')) || String(b.idHallazgo).localeCompare(String(a.idHallazgo)));
+            onData(lista);
+        }, (err) => {
+            try { handleFirestoreError(err, OperationType.LIST, path); } catch (wrapped) {
+                if (typeof onError === 'function') onError(wrapped);
+            }
+        });
+    }
+
+    async function guardarReporteYHallazgos({ reporte, hallazgos = [], programacionId = '' }) {
+        await ensureInit();
+        const user = auth && auth.currentUser;
+        if (!user) throw new Error('Debes iniciar sesión con Google para guardar el reporte.');
+
+        const reporteId = truncar(reporte.reporteId || generarIdSeguro('SUP'), 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const fechaIso = truncar(reporte.fechaIso, 10);
+        const parts = fechaIso.split('-');
+        const anio = parseInt(parts[0], 10) || new Date().getFullYear();
+        const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
+        const dia = parseInt(parts[2], 10) || new Date().getDate();
+        const fechaDisplay = reporte.fecha || `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`;
+
+        const path = `sup_reportes/${reporteId}`;
+        try {
+            const batch = sdk.writeBatch(db);
+            batch.set(sdk.doc(db, 'sup_reportes', reporteId), {
+                reporteId: reporteId,
+                supervisorUid: user.uid,
+                supervisor: truncar(reporte.supervisor, 100),
+                proyecto: truncar(reporte.proyecto, 120),
+                ubicacion: truncar(reporte.ubicacion || '', 160),
+                subUbicacion: truncar(reporte.subUbicacion || '', 160),
+                fecha: truncar(fechaDisplay, 20),
+                fechaIso: fechaIso,
+                hora: truncar(reporte.hora || '', 20),
+                dia: dia,
+                mes: mes,
+                anio: anio,
+                puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
+                hallazgos: Array.isArray(hallazgos) ? hallazgos.length : 0,
+                url: truncar(reporte.url || '', 500),
+                seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
+                programacionId: truncar(programacionId || '', 128),
+                eliminado: false,
+                fechaEliminacion: '',
+                horaEliminacion: '',
+                eliminadoPor: '',
+                createdAt: sdk.serverTimestamp(),
+                updatedAt: sdk.serverTimestamp()
+            });
+
+            const hallazgoIds = [];
+            (hallazgos || []).forEach((h, idx) => {
+                const hid = truncar(h.idHallazgo || `HAL-${anio}${String(mes).padStart(2, '0')}${String(dia).padStart(2, '0')}-${String(Date.now()).slice(-4)}-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+                hallazgoIds.push(hid);
+                batch.set(sdk.doc(db, 'sup_hallazgos', hid), {
+                    idHallazgo: hid,
+                    reporteId: reporteId,
+                    supervisorUid: user.uid,
+                    supervisor: truncar(reporte.supervisor, 100),
+                    proyecto: truncar(reporte.proyecto, 120),
+                    ubicacion: truncar(reporte.ubicacion || '', 160),
+                    subUbicacion: truncar(reporte.subUbicacion || '', 160),
+                    area: truncar(h.area || 'General', 120),
+                    hallazgo: truncar(h.hallazgo || h.pregunta || 'No Cumple', 500),
+                    observacion: truncar(h.observacion || '', 1000),
+                    prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
+                    estado: 'Abierto',
+                    responsable: truncar(h.responsable || '', 120),
+                    fechaCreacion: truncar(fechaDisplay, 20),
+                    fechaCreacionIso: fechaIso,
+                    hora: truncar(reporte.hora || '', 20),
+                    fechaLimite: truncar(h.fechaLimite || '', 20),
+                    fechaCierre: '',
+                    horasResolucion: null,
+                    accionCorrectiva: '',
+                    cerradoPor: '',
+                    fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
+                    fotoDespuesUrl: '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            });
+
+            await batch.commit();
+            if (programacionId) {
+                await marcarProgramacionRealizada(programacionId);
+            }
+            return { reporteId, hallazgoIds };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function actualizarUrlReporte(reporteId, url) {
+        if (!reporteId || !url) return;
+        await ensureInit();
+        const path = `sup_reportes/${reporteId}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
+                url: truncar(url, 500),
+                updatedAt: sdk.serverTimestamp()
+            });
+        } catch (err) {
+            console.warn('No se pudo sincronizar URL del PDF en Firestore:', err);
+        }
+    }
+
+    async function actualizarFotosHallazgosDesdeDrive(hallazgosCreadosDrive, hallazgoIdsLocal) {
+        if (!Array.isArray(hallazgosCreadosDrive) || !hallazgosCreadosDrive.length) return;
+        await ensureInit();
+        try {
+            const batch = sdk.writeBatch(db);
+            let cambios = 0;
+            hallazgosCreadosDrive.forEach((hd, idx) => {
+                const targetId = hallazgoIdsLocal[idx];
+                if (targetId && hd && hd.fotoAntesUrl) {
+                    batch.update(sdk.doc(db, 'sup_hallazgos', targetId), {
+                        fotoAntesUrl: truncar(hd.fotoAntesUrl, 500),
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                    cambios++;
+                }
+            });
+            if (cambios > 0) await batch.commit();
+        } catch (err) {
+            console.warn('No se pudieron sincronizar URLs de fotos Antes en Firestore:', err);
+        }
+    }
+
+    async function actualizarHallazgo(hallazgoId, cambios) {
+        await ensureInit();
+        const path = `sup_hallazgos/${hallazgoId}`;
+        try {
+            const payload = {
+                estado: ['Abierto', 'En Proceso', 'Cerrado'].includes(cambios.estado) ? cambios.estado : 'Abierto',
+                responsable: truncar(cambios.responsable || '', 120),
+                accionCorrectiva: truncar(cambios.accionCorrectiva || '', 1000),
+                cerradoPor: truncar(cambios.cerradoPor || '', 120),
+                fotoDespuesUrl: truncar(cambios.fotoDespuesUrl || '', 500),
+                fechaCierre: truncar(cambios.fechaCierre || '', 20),
+                horasResolucion: cambios.horasResolucion !== undefined && cambios.horasResolucion !== null && !isNaN(Number(cambios.horasResolucion))
+                    ? Number(cambios.horasResolucion)
+                    : null,
+                updatedAt: sdk.serverTimestamp()
+            };
+            await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), payload);
+            return payload;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarHallazgoAdmin(hallazgoId) {
+        await ensureInit();
+        const path = `sup_hallazgos/${hallazgoId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId));
+            return { id: hallazgoId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    async function moverReporteAPapelera(reporteId, eliminadoPor = 'ADMINISTRADOR') {
+        await ensureInit();
+        const path = `sup_reportes/${reporteId}`;
+        const now = new Date();
+        const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
+                eliminado: true,
+                fechaEliminacion: fechaElim,
+                horaEliminacion: horaElim,
+                eliminadoPor: truncar(eliminadoPor, 100),
+                updatedAt: sdk.serverTimestamp()
+            });
+            return { id: reporteId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function obtenerPapeleraGeneral() {
+        await ensureInit();
+        const path = 'sup_reportes';
+        try {
+            const q = sdk.query(sdk.collection(db, path), sdk.where('eliminado', '==', true), sdk.limit(200));
+            const snap = await sdk.getDocs(q);
+            const items = snap.docs.map(d => {
+                const r = d.data();
+                return {
+                    id: d.id,
+                    reporteId: r.reporteId || d.id,
+                    proyecto: r.proyecto || '',
+                    fechaReporte: r.fecha || '',
+                    supervisor: r.supervisor || '',
+                    ubicacion: r.ubicacion || '',
+                    subUbicacion: r.subUbicacion || '',
+                    url: r.url || '',
+                    fechaEliminacion: r.fechaEliminacion || '',
+                    horaEliminacion: r.horaEliminacion || '',
+                    eliminadoPor: r.eliminadoPor || ''
+                };
+            });
+            items.sort((a, b) => String(b.fechaEliminacion || '').localeCompare(String(a.fechaEliminacion || '')));
+            return items;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function restaurarReporteDePapelera(reporteId) {
+        await ensureInit();
+        const path = `sup_reportes/${reporteId}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
+                eliminado: false,
+                fechaEliminacion: '',
+                horaEliminacion: '',
+                eliminadoPor: '',
+                updatedAt: sdk.serverTimestamp()
+            });
+            return { id: reporteId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarReporteDefinitivo(reporteId) {
+        await ensureInit();
+        const path = `sup_reportes/${reporteId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_reportes', reporteId));
+            return { id: reporteId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    // =========================================================================
+    // IMPORTACIÓN HISTÓRICA DESDE GOOGLE SHEETS (SOLO ADMINISTRADOR)
+    // =========================================================================
+
+    async function importarHistoricoDesdeSheets({ adminPassword, mes, anio }) {
+        await ensureInit();
+        const url = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
+        if (!url) throw new Error('Endpoint de Apps Script no configurado.');
+
+        // 1. Obtener token temporal de admin en Apps Script
+        const authResp = await fetch(url, {
+            method: 'POST',
+            body: JSON.stringify({
+                action: 'validarSesionSupervisor',
+                supervisor: 'ADMINISTRADOR',
+                esAdmin: true,
+                password: adminPassword
+            })
+        }).then(r => r.json());
+        if (authResp.status !== 'success' || !authResp.data?.valida || !authResp.data?.token) {
+            throw new Error(authResp.data?.message || authResp.message || 'Contraseña de administrador de Sheets incorrecta.');
+        }
+        const sheetsToken = authResp.data.token;
+
+        // 2. Descargar reportes, hallazgos y agenda del mes desde Sheets
+        const [datosResp, agendaResp] = await Promise.all([
+            fetch(url, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'obtenerDatosPorSesion', mes: String(mes), anio: String(anio), sessionToken: sheetsToken })
+            }).then(r => r.json()),
+            fetch(url, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'obtenerAgendaSupervisor', mes: Number(mes), anio: Number(anio), sessionToken: sheetsToken })
+            }).then(r => r.json())
+        ]);
+
+        const reportes = (datosResp.status === 'success' && datosResp.data?.listaReportes) ? datosResp.data.listaReportes : [];
+        const hallazgos = (datosResp.status === 'success' && datosResp.data?.hallazgosLista) ? datosResp.data.hallazgosLista : [];
+        const agenda = (agendaResp.status === 'success' && agendaResp.data?.programacion) ? agendaResp.data.programacion : [];
+        const sups = (datosResp.status === 'success' && Array.isArray(datosResp.data?.supervisores)) ? datosResp.data.supervisores : [];
+
+        // Resolver mapa de UIDs de supervisores ya registrados en Firestore
+        const roster = await listarSupervisoresAdmin();
+        const uidPorSup = {};
+        roster.forEach(r => { if (r.nombre && r.linkedUid) uidPorSup[r.nombre.toLowerCase()] = r.linkedUid; });
+        const resolveUid = (nombre) => uidPorSup[String(nombre || '').trim().toLowerCase()] || slugId(nombre || 'supervisor', 'sup');
+
+        let ops = [];
+        // Supervisores
+        sups.forEach(s => {
+            const limpio = truncar(s, 100);
+            if (limpio.length < 2) return;
+            const id = slugId(limpio, 'sup');
+            ops.push({
+                col: 'sup_supervisores',
+                id,
+                data: { nombre: limpio, estado: 'Activo', linkedUid: uidPorSup[limpio.toLowerCase()] || '', createdAt: sdk.serverTimestamp(), updatedAt: sdk.serverTimestamp() }
+            });
+        });
+        // Reportes
+        reportes.forEach((r, idx) => {
+            const fechaIso = /^\d{4}-\d{2}-\d{2}$/.test(String(r.fechaIso || ''))
+                ? r.fechaIso
+                : `${anio}-${String(mes).padStart(2, '0')}-${String(r.dia || 1).padStart(2, '0')}`;
+            const p = fechaIso.split('-');
+            const repId = truncar(r.reporteId || slugId(`${r.proyecto}_${fechaIso}_${r.supervisor}_${idx}`, 'imp'), 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+            ops.push({
+                col: 'sup_reportes',
+                id: repId,
+                data: {
+                    reporteId: repId,
+                    supervisorUid: resolveUid(r.supervisor),
+                    supervisor: truncar(r.supervisor || 'Sin asignar', 100),
+                    proyecto: truncar(r.proyecto || 'Proyecto', 120),
+                    ubicacion: truncar(r.ubicacion || '', 160),
+                    subUbicacion: truncar(r.subUbicacion || '', 160),
+                    fecha: truncar(r.fecha || `${p[2]}/${p[1]}/${p[0]}`, 20),
+                    fechaIso: fechaIso,
+                    hora: truncar(r.hora || '', 20),
+                    dia: parseInt(p[2], 10) || 1,
+                    mes: parseInt(p[1], 10) || Number(mes),
+                    anio: parseInt(p[0], 10) || Number(anio),
+                    puntaje: r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje)) ? Number(r.puntaje) : null,
+                    hallazgos: parseInt(r.hallazgos, 10) || 0,
+                    url: truncar(r.url || '', 500),
+                    seleccionMultiple: truncar(r.seleccionMultiple || '', 300),
+                    programacionId: '',
+                    eliminado: false,
+                    fechaEliminacion: '',
+                    horaEliminacion: '',
+                    eliminadoPor: '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                }
+            });
+        });
+        // Hallazgos
+        hallazgos.forEach((h, idx) => {
+            const hid = truncar(h.idHallazgo || `HAL-IMP-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+            const dm = String(h.fechaCreacion || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+            const fIso = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : String(h.fechaCreacion || '').slice(0, 10);
+            ops.push({
+                col: 'sup_hallazgos',
+                id: hid,
+                data: {
+                    idHallazgo: hid,
+                    reporteId: truncar(h.reporteId || '', 128),
+                    supervisorUid: resolveUid(h.supervisor),
+                    supervisor: truncar(h.supervisor || 'Sin asignar', 100),
+                    proyecto: truncar(h.proyecto || 'Proyecto', 120),
+                    ubicacion: truncar(h.ubicacion || '', 160),
+                    subUbicacion: truncar(h.subUbicacion || '', 160),
+                    area: truncar(h.area || 'General', 120),
+                    hallazgo: truncar(h.hallazgo || 'Hallazgo', 500),
+                    observacion: truncar(h.observacion || '', 1000),
+                    prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
+                    estado: ['Abierto', 'En Proceso', 'Cerrado'].includes(h.estado) ? h.estado : 'Abierto',
+                    responsable: truncar(h.responsable || '', 120),
+                    fechaCreacion: truncar(h.fechaCreacion || '', 20),
+                    fechaCreacionIso: truncar(fIso, 20),
+                    hora: truncar(h.hora || '', 20),
+                    fechaLimite: truncar(h.fechaLimite || '', 20),
+                    fechaCierre: truncar(h.fechaCierre || '', 20),
+                    horasResolucion: h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion)) ? Number(h.horasResolucion) : null,
+                    accionCorrectiva: truncar(h.accionCorrectiva || '', 1000),
+                    cerradoPor: truncar(h.cerradoPor || '', 120),
+                    fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
+                    fotoDespuesUrl: truncar(h.fotoDespuesUrl || '', 500),
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                }
+            });
+        });
+        // Agenda
+        agenda.forEach((a, idx) => {
+            const fecha = truncar(a.fechaProgramada || `${anio}-${String(mes).padStart(2, '0')}-01`, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return;
+            const p = fecha.split('-');
+            const pid = truncar(a.id || `prg_imp_${idx + 1}`, 128).replace(/[^a-zA-Z0-9_-]/g, '_');
+            const est = ['Programada', 'Realizada', 'Cancelada'].includes(a.estado) ? a.estado : 'Programada';
+            ops.push({
+                col: 'sup_programaciones',
+                id: pid,
+                data: {
+                    supervisorUid: resolveUid(a.supervisor),
+                    supervisor: truncar(a.supervisor || 'Sin asignar', 100),
+                    proyecto: truncar(a.proyecto || 'Proyecto', 120),
+                    ubicacion: truncar(a.ubicacion || '', 160),
+                    subUbicacion: truncar(a.subUbicacion || '', 160),
+                    fechaProgramada: fecha,
+                    horaProgramada: /^\d{2}:\d{2}$/.test(String(a.horaProgramada || '')) ? a.horaProgramada : '08:00',
+                    mes: parseInt(p[1], 10) || Number(mes),
+                    anio: parseInt(p[0], 10) || Number(anio),
+                    notas: truncar(a.notas || '', 500),
+                    estado: est,
+                    fechaRealizada: truncar(a.fechaRealizada || '', 30),
+                    motivoCancelacion: est === 'Cancelada' ? truncar(a.motivoCancelacion || 'Cancelada (histórico)', 500) : '',
+                    canceladoPor: truncar(a.canceladoPor || '', 100),
+                    fechaCancelacion: truncar(a.fechaCancelacion || '', 30),
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                }
+            });
+        });
+
+        // Commit en lotes de 400 (solo documentos que aún no existen para evitar sobrescribir cambios en vivo)
+        let importados = 0;
+        for (let i = 0; i < ops.length; i += 400) {
+            const chunk = ops.slice(i, i + 400);
+            const batch = sdk.writeBatch(db);
+            let enLote = 0;
+            for (const op of chunk) {
+                const ref = sdk.doc(db, op.col, op.id);
+                const existe = await sdk.getDoc(ref);
+                if (!existe.exists()) {
+                    batch.set(ref, op.data);
+                    enLote++;
+                    importados++;
+                }
+            }
+            if (enLote > 0) await batch.commit();
+        }
+
+        return {
+            reportes: reportes.length,
+            hallazgos: hallazgos.length,
+            agenda: agenda.length,
+            importados
+        };
+    }
+
+    return {
+        OperationType,
+        ensureInit,
+        waitForAuthReady,
+        onAuthChange,
+        handleFirestoreError,
+        iniciarSesionGoogle,
+        completarRegistroSupervisor,
+        resolverSesionActualFirebase,
+        cerrarSesionGoogle,
+        listarSupervisoresActivos,
+        listarSupervisoresAdmin,
+        agregarSupervisor,
+        cambiarEstadoSupervisor,
+        eliminarSupervisor,
+        suscribirProgramaciones,
+        guardarProgramacionesLote,
+        editarProgramacionAdmin,
+        cancelarProgramacion,
+        marcarProgramacionRealizada,
+        eliminarProgramacionAdmin,
+        suscribirReportes,
+        suscribirHallazgos,
+        guardarReporteYHallazgos,
+        actualizarUrlReporte,
+        actualizarFotosHallazgosDesdeDrive,
+        actualizarHallazgo,
+        eliminarHallazgoAdmin,
+        moverReporteAPapelera,
+        obtenerPapeleraGeneral,
+        restaurarReporteDePapelera,
+        eliminarReporteDefinitivo,
+        importarHistoricoDesdeSheets
+    };
+})();

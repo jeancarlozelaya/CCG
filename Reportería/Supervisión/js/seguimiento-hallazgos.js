@@ -65,13 +65,21 @@ function limpiarConfigLocal() {
 
 let sesionSupervision = null;
 let proyectoFiltroSesion = 'TODOS';
+let unsubHallazgosFB = null;
+let primerSnapshotHalRecibido = false;
 
 function esModoSesion() {
-    return Boolean(sesionSupervision && sesionSupervision.token);
+    return Boolean(sesionSupervision && (sesionSupervision.uid || sesionSupervision.token));
 }
 
 function getSessionTokenActual() {
     return (sesionSupervision && sesionSupervision.token) ? sesionSupervision.token : '';
+}
+
+function detenerSuscripcionHallazgosFB() {
+    try { if (typeof unsubHallazgosFB === 'function') unsubHallazgosFB(); } catch (e) {}
+    unsubHallazgosFB = null;
+    primerSnapshotHalRecibido = false;
 }
 
 function getProyectoOperativo(h = null) {
@@ -128,17 +136,10 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('workspaceProyectoSelect')?.addEventListener('change', function () {
         proyectoFiltroSesion = this.value || 'TODOS';
         actualizarEncabezadoWorkspace();
-        if (sesionSupervision && sesionSupervision.role === 'admin' && proyectoFiltroSesion !== 'TODOS') {
-            cargarHallazgosProyecto(false);
-        } else {
-            // Filtrado instantáneo en memoria sobre los hallazgos ya cargados
-            const filtradosProy = getHallazgosScopeProyecto();
-            actualizarKPIs(calcularResumenHallazgosLocal(filtradosProy));
-            renderizarHallazgos();
-            if (sesionSupervision && sesionSupervision.role === 'admin' && proyectoFiltroSesion === 'TODOS') {
-                cargarHallazgosProyecto(false);
-            }
-        }
+        // Filtrado instantáneo en memoria sobre los hallazgos sincronizados en tiempo real
+        const filtradosProy = getHallazgosScopeProyecto();
+        actualizarKPIs(calcularResumenHallazgosLocal(filtradosProy));
+        renderizarHallazgos();
     });
 
     document.getElementById('maFotoDespuesInput')?.addEventListener('change', async function () {
@@ -171,6 +172,10 @@ window.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
+    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+        await window.SUPERVISION_AUTH.ensureFirebaseSession();
+    }
+
     sesionSupervision = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
     configProyecto = leerConfigLocal();
 
@@ -184,19 +189,20 @@ window.addEventListener('DOMContentLoaded', async () => {
     poblarSelectProyectos('cfgProyectoSelect', configProyecto?.proyecto || '');
     poblarSelectWorkspaceSesion();
 
-    // Actualizar catálogo de proyectos en segundo plano sin bloquear la UI
-    cargarListaProyectos();
-
     if (esModoSesion()) {
         mostrarWorkspace();
         await cargarHallazgosProyecto(false);
     } else if (configProyecto && configProyecto.proyecto) {
+        cargarListaProyectos();
         mostrarWorkspace();
         await cargarHallazgosProyecto(false);
     } else {
+        cargarListaProyectos();
         mostrarSetup();
     }
 });
+
+window.addEventListener('beforeunload', detenerSuscripcionHallazgosFB);
 
 async function cargarListaProyectos() {
     try {
@@ -458,6 +464,67 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         return;
     }
 
+    // MODO TIEMPO REAL (Firebase Firestore para Supervisores y Administrador)
+    if (esModoSesion() && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.suscribirHallazgos === 'function') {
+        if (unsubHallazgosFB && !mostrarToast) {
+            const visibles = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+            renderizarHallazgos();
+            return;
+        }
+        if (unsubHallazgosFB && mostrarToast) {
+            const visibles = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+            renderizarHallazgos();
+            Swal.fire({
+                icon: 'success',
+                title: 'Sincronizado en tiempo real',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+            });
+            return;
+        }
+
+        showLoading('Conectando en tiempo real...', '');
+        try {
+            unsubHallazgosFB = await window.SUPERVISION_FB.suscribirHallazgos(
+                sesionSupervision,
+                (lista) => {
+                    datosHallazgos = Array.isArray(lista) ? lista : [];
+                    if (!primerSnapshotHalRecibido) {
+                        primerSnapshotHalRecibido = true;
+                        hideLoading();
+                    }
+                    // Agregar dinámicamente cualquier proyecto nuevo presente en Firestore al selector
+                    const proysSet = new Set(proyectosDisponibles);
+                    let cambioProys = false;
+                    datosHallazgos.forEach(h => {
+                        if (h.proyecto && !proysSet.has(h.proyecto)) {
+                            proysSet.add(h.proyecto);
+                            cambioProys = true;
+                        }
+                    });
+                    if (cambioProys) {
+                        proyectosDisponibles = Array.from(proysSet).sort();
+                        poblarSelectWorkspaceSesion();
+                    }
+                    const visibles = getHallazgosScopeProyecto();
+                    actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+                    renderizarHallazgos();
+                },
+                (err) => {
+                    hideLoading();
+                    console.error('Error suscripción hallazgos:', err);
+                    Swal.fire('Error', 'No se pudo conectar en tiempo real con los hallazgos.', 'error');
+                }
+            );
+        } catch (err) {
+            hideLoading();
+            console.error(err);
+            Swal.fire('Error', err.message || 'No se pudo cargar los hallazgos.', 'error');
+        }
+        return;
+    }
+
     const seq = ++cargaHallazgosSeq;
     const cacheKey = getCacheKeyActual();
     const cached = leerCacheHallazgos(cacheKey);
@@ -470,9 +537,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
 
     const usarOverlay = !cached && !mostrarToast;
     if (usarOverlay) {
-        const sub = esModoSesion()
-            ? (proyectoFiltroSesion === 'TODOS' ? 'Todos los proyectos' : `Proyecto ${proyectoFiltroSesion}`)
-            : `Proyecto ${configProyecto.proyecto}`;
+        const sub = `Proyecto ${configProyecto.proyecto}`;
         showLoading('Cargando hallazgos...', sub);
     } else {
         marcarRefrescoHallazgos(true);
@@ -832,6 +897,78 @@ async function guardarAtencionHallazgo() {
 
     showLoading('Guardando actualización...', fotoDespuesBase64 ? 'Subiendo foto de evidencia Después...' : 'Actualizando estado del ticket...');
     try {
+        // MODO TIEMPO REAL (Firebase Firestore + Drive para foto Después)
+        if (esModoSesion() && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.actualizarHallazgo === 'function') {
+            let fotoDespuesUrlFinal = (eliminarFotoDespues && !fotoDespuesBase64)
+                ? ''
+                : (hallazgoEditando.fotoDespuesUrl || '');
+
+            if (fotoDespuesBase64) {
+                const respFoto = await fetch(URL_SCRIPT_GOOGLE, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        action: 'subirFotoEvidencia',
+                        proyecto: proyectoObj,
+                        idHallazgo: idHallazgo,
+                        nombreArchivo: `${idHallazgo}_DESPUES_${Date.now()}.jpg`,
+                        fotoBase64: fotoDespuesBase64
+                    })
+                }).then(r => r.json());
+                if (respFoto.status !== 'success' || !respFoto.data || !respFoto.data.url) {
+                    hideLoading();
+                    Swal.fire('Error al subir fotografía', respFoto.message || 'No se pudo subir la evidencia DESPUÉS a Drive.', 'error');
+                    return;
+                }
+                fotoDespuesUrlFinal = respFoto.data.url;
+            }
+
+            // Calcular fecha de cierre y tiempo de resolución en horas si se cierra
+            let fechaCierre = hallazgoEditando.fechaCierre || '';
+            let horasResolucion = hallazgoEditando.horasResolucion !== undefined ? hallazgoEditando.horasResolucion : null;
+            if (estado === 'Cerrado') {
+                const ahora = new Date();
+                fechaCierre = `${String(ahora.getDate()).padStart(2, '0')}/${String(ahora.getMonth() + 1).padStart(2, '0')}/${ahora.getFullYear()}`;
+                const isoCreacion = hallazgoEditando.fechaCreacionIso || '';
+                let fechaIni = null;
+                if (/^\d{4}-\d{2}-\d{2}/.test(isoCreacion)) {
+                    const horaCreacion = String(hallazgoEditando.hora || '08:00').slice(0, 5);
+                    fechaIni = new Date(`${isoCreacion.slice(0, 10)}T${/^\d{2}:\d{2}$/.test(horaCreacion) ? horaCreacion : '08:00'}:00`);
+                } else {
+                    const dm = String(hallazgoEditando.fechaCreacion || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                    if (dm) fechaIni = new Date(Number(dm[3]), Number(dm[2]) - 1, Number(dm[1]), 8, 0, 0);
+                }
+                if (fechaIni && !isNaN(fechaIni.getTime())) {
+                    const diffH = Math.max(0.1, (ahora.getTime() - fechaIni.getTime()) / (1000 * 60 * 60));
+                    horasResolucion = Number(diffH.toFixed(1));
+                }
+            } else {
+                fechaCierre = '';
+                horasResolucion = null;
+            }
+
+            await window.SUPERVISION_FB.actualizarHallazgo(idHallazgo, {
+                estado,
+                responsable: hallazgoEditando.responsable || cerradoPor,
+                accionCorrectiva,
+                cerradoPor,
+                fotoDespuesUrl: fotoDespuesUrlFinal,
+                fechaCierre,
+                horasResolucion
+            });
+
+            hideLoading();
+            modalAtender.hide();
+            Swal.fire({
+                icon: 'success',
+                title: estado === 'Cerrado' ? '¡Hallazgo Cerrado!' : 'Estado Actualizado',
+                text: 'Guardado y sincronizado en tiempo real.',
+                timer: 1800,
+                showConfirmButton: false
+            });
+            return;
+        }
+
+        // Modo legacy por contraseña de proyecto
         const resp = await fetch(URL_SCRIPT_GOOGLE, {
             method: 'POST',
             body: JSON.stringify({
@@ -856,7 +993,6 @@ async function guardarAtencionHallazgo() {
             return;
         }
 
-        // Actualización instantánea en memoria (sin recargar todo el servidor)
         const idx = datosHallazgos.findIndex(h => h.idHallazgo === idHallazgo);
         if (idx >= 0) {
             const d = resp.data || {};
@@ -888,7 +1024,7 @@ async function guardarAtencionHallazgo() {
     } catch (e) {
         hideLoading();
         console.error(e);
-        Swal.fire('Error', 'Error de conexión al guardar la actualización.', 'error');
+        Swal.fire('Error', e.message || 'Error de conexión al guardar la actualización.', 'error');
     }
 }
 

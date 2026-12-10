@@ -2,7 +2,7 @@
 // Compatible con GitHub Pages (/CCG/) y servidores en raíz (/)
 
 // ⚠️ Cambia esta versión cuando desees forzar limpieza de caché del shell
-const CACHE_NAME_INDEX = 'pibrisa-index-v2.8.0';
+const CACHE_NAME_INDEX = 'pibrisa-index-v3.0.1';
 const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v2';
 const RUNTIME_API_CACHE = 'pibrisa-api-v2';
 
@@ -253,8 +253,12 @@ self.addEventListener('fetch', function (event) {
     const urlObj = new URL(request.url);
     if (urlObj.protocol !== 'http:' && urlObj.protocol !== 'https:') return;
 
-    // Nunca interceptar sw-index.js ni version.json
-    if (urlObj.pathname.endsWith('sw-index.js') || urlObj.pathname.endsWith('version.json')) {
+    // Nunca interceptar sw-index.js, version.json ni tráfico de Firebase Auth / Firestore
+    if (urlObj.pathname.endsWith('sw-index.js') ||
+        urlObj.pathname.endsWith('version.json') ||
+        urlObj.hostname.endsWith('googleapis.com') ||
+        urlObj.hostname.endsWith('firebaseapp.com') ||
+        urlObj.hostname.endsWith('gstatic.com')) {
         return;
     }
 

@@ -280,6 +280,8 @@ window.SUPERVISION_FB = (function () {
                     updatedAt: sdk.serverTimestamp()
                 });
             }
+            const existingData = snap.exists() ? (snap.data() || {}) : {};
+            const photoUrlFinal = truncar(existingData.photoUrl || user.photoURL || '', 500);
             await guardarPerfilPrivado(user.uid, user.email || BOOTSTRAP_ADMIN_EMAILS[0]);
             await sembrarSupervisoresBaseSiVacio();
             return {
@@ -288,6 +290,7 @@ window.SUPERVISION_FB = (function () {
                 supervisor: 'ADMINISTRADOR',
                 displayName: nombre,
                 email: user.email || '',
+                photoUrl: photoUrlFinal,
                 token: `fb:${user.uid}`
             };
         } catch (err) {
@@ -323,6 +326,8 @@ window.SUPERVISION_FB = (function () {
                     });
                 }
             }
+            const existingData = snap.exists() ? (snap.data() || {}) : {};
+            const photoUrlFinal = truncar(existingData.photoUrl || user.photoURL || '', 500);
             await guardarPerfilPrivado(user.uid, user.email || '');
             return {
                 uid: user.uid,
@@ -330,6 +335,7 @@ window.SUPERVISION_FB = (function () {
                 supervisor: nombreLimpio,
                 displayName: nombreLimpio,
                 email: user.email || '',
+                photoUrl: photoUrlFinal,
                 token: `fb:${user.uid}`
             };
         } catch (err) {
@@ -748,6 +754,7 @@ window.SUPERVISION_FB = (function () {
             supervisor: nombreFinal,
             displayName: nombreFinal,
             email: user.email || '',
+            photoUrl: truncar((perfil && perfil.photoUrl) || user.photoURL || '', 500),
             token: `fb:${user.uid}`
         };
     }
@@ -1109,7 +1116,7 @@ window.SUPERVISION_FB = (function () {
 
         function emitirUnion() {
             if (!activo) return;
-            if (!uidListo || !nombreListo) return;
+            if (!uidListo && !nombreListo) return;
             const combinados = new Map();
             docsPorNombre.forEach((docSnap, id) => combinados.set(id, docSnap));
             docsPorUid.forEach((docSnap, id) => combinados.set(id, docSnap));
@@ -1121,7 +1128,15 @@ window.SUPERVISION_FB = (function () {
             snap.docs.forEach(d => docsPorUid.set(d.id, d));
             uidListo = true;
             emitirUnion();
-        }, manejarError);
+        }, (err) => {
+            uidListo = true;
+            if (nombreListo && docsPorNombre.size > 0) {
+                console.warn(`Suscripción primaria por UID en ${path}:`, err?.message || err);
+                emitirUnion();
+                return;
+            }
+            manejarError(err);
+        });
 
         let unsubNombre = () => {};
         if (nameQuery) {
@@ -1357,7 +1372,12 @@ window.SUPERVISION_FB = (function () {
             nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2500)) : null,
             mapSnap: (docs) => docs
                 .map(d => ({ id: d.id, ...d.data() }))
-                .filter(r => r.eliminado !== true && (!anio || Number(r.anio) === Number(anio))),
+                .filter(r => {
+                    if (r.eliminado === true) return false;
+                    if (!anio) return true;
+                    const rAnio = Number(r.anio) || parseInt(String(r.fechaIso || '').slice(0, 4), 10);
+                    return rAnio === Number(anio);
+                }),
             onData,
             onError
         });
@@ -1478,7 +1498,7 @@ window.SUPERVISION_FB = (function () {
 
         const reporteDocData = {
             reporteId: reporteId,
-            supervisorUid: targetSupervisorUid,
+            supervisorUid: esAdmin ? targetSupervisorUid : user.uid,
             supervisor: supNombre,
             proyecto: proyectoFinal,
             ubicacion: truncar(reporte.ubicacion || '', 160),
@@ -1486,11 +1506,11 @@ window.SUPERVISION_FB = (function () {
             fecha: truncar(fechaDisplay, 20),
             fechaIso: fechaIso,
             hora: truncar(reporte.hora || '', 20),
-            dia: dia,
-            mes: mes,
-            anio: anio,
+            dia: Math.trunc(dia),
+            mes: Math.trunc(mes),
+            anio: Math.trunc(anio),
             puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
-            hallazgos: Array.isArray(hallazgos) ? Math.min(500, hallazgos.length) : 0,
+            hallazgos: Array.isArray(hallazgos) ? Math.trunc(Math.min(500, hallazgos.length)) : 0,
             url: truncar(reporte.url || '', 500),
             seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
             programacionId: truncar(programacionId || '', 128),
@@ -1527,98 +1547,113 @@ window.SUPERVISION_FB = (function () {
         }
 
         const path = `sup_reportes/${reporteId}`;
+        const reporteRef = sdk.doc(db, 'sup_reportes', reporteId);
+        let alreadyExisted = false;
         try {
-            const reporteRef = sdk.doc(db, 'sup_reportes', reporteId);
-            let alreadyExisted = false;
+            const prevSnap = await sdk.getDoc(reporteRef);
+            if (prevSnap && prevSnap.exists()) {
+                alreadyExisted = true;
+                const prevUrl = String((prevSnap.data() && prevSnap.data().url) || '').trim();
+                if (!prevUrl && reporteDocData.url) {
+                    await actualizarUrlReporte(reporteId, reporteDocData.url);
+                }
+            }
+        } catch (eCheck) {
+            // Si el documento no existe aún o getDoc devuelve permiso restringido, intentar crearlo directamente
+        }
+
+        if (!alreadyExisted) {
             try {
-                const prevSnap = await sdk.getDoc(reporteRef);
-                if (prevSnap && prevSnap.exists()) {
-                    alreadyExisted = true;
-                    const prevUrl = String((prevSnap.data() && prevSnap.data().url) || '').trim();
-                    if (!prevUrl && reporteDocData.url) {
-                        await actualizarUrlReporte(reporteId, reporteDocData.url);
-                    }
-                }
-            } catch (eCheck) {
-                // Si el documento no existe aún o getDoc devuelve permiso restringido, intentar crearlo directamente
-            }
-
-            if (!alreadyExisted) {
                 await sdk.setDoc(reporteRef, reporteDocData);
+            } catch (errRep) {
+                console.warn('Diagnóstico escritura sup_reportes:', {
+                    reporteId,
+                    esAdmin,
+                    keys: Object.keys(reporteDocData),
+                    gpsLat: reporteDocData.gpsLat,
+                    gpsLng: reporteDocData.gpsLng,
+                    gpsPrecisionM: reporteDocData.gpsPrecisionM,
+                    duracionMinutos: reporteDocData.duracionMinutos,
+                    gpsObligatorioActivo: reporteDocData.gpsObligatorioActivo
+                });
+                handleFirestoreError(errRep, OperationType.CREATE, path);
             }
+        }
 
-            // Escribir hallazgos en lotes pequeños (máx. 3 docs por batch) para no exceder límite de lecturas en reglas
-            const hallazgoIds = [];
-            const hallazgosDocs = (hallazgos || []).map((h, idx) => {
-                const hidRaw = truncar(h.idHallazgo || `HAL-${anio}${String(mes).padStart(2, '0')}${String(dia).padStart(2, '0')}-${reporteId.slice(-6)}-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
-                const hid = hidRaw.length >= 1 ? hidRaw : `HAL-${Date.now()}-${idx + 1}`;
-                hallazgoIds.push(hid);
-                const areaTxt = truncar(h.area || 'General', 120) || 'General';
-                const hallTxtRaw = truncar(h.hallazgo || h.pregunta || 'No Cumple', 500);
-                const hallTxt = hallTxtRaw.length >= 2 ? hallTxtRaw : 'Hallazgo registrado';
-                return {
-                    hid,
-                    data: {
-                        idHallazgo: hid,
-                        reporteId: reporteId,
-                        supervisorUid: targetSupervisorUid,
-                        supervisor: supNombre,
-                        proyecto: proyectoFinal,
-                        ubicacion: truncar(reporte.ubicacion || '', 160),
-                        subUbicacion: truncar(reporte.subUbicacion || '', 160),
-                        area: areaTxt,
-                        hallazgo: hallTxt,
-                        observacion: truncar(h.observacion || '', 1000),
-                        prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
-                        estado: 'Abierto',
-                        responsable: truncar(h.responsable || '', 120),
-                        fechaCreacion: truncar(fechaDisplay, 20),
-                        fechaCreacionIso: fechaIso,
-                        hora: truncar(reporte.hora || '', 20),
-                        fechaLimite: truncar(h.fechaLimite || '', 20),
-                        fechaCierre: '',
-                        horasResolucion: null,
-                        accionCorrectiva: '',
-                        cerradoPor: '',
-                        fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
-                        fotoDespuesUrl: '',
-                        createdAt: sdk.serverTimestamp(),
-                        updatedAt: sdk.serverTimestamp()
-                    }
-                };
-            });
-
-            const CHUNK_SIZE = 3;
-            for (let i = 0; i < hallazgosDocs.length; i += CHUNK_SIZE) {
-                const slice = hallazgosDocs.slice(i, i + CHUNK_SIZE);
-                const toCreate = [];
-                for (const item of slice) {
-                    if (alreadyExisted) {
-                        const hSnap = await sdk.getDoc(sdk.doc(db, 'sup_hallazgos', item.hid)).catch(() => null);
-                        if (hSnap && hSnap.exists()) continue;
-                    }
-                    toCreate.push(item);
+        // Escribir hallazgos en lotes pequeños (máx. 3 docs por batch) para no exceder límite de lecturas en reglas
+        const hallazgoIds = [];
+        const hallazgosDocs = (hallazgos || []).map((h, idx) => {
+            const hidRaw = truncar(h.idHallazgo || `HAL-${anio}${String(mes).padStart(2, '0')}${String(dia).padStart(2, '0')}-${reporteId.slice(-6)}-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+            const hid = hidRaw.length >= 1 ? hidRaw : `HAL-${Date.now()}-${idx + 1}`;
+            hallazgoIds.push(hid);
+            const areaTxt = truncar(h.area || 'General', 120) || 'General';
+            const hallTxtRaw = truncar(h.hallazgo || h.pregunta || 'No Cumple', 500);
+            const hallTxt = hallTxtRaw.length >= 2 ? hallTxtRaw : 'Hallazgo registrado';
+            return {
+                hid,
+                data: {
+                    idHallazgo: hid,
+                    reporteId: reporteId,
+                    supervisorUid: esAdmin ? targetSupervisorUid : user.uid,
+                    supervisor: supNombre,
+                    proyecto: proyectoFinal,
+                    ubicacion: truncar(reporte.ubicacion || '', 160),
+                    subUbicacion: truncar(reporte.subUbicacion || '', 160),
+                    area: areaTxt,
+                    hallazgo: hallTxt,
+                    observacion: truncar(h.observacion || '', 1000),
+                    prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
+                    estado: 'Abierto',
+                    responsable: truncar(h.responsable || '', 120),
+                    fechaCreacion: truncar(fechaDisplay, 20),
+                    fechaCreacionIso: fechaIso,
+                    hora: truncar(reporte.hora || '', 20),
+                    fechaLimite: truncar(h.fechaLimite || '', 20),
+                    fechaCierre: '',
+                    horasResolucion: null,
+                    accionCorrectiva: '',
+                    cerradoPor: '',
+                    fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
+                    fotoDespuesUrl: '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
                 }
-                if (toCreate.length > 0) {
+            };
+        });
+
+        const CHUNK_SIZE = 3;
+        for (let i = 0; i < hallazgosDocs.length; i += CHUNK_SIZE) {
+            const slice = hallazgosDocs.slice(i, i + CHUNK_SIZE);
+            const toCreate = [];
+            for (const item of slice) {
+                if (alreadyExisted) {
+                    const hSnap = await sdk.getDoc(sdk.doc(db, 'sup_hallazgos', item.hid)).catch(() => null);
+                    if (hSnap && hSnap.exists()) continue;
+                }
+                toCreate.push(item);
+            }
+            if (toCreate.length > 0) {
+                const hPath = `sup_hallazgos/${toCreate[0].hid}`;
+                try {
                     const hBatch = sdk.writeBatch(db);
                     toCreate.forEach(item => {
                         hBatch.set(sdk.doc(db, 'sup_hallazgos', item.hid), item.data);
                     });
                     await hBatch.commit();
+                } catch (errHal) {
+                    handleFirestoreError(errHal, OperationType.CREATE, hPath);
                 }
             }
-
-            if (programacionId) {
-                try {
-                    await marcarProgramacionRealizada(programacionId);
-                } catch (eProg) {
-                    console.warn('No se pudo actualizar estado de programación:', eProg);
-                }
-            }
-            return { reporteId, hallazgoIds, alreadyExisted };
-        } catch (err) {
-            handleFirestoreError(err, OperationType.WRITE, path);
         }
+
+        if (programacionId) {
+            try {
+                await marcarProgramacionRealizada(programacionId);
+            } catch (eProg) {
+                console.warn('No se pudo actualizar estado de programación:', eProg);
+            }
+        }
+        return { reporteId, hallazgoIds, alreadyExisted };
     }
 
     async function actualizarUrlReporte(reporteId, url) {
@@ -2659,6 +2694,96 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    // ==================== FOTO DE PERFIL (SUPERVISORES Y ADMINS) ====================
+    function procesarAvatarCuadradoDataUrl(file, size = 256, quality = 0.84) {
+        return new Promise((resolve, reject) => {
+            if (!file || !file.type || !file.type.startsWith('image/')) {
+                reject(new Error('Selecciona un archivo de imagen válido (JPG, PNG o WEBP).'));
+                return;
+            }
+            const reader = new FileReader();
+            reader.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+            reader.onload = () => {
+                const img = new Image();
+                img.onerror = () => reject(new Error('La imagen no se pudo procesar.'));
+                img.onload = () => {
+                    try {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = size;
+                        canvas.height = size;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) {
+                            reject(new Error('Tu navegador no soporta recorte de imagen.'));
+                            return;
+                        }
+                        const minSide = Math.min(img.width || size, img.height || size);
+                        const sx = Math.max(0, Math.floor(((img.width || minSide) - minSide) / 2));
+                        const sy = Math.max(0, Math.floor(((img.height || minSide) - minSide) / 2));
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillRect(0, 0, size, size);
+                        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+                        resolve(canvas.toDataURL('image/jpeg', quality));
+                    } catch (e) {
+                        reject(new Error('No se pudo redimensionar la fotografía.'));
+                    }
+                };
+                img.src = String(reader.result || '');
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function actualizarFotoPerfil(photoUrl = '') {
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes iniciar sesión para actualizar tu foto de perfil.');
+        const urlLimpia = truncar(photoUrl || '', 500);
+        const path = `sup_usuarios/${user.uid}`;
+        try {
+            const ref = sdk.doc(db, 'sup_usuarios', user.uid);
+            await sdk.updateDoc(ref, {
+                photoUrl: urlLimpia,
+                updatedAt: sdk.serverTimestamp()
+            });
+            try {
+                await sdk.updateProfile(user, { photoURL: urlLimpia });
+            } catch (eAuth) {}
+            return { photoUrl: urlLimpia };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function subirYGuardarFotoPerfil(file) {
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes iniciar sesión para actualizar tu foto de perfil.');
+        const endpoint = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_ENVIAR;
+        if (!endpoint) throw new Error('No se encontró el servicio de carga de imágenes.');
+
+        const dataUrl = await procesarAvatarCuadradoDataUrl(file, 256, 0.84);
+        const nombreArchivo = `AVATAR_${String(user.uid || 'usr').replace(/[^a-zA-Z0-9_-]/g, '')}_${Date.now()}.jpg`;
+
+        const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+                action: 'subirFotoEvidencia',
+                proyecto: '_Perfiles',
+                nombreArchivo: nombreArchivo,
+                fotoBase64: dataUrl
+            })
+        });
+        const json = await resp.json().catch(() => null);
+        const uploadedUrl = json && json.status === 'success' && json.data && json.data.url
+            ? String(json.data.url).trim()
+            : '';
+        if (!uploadedUrl) {
+            throw new Error((json && json.message) || 'No se pudo subir la foto de perfil. Intenta de nuevo.');
+        }
+
+        await actualizarFotoPerfil(uploadedUrl);
+        return { photoUrl: uploadedUrl };
+    }
+
     return {
         OperationType,
         ensureInit,
@@ -2718,6 +2843,8 @@ window.SUPERVISION_FB = (function () {
         sincronizarConfigCatalogos,
         obtenerPoliticaGps,
         guardarPoliticaGps,
-        leerCachePoliticaGps
+        leerCachePoliticaGps,
+        actualizarFotoPerfil,
+        subirYGuardarFotoPerfil
     };
 })();

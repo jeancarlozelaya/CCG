@@ -289,13 +289,27 @@ async function activarWorkspaceConSesion() {
     document.getElementById('btnVistaEquipo').style.display = esAdmin ? 'inline-flex' : 'none';
     const btnGestTop = document.getElementById('btnGestionSupervisoresTop');
     if (btnGestTop) btnGestTop.style.display = esAdmin ? 'inline-flex' : 'none';
+    const topRow = document.getElementById('workspaceTopRow');
+    if (topRow) topRow.style.display = esAdmin ? 'flex' : 'none';
+    const filtersGrid = document.getElementById('agendaFiltersGrid');
+    if (filtersGrid) {
+        filtersGrid.classList.toggle('mt-3', Boolean(esAdmin));
+        filtersGrid.classList.toggle('pt-3', Boolean(esAdmin));
+        filtersGrid.classList.toggle('border-top', Boolean(esAdmin));
+    }
 
-    document.getElementById('tituloAgenda').textContent = esAdmin
-        ? 'Panel de Programación del Equipo'
-        : `Agenda de ${sesionActual.supervisor}`;
-    document.getElementById('subtituloAgenda').textContent = esAdmin
-        ? 'Administrador · Vista en tiempo real de programación, cumplimiento y hallazgos'
-        : 'Supervisor · Plan por día y hora en tiempo real';
+    const tituloEl = document.getElementById('tituloAgenda');
+    if (tituloEl) {
+        tituloEl.textContent = esAdmin
+            ? 'Panel de Programación del Equipo'
+            : `Agenda de ${sesionActual.supervisor}`;
+    }
+    const subtituloEl = document.getElementById('subtituloAgenda');
+    if (subtituloEl) {
+        subtituloEl.textContent = esAdmin
+            ? 'Administrador · Vista en tiempo real de programación, cumplimiento y hallazgos'
+            : 'Supervisor · Plan por día y hora en tiempo real';
+    }
 
     if (!esAdmin && vistaActual === 'equipo') {
         vistaActual = 'calendario';

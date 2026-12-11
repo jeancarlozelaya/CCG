@@ -177,14 +177,19 @@ window.SUPERVISION_AUTH = (function () {
     function saveSession(data) {
         try {
             if (!data || !data.uid) return;
-            const prevSig = getSessionSignature(getSession());
+            const prev = getSession();
+            const prevSig = getSessionSignature(prev);
+            const hasExplicitPhoto = Object.prototype.hasOwnProperty.call(data, 'photoUrl');
             const nextObj = {
                 uid: data.uid,
                 token: data.token || `fb:${data.uid}`,
                 role: data.role,
                 supervisor: data.supervisor,
                 displayName: data.displayName || data.supervisor,
-                email: data.email || ''
+                email: data.email || '',
+                photoUrl: hasExplicitPhoto
+                    ? String(data.photoUrl || '')
+                    : ((prev && prev.uid === data.uid && prev.photoUrl) ? String(prev.photoUrl) : '')
             };
             const nextSig = getSessionSignature(nextObj);
             if (prevSig && prevSig !== nextSig) {
@@ -195,6 +200,17 @@ window.SUPERVISION_AUTH = (function () {
             try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
             _pageSessionSig = nextSig;
         } catch (e) {}
+    }
+
+    function updateSessionPhotoUrl(photoUrl) {
+        const cur = getSession();
+        if (!cur || !cur.uid) return null;
+        const next = { ...cur, photoUrl: String(photoUrl || '') };
+        saveSession(next);
+        try {
+            window.dispatchEvent(new CustomEvent('pibrisa:sesion-cambiada', { detail: { session: next } }));
+        } catch (e) {}
+        return next;
     }
 
     function clearSession() {
@@ -1197,6 +1213,7 @@ window.SUPERVISION_AUTH = (function () {
     return {
         getSession,
         saveSession,
+        updateSessionPhotoUrl,
         syncPageSessionSignature,
         clearSession,
         cerrarSesionCompleta,

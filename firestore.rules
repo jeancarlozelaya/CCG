@@ -92,22 +92,21 @@ service cloud.firestore {
     }
 
     function isOptionalNumberOrNull(data, field) {
-      return !(field in data) || data[field] == null || data[field] is int || data[field] is float;
+      return !(field in data) || data[field] == null || data[field] is number;
     }
 
     function isOptionalNumberRangeOrNull(data, field, minVal, maxVal) {
       return !(field in data) || data[field] == null || (
-        (data[field] is float && data[field] >= minVal && data[field] <= maxVal) ||
-        (data[field] is int && float(data[field]) >= minVal && float(data[field]) <= maxVal)
+        data[field] is number && data[field] >= minVal && data[field] <= maxVal
       );
     }
 
     function isOptionalBoundedString(data, field, maxLen) {
-      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
     }
 
     function isOptionalBool(data, field) {
-      return !(field in data) || data[field] is bool;
+      return !(field in data) || data[field] == null || data[field] is bool;
     }
 
     // ==================== ENTITY VALIDATION BLUEPRINTS ====================
@@ -122,11 +121,12 @@ service cloud.firestore {
 
     function isValidSupUsuario(data) {
       return data.keys().hasAll(['uid', 'nombre', 'role', 'estado', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'nombre', 'role', 'estado', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'nombre', 'role', 'estado', 'photoUrl', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isValidString(data.nombre, 2, 100) &&
         data.role in ['admin', 'supervisor'] &&
         data.estado in ['Activo', 'Deshabilitado'] &&
+        isOptionalBoundedString(data, 'photoUrl', 500) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -468,7 +468,7 @@ service cloud.firestore {
             incoming().role == existing().role &&
             incoming().estado == existing().estado &&
             incoming().nombre == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'photoUrl', 'updatedAt'])
           )
         );
       allow delete: if isValidId(uid) && isAdmin();
@@ -505,7 +505,7 @@ service cloud.firestore {
     // 6. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock + Allowlist Gated)
     match /sup_programaciones/{progId} {
       allow get: if isValidId(progId) &&
-        (isAdmin() || ownsSupervisorRecord(existing()));
+        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
@@ -548,7 +548,7 @@ service cloud.firestore {
     // 7. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin + Allowlist Gated)
     match /sup_reportes/{reporteId} {
       allow get: if isValidId(reporteId) &&
-        (isAdmin() || ownsSupervisorRecord(existing()));
+        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
@@ -584,7 +584,7 @@ service cloud.firestore {
     // 8. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close + Allowlist Gated)
     match /sup_hallazgos/{hallazgoId} {
       allow get: if isValidId(hallazgoId) &&
-        (isAdmin() || ownsSupervisorRecord(existing()));
+        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||

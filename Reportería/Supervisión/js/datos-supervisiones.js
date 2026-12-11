@@ -87,6 +87,9 @@
             anioSuscritoFB = null;
             uidSuscritoFB = null;
             primerSnapshotDashRecibido = false;
+            rawReportesAnioFB = [];
+            rawHallazgosTodosFB = [];
+            rawProgramacionesAnioFB = [];
         }
 
         function programarReconstruccionDashboard(inmediato = false) {
@@ -296,7 +299,7 @@
                             iniciarDashboardConSesion(nueva);
                             return;
                         }
-                        if (fbSes.uid !== sesionActual.uid || fbSes.role !== sesionActual.role) {
+                        if (fbSes.uid !== sesionActual.uid || fbSes.role !== sesionActual.role || fbSes.supervisor !== sesionActual.supervisor) {
                             detenerSuscripcionesDashboard();
                             iniciarDashboardConSesion(fbSes);
                         } else if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
@@ -477,8 +480,29 @@
             const mesNum = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
             const anioNum = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
 
-            const reportesAnio = rawReportesAnioFB.filter(r => Number(r.anio) === anioNum && r.eliminado !== true);
-            const reportesMes = reportesAnio.filter(r => Number(r.mes) === mesNum);
+            const extraerAnioMesReporte = (r) => {
+                let a = Number(r && r.anio);
+                let m = Number(r && r.mes);
+                if ((!a || !m) && r && r.fechaIso && /^\d{4}-\d{2}/.test(String(r.fechaIso))) {
+                    const ps = String(r.fechaIso).split('-');
+                    if (!a) a = parseInt(ps[0], 10);
+                    if (!m) m = parseInt(ps[1], 10);
+                }
+                if ((!a || !m) && r && r.fecha) {
+                    const dm = String(r.fecha).match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+                    if (dm) {
+                        if (!a) a = parseInt(dm[3], 10);
+                        if (!m) m = parseInt(dm[2], 10);
+                    }
+                }
+                return { a, m };
+            };
+
+            const reportesAnio = rawReportesAnioFB.filter(r => {
+                if (!r || r.eliminado === true) return false;
+                return extraerAnioMesReporte(r).a === anioNum;
+            });
+            const reportesMes = reportesAnio.filter(r => extraerAnioMesReporte(r).m === mesNum);
             const programacionesMes = rawProgramacionesAnioFB.filter(p => {
                 if (!p) return false;
                 const pAnio = Number(p.anio) || parseInt(String(p.fechaProgramada || '').slice(0, 4), 10);

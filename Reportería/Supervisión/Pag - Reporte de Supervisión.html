@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.3.8">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.3.5">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.3.9">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.3.9">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.3.6"></script>
-    <script src="js/supervision-auth.js?v=3.3.7"></script>
+    <script src="js/supervision-firebase.js?v=3.3.9"></script>
+    <script src="js/supervision-auth.js?v=3.3.9"></script>
 </head>
 
 <body>
@@ -38,7 +38,7 @@
                 </div>
                 <div class="sup-brand-text">
                     <div class="sup-brand-title">Supervisión</div>
-                    <div class="sup-brand-sub">Pisos Brillantes · Control Operativo</div>
+                    <div class="sup-brand-sub">Pisos Brillantes</div>
                 </div>
             </div>
 
@@ -218,7 +218,11 @@
             </div>
 
             <div class="cuenta-profile">
-                <div class="cuenta-profile-avatar" id="cuentaModalAvatar">US</div>
+                <button type="button" class="cuenta-avatar-picker" id="btnAvatarPicker" onclick="abrirSelectorFotoPerfil()" title="Cambiar foto de perfil" aria-label="Cambiar foto de perfil">
+                    <div class="cuenta-profile-avatar" id="cuentaModalAvatar">US</div>
+                    <span class="cuenta-avatar-cam" aria-hidden="true"><i class="fas fa-camera"></i></span>
+                </button>
+                <input type="file" id="inputFotoPerfilSup" accept="image/*" style="display:none;">
                 <div class="cuenta-profile-info">
                     <div class="cuenta-profile-name" id="cuentaModalNombre">—</div>
                     <div class="cuenta-profile-role">
@@ -226,6 +230,14 @@
                         <span id="cuentaModalRol">Sesión activa</span>
                     </div>
                     <div class="cuenta-profile-email" id="cuentaModalEmail"></div>
+                    <div class="cuenta-photo-actions">
+                        <button type="button" class="cuenta-photo-link" id="btnCambiarFotoPerfil" onclick="abrirSelectorFotoPerfil()">
+                            <i class="fas fa-camera"></i><span>Cambiar foto</span>
+                        </button>
+                        <button type="button" class="cuenta-photo-link is-remove" id="btnQuitarFotoPerfil" onclick="quitarFotoPerfil()" style="display:none;">
+                            <i class="fas fa-trash-alt"></i><span>Quitar</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -258,6 +270,25 @@
                         </span>
                         <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                     </button>
+                </div>
+            </div>
+
+            <!-- Apariencia -->
+            <div class="cuenta-section">
+                <div class="cuenta-section-title">Apariencia</div>
+                <div class="cuenta-gps-row">
+                    <div class="cuenta-gps-text">
+                        <div class="cuenta-gps-title">
+                            <i class="fas fa-moon" style="color:var(--sup-brand);"></i>
+                            <span>Modo oscuro</span>
+                        </div>
+                        <div class="cuenta-gps-desc" id="pbThemeDarkDesc">Aplica en todo el módulo de Supervisión.</div>
+                    </div>
+                    <label class="cuenta-switch" aria-label="Activar o desactivar modo oscuro">
+                        <input type="checkbox" id="pbThemeDarkToggle">
+                        <span class="cuenta-switch-track"></span>
+                        <span class="cuenta-switch-knob"></span>
+                    </label>
                 </div>
             </div>
 
@@ -306,6 +337,109 @@
         if (!partes.length) return 'US';
         if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
         return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+    }
+
+    function pintarAvatarElemento(el, nombre, photoUrl) {
+        if (!el) return;
+        const iniciales = obtenerIniciales(nombre);
+        const url = String(photoUrl || '').trim();
+        if (url && /^https?:\/\//i.test(url)) {
+            el.innerHTML = '';
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = nombre || 'Foto de perfil';
+            img.referrerPolicy = 'no-referrer';
+            img.onerror = () => {
+                el.textContent = iniciales;
+            };
+            el.appendChild(img);
+        } else {
+            el.textContent = iniciales;
+        }
+    }
+
+    function aplicarTemaSupervision(esOscuro, persistir = true) {
+        const d = document.documentElement;
+        if (esOscuro) {
+            d.classList.add('modo-oscuro');
+            d.style.backgroundColor = '#0b1220';
+            d.style.colorScheme = 'dark';
+        } else {
+            d.classList.remove('modo-oscuro');
+            d.style.backgroundColor = '';
+            d.style.colorScheme = 'light';
+        }
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', esOscuro ? '#0f172a' : '#1d4ed8');
+        if (persistir) {
+            try { localStorage.setItem('pibrisa_theme', esOscuro ? 'oscuro' : 'claro'); } catch (e) {}
+        }
+        const chk = document.getElementById('pbThemeDarkToggle');
+        if (chk) chk.checked = Boolean(esOscuro);
+        const desc = document.getElementById('pbThemeDarkDesc');
+        if (desc) desc.textContent = esOscuro ? 'Activado en todo el módulo de Supervisión.' : 'Tema claro activo en todo el módulo.';
+    }
+
+    let _subiendoFotoPerfil = false;
+
+    function actualizarBotonesFotoModal(photoUrl, cargando = false) {
+        const btnPicker = document.getElementById('btnAvatarPicker');
+        const btnCambiar = document.getElementById('btnCambiarFotoPerfil');
+        const btnQuitar = document.getElementById('btnQuitarFotoPerfil');
+        const tieneFoto = Boolean(String(photoUrl || '').trim());
+        if (btnPicker) btnPicker.disabled = Boolean(cargando);
+        if (btnCambiar) {
+            btnCambiar.disabled = Boolean(cargando);
+            btnCambiar.innerHTML = cargando
+                ? '<i class="fas fa-spinner fa-spin"></i><span>Guardando...</span>'
+                : `<i class="fas fa-camera"></i><span>${tieneFoto ? 'Cambiar foto' : 'Agregar foto'}</span>`;
+        }
+        if (btnQuitar) {
+            btnQuitar.disabled = Boolean(cargando);
+            btnQuitar.style.display = tieneFoto ? 'inline-flex' : 'none';
+        }
+    }
+
+    function abrirSelectorFotoPerfil() {
+        if (_subiendoFotoPerfil) return;
+        const inp = document.getElementById('inputFotoPerfilSup');
+        if (inp) {
+            inp.value = '';
+            inp.click();
+        }
+    }
+
+    async function quitarFotoPerfil() {
+        if (_subiendoFotoPerfil || !window.SUPERVISION_FB || !window.SUPERVISION_AUTH) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        if (!sesion) return;
+        _subiendoFotoPerfil = true;
+        actualizarBotonesFotoModal(sesion.photoUrl, true);
+        try {
+            await window.SUPERVISION_FB.actualizarFotoPerfil('');
+            const updated = window.SUPERVISION_AUTH.updateSessionPhotoUrl('');
+            const nombreMostrar = (updated && updated.role === 'admin')
+                ? (updated.displayName || 'Administrador')
+                : ((updated && updated.supervisor) || 'Supervisor');
+            pintarAvatarElemento(document.getElementById('cuentaModalAvatar'), nombreMostrar, '');
+            pintarAvatarElemento(document.getElementById('btnSupAvatar'), nombreMostrar, '');
+            actualizarBotonesFotoModal('', false);
+            if (window.Swal) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Foto de perfil eliminada',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+                });
+            }
+        } catch (err) {
+            console.error('Error quitando foto de perfil:', err);
+            actualizarBotonesFotoModal(sesion.photoUrl, false);
+            if (window.Swal) {
+                Swal.fire('Error', err?.message || 'No se pudo quitar la foto de perfil.', 'error');
+            }
+        } finally {
+            _subiendoFotoPerfil = false;
+        }
     }
 
     // ==================== LOGIN GATE ====================
@@ -449,9 +583,11 @@
         const adminSec = document.getElementById('cuentaSeccionAdmin');
 
         if (avatarEl) {
-            avatarEl.textContent = iniciales;
+            pintarAvatarElemento(avatarEl, nombreMostrar, sesion.photoUrl || '');
             avatarEl.classList.toggle('is-admin', esAdmin);
         }
+        actualizarBotonesFotoModal(sesion.photoUrl || '', _subiendoFotoPerfil);
+        aplicarTemaSupervision(document.documentElement.classList.contains('modo-oscuro'), false);
         if (nombreEl) nombreEl.textContent = nombreMostrar;
         if (rolEl) rolEl.textContent = esAdmin ? 'Administrador' : 'Supervisor';
         if (emailEl) {
@@ -507,6 +643,47 @@
         } catch (err) {
             console.error('Error actualizando política GPS:', err);
             pintarEstadoGpsModal(!nuevoValor, false, 'No se pudo guardar');
+        }
+    });
+
+    document.getElementById('pbThemeDarkToggle')?.addEventListener('change', function () {
+        aplicarTemaSupervision(this.checked, true);
+    });
+
+    document.getElementById('inputFotoPerfilSup')?.addEventListener('change', async function () {
+        const file = this.files && this.files[0];
+        this.value = '';
+        if (!file || _subiendoFotoPerfil || !window.SUPERVISION_FB || !window.SUPERVISION_AUTH) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        if (!sesion) return;
+
+        _subiendoFotoPerfil = true;
+        actualizarBotonesFotoModal(sesion.photoUrl || '', true);
+        try {
+            const res = await window.SUPERVISION_FB.subirYGuardarFotoPerfil(file);
+            const nuevaUrl = (res && res.photoUrl) || '';
+            const updated = window.SUPERVISION_AUTH.updateSessionPhotoUrl(nuevaUrl);
+            const nombreMostrar = (updated && updated.role === 'admin')
+                ? (updated.displayName || 'Administrador')
+                : ((updated && updated.supervisor) || 'Supervisor');
+            pintarAvatarElemento(document.getElementById('cuentaModalAvatar'), nombreMostrar, nuevaUrl);
+            pintarAvatarElemento(document.getElementById('btnSupAvatar'), nombreMostrar, nuevaUrl);
+            actualizarBotonesFotoModal(nuevaUrl, false);
+            if (window.Swal) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Foto de perfil actualizada',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            }
+        } catch (err) {
+            console.error('Error actualizando foto de perfil:', err);
+            actualizarBotonesFotoModal(sesion.photoUrl || '', false);
+            if (window.Swal) {
+                Swal.fire('Error', err?.message || 'No se pudo subir tu foto de perfil.', 'error');
+            }
+        } finally {
+            _subiendoFotoPerfil = false;
         }
     });
 
@@ -801,7 +978,7 @@
                 btn.classList.toggle('is-admin', esAdmin);
                 lbl.textContent = primerNombre;
                 if (roleLbl) roleLbl.textContent = esAdmin ? 'Administrador' : 'Supervisor';
-                if (avatarEl) avatarEl.textContent = obtenerIniciales(nombreCompleto);
+                if (avatarEl) pintarAvatarElemento(avatarEl, nombreCompleto, sesion.photoUrl || '');
                 btn.title = `Cuenta y seguridad · ${nombreCompleto}`;
             }
 

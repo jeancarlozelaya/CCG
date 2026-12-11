@@ -301,7 +301,7 @@
             if (hasUnsavedChanges && autosaveSavedAtMs) {
                 subBanner.textContent = `Tienes un borrador automático sin publicar guardado el ${formatFechaCorta(autosaveSavedAtMs)}.`;
             } else {
-                subBanner.textContent = 'Cada cambio que realices se guarda automáticamente en este dispositivo aunque no lo publiques en Firebase.';
+                subBanner.textContent = 'Cada cambio que realices se guarda automáticamente en este dispositivo aunque aún no lo publiques.';
             }
         }
         if (!cont) return;
@@ -356,7 +356,7 @@
         const conf = await Swal.fire({
             icon: 'question',
             title: '¿Restaurar este progreso?',
-            html: `Se cargará <strong>${escapeHtml(cp.nombre)}</strong> en el editor.<br><small class="text-muted">Podrás revisarlo y publicarlo en Firebase cuando estés listo.</small>`,
+            html: `Se cargará <strong>${escapeHtml(cp.nombre)}</strong> en el editor.<br><small class="text-muted">Podrás revisarlo y publicarlo cuando estés listo.</small>`,
             showCancelButton: true,
             confirmButtonText: 'Sí, restaurar',
             cancelButtonText: 'Cancelar',
@@ -473,7 +473,7 @@
     async function cargarHistorialNube() {
         const cont = document.getElementById('listaHistorialNube');
         if (!cont || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.listarHistorialEditor !== 'function') return;
-        cont.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i>Cargando versiones desde Firebase...</div>`;
+        cont.innerHTML = `<div class="empty-state"><i class="fas fa-spinner fa-spin"></i>Cargando versiones desde la nube...</div>`;
         try {
             const lista = await window.SUPERVISION_FB.listarHistorialEditor(25);
             historialNubeCache = Array.isArray(lista) ? lista : [];
@@ -628,19 +628,19 @@
             titleEl.textContent = 'Cambios guardados localmente (sin publicar)';
             const horaAuto = formatFechaCorta(autosaveSavedAtMs);
             subEl.textContent = horaAuto
-                ? `Autoguardado en este dispositivo (${horaAuto}). Presiona "Publicar cambios" para sincronizar en Firebase.`
-                : 'Tu progreso se guarda automáticamente en este dispositivo. Presiona "Publicar cambios" para sincronizar en Firebase.';
+                ? `Autoguardado en este dispositivo (${horaAuto}). Presiona "Publicar cambios" para sincronizar en la nube.`
+                : 'Tu progreso se guarda automáticamente en este dispositivo. Presiona "Publicar cambios" para sincronizar en la nube.';
             btnPub.innerHTML = '<i class="fas fa-cloud-upload-alt me-1"></i>Publicar cambios';
             btnDesc.disabled = false;
         } else if (!remoteExists) {
             bar.classList.add('has-changes');
-            titleEl.textContent = 'Catálogo base cargado (aún no publicado en Firebase)';
+            titleEl.textContent = 'Catálogo base cargado (aún sin publicar en la nube)';
             subEl.textContent = 'Todos tus proyectos, páginas, preguntas y filtros actuales están listos. Publica para activar la sincronización en la nube.';
-            btnPub.innerHTML = '<i class="fas fa-cloud-upload-alt me-1"></i>Publicar en Firebase';
+            btnPub.innerHTML = '<i class="fas fa-cloud-upload-alt me-1"></i>Publicar en la nube';
             btnDesc.disabled = true;
         } else {
             bar.classList.remove('has-changes');
-            titleEl.textContent = `Sincronizado en Firebase (v${remoteMeta.version || 1})`;
+            titleEl.textContent = `Sincronizado en la nube (v${remoteMeta.version || 1})`;
             const cuando = formatFechaCorta(remoteMeta.updatedAtMs);
             const quien = remoteMeta.updatedBy ? `por ${remoteMeta.updatedBy}` : '';
             subEl.textContent = (quien || cuando)
@@ -935,9 +935,9 @@
 
         if (statsEl) {
             if (!remoteExists) {
-                statsEl.innerHTML = `<span class="tag-chip tag-blue"><i class="fas fa-cloud-upload-alt"></i> Primera publicación en Firebase</span>`;
+                statsEl.innerHTML = `<span class="tag-chip tag-blue"><i class="fas fa-cloud-upload-alt"></i> Primera publicación en la nube</span>`;
             } else if (!diff.cambios.length) {
-                statsEl.innerHTML = `<span class="tag-chip tag-slate">Sin diferencias detectadas frente a la versión en la nube</span>`;
+                statsEl.innerHTML = `<span class="tag-chip tag-slate">Sin diferencias detectadas frente a la versión publicada</span>`;
             } else {
                 statsEl.innerHTML = `
                     ${diff.adds ? `<span class="tag-chip tag-green"><i class="fas fa-plus"></i> ${diff.adds} agregado${diff.adds === 1 ? '' : 's'}</span>` : ''}
@@ -949,7 +949,7 @@
 
         if (listEl) {
             if (!diff.cambios.length) {
-                listEl.innerHTML = `<div class="empty-state py-3"><i class="fas fa-check-circle"></i>${!remoteExists ? 'Se subirá toda la configuración actual como versión v1 en Firebase.' : 'No hay cambios pendientes respecto a Firebase, pero puedes republicar si deseas crear un respaldo en el historial.'}</div>`;
+                listEl.innerHTML = `<div class="empty-state py-3"><i class="fas fa-check-circle"></i>${!remoteExists ? 'Se subirá toda la configuración actual como versión v1 en la nube.' : 'No hay cambios pendientes respecto a la versión publicada, pero puedes republicar si deseas crear un respaldo en el historial.'}</div>`;
             } else {
                 listEl.innerHTML = diff.cambios.map(c => {
                     const icon = c.tipo === 'add' ? 'fa-plus-circle text-success' : (c.tipo === 'del' ? 'fa-minus-circle text-danger' : 'fa-pen-circle text-warning');
@@ -980,7 +980,7 @@
         if (modalPublicarBs) modalPublicarBs.hide();
         const btnPub = document.getElementById('btnPublicarFirebase');
         if (btnPub) btnPub.disabled = true;
-        showOverlay('Guardando configuración en Firebase...');
+        showOverlay('Guardando configuración en la nube...');
 
         try {
             const actor = sesionActual?.displayName || sesionActual?.supervisor || sesionActual?.email || 'Administrador';
@@ -1000,7 +1000,7 @@
             await Swal.fire({
                 icon: 'success',
                 title: 'Configuración publicada',
-                text: `Versión v${res.version} guardada en Firebase y respaldada en el historial en la nube.`,
+                text: `Versión v${res.version} publicada y respaldada en el historial en la nube.`,
                 confirmButtonColor: '#2563eb'
             });
         } catch (err) {
@@ -1009,7 +1009,7 @@
             Swal.fire({
                 icon: 'error',
                 title: 'No se pudo publicar',
-                text: err?.message || 'Ocurrió un error al guardar la configuración en Firebase.',
+                text: err?.message || 'Ocurrió un error al publicar la configuración en la nube.',
                 confirmButtonColor: '#2563eb'
             });
         } finally {
@@ -1064,7 +1064,7 @@
                 const conf = await Swal.fire({
                     icon: 'question',
                     title: '¿Cargar respaldo JSON?',
-                    text: 'Se cargará en el editor para que puedas revisarlo antes de publicar en Firebase.',
+                    text: 'Se cargará en el editor para que puedas revisarlo antes de publicar.',
                     showCancelButton: true,
                     confirmButtonText: 'Cargar en editor',
                     cancelButtonText: 'Cancelar',
@@ -1074,7 +1074,7 @@
                 configDraft = normalizada;
                 marcarCambios(true);
                 renderTodo();
-                toast('success', 'Respaldo cargado. Recuerda publicar en Firebase.');
+                toast('success', 'Respaldo cargado. Recuerda publicar los cambios.');
             } catch (err) {
                 Swal.fire({
                     icon: 'error',
@@ -1506,16 +1506,31 @@
             return;
         }
 
+        const reglasProy = getReglasFiltroProyecto(proy);
         cont.innerHTML = subs.map((s, idx) => {
             const sEsc = escapeHtml(s);
+            const reglaSub = reglasProy.find(r =>
+                Array.isArray(r.ubicaciones) && r.ubicaciones.includes(ubi) &&
+                Array.isArray(r.subUbicaciones) && r.subUbicaciones.includes(s)
+            );
+            const pagCount = reglaSub && Array.isArray(reglaSub.paginas) ? reglaSub.paginas.length : 0;
+            const badgeFiltro = reglaSub
+                ? `<span class="tag-chip tag-purple"><i class="fas fa-filter"></i> ${pagCount} página${pagCount === 1 ? '' : 's'} propias</span>`
+                : `<span class="tag-chip tag-slate">Usa regla general</span>`;
             return `
                 <div class="item-row" data-sub-idx="${idx}">
                     <div class="item-main">
                         <span class="drag-handle" title="Arrastrar"><i class="fas fa-grip-vertical"></i></span>
                         <span class="order-num">${idx + 1}</span>
-                        <div class="item-text"><div class="item-title">${sEsc}</div></div>
+                        <div class="item-text">
+                            <div class="item-title">${sEsc}</div>
+                            <div class="item-meta">${badgeFiltro}</div>
+                        </div>
                     </div>
                     <div class="item-actions">
+                        <button type="button" class="btn-chip-action primary-soft" data-goto-filtro-sub="${sEsc}" title="Configurar áreas visibles exclusivas para esta sub-ubicación">
+                            <i class="fas fa-filter"></i><span>Áreas</span>
+                        </button>
                         <button type="button" class="btn-icon" data-move-sub-up="${idx}" title="Subir" ${idx === 0 ? 'disabled' : ''}>
                             <i class="fas fa-arrow-up"></i>
                         </button>
@@ -2311,6 +2326,28 @@
     }
 
     // ==================== TAB 5: FILTROS (ARRAYS POR PROYECTO) ====================
+    let filtroModalUsuarioEditoCheckboxes = false;
+
+    function actualizarSelectFiltroUbicacionLista() {
+        const proy = document.getElementById('filtroProyectoSelect')?.value || '';
+        const wrap = document.getElementById('wrapFiltroUbicacionLista');
+        const selUbi = document.getElementById('filtroUbicacionFilterSelect');
+        if (!wrap || !selUbi) return;
+
+        const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
+        if (ubis.length <= 1) {
+            wrap.style.display = 'none';
+            selUbi.innerHTML = '<option value="">Todas las ubicaciones</option>';
+            selUbi.value = '';
+            return;
+        }
+        const prev = selUbi.value;
+        wrap.style.display = 'block';
+        selUbi.innerHTML = '<option value="">Todas las ubicaciones</option>' +
+            ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+        selUbi.value = (prev && ubis.includes(prev)) ? prev : '';
+    }
+
     function renderFiltrosTab() {
         const sel = document.getElementById('filtroProyectoSelect');
         if (!sel) return;
@@ -2327,6 +2364,7 @@
         } else if (selectedProject && configDraft.proyectos[selectedProject]) {
             sel.value = selectedProject;
         }
+        actualizarSelectFiltroUbicacionLista();
         renderListaFiltrosProyecto();
     }
 
@@ -2359,6 +2397,7 @@
 
     function renderListaFiltrosProyecto() {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
+        const filtroUbi = document.getElementById('filtroUbicacionFilterSelect')?.value || '';
         const cont = document.getElementById('listaFiltrosProyecto');
         if (!cont) return;
 
@@ -2373,7 +2412,18 @@
             return;
         }
 
-        const indexed = reglas.map((regla, idx) => ({ regla, idx, meta: describirReglaFiltro(regla, proy) }));
+        let indexed = reglas.map((regla, idx) => ({ regla, idx, meta: describirReglaFiltro(regla, proy) }));
+        if (filtroUbi) {
+            indexed = indexed.filter(({ regla }) => {
+                const tieneU = Array.isArray(regla.ubicaciones) && regla.ubicaciones.length > 0;
+                return !tieneU || regla.ubicaciones.includes(filtroUbi);
+            });
+        }
+        if (!indexed.length) {
+            cont.innerHTML = `<div class="empty-state"><i class="fas fa-filter"></i>No hay reglas para la ubicación seleccionada.</div>`;
+            return;
+        }
+
         indexed.sort((a, b) => {
             const d = a.meta.prio - b.meta.prio;
             return d !== 0 ? d : a.meta.textoPlano.localeCompare(b.meta.textoPlano, 'es');
@@ -2432,7 +2482,80 @@
         });
     }
 
-    function actualizarControlesModalFiltro() {
+    function buscarReglaExactaFiltro(proy, alcance, ubi, sub) {
+        const reglas = getReglasFiltroProyecto(proy);
+        return reglas.findIndex(r => {
+            const tieneU = Array.isArray(r.ubicaciones) && r.ubicaciones.length > 0;
+            const tieneS = Array.isArray(r.subUbicaciones) && r.subUbicaciones.length > 0;
+            if (alcance === 'proyecto') return !tieneU && !tieneS;
+            if (alcance === 'ubicacion') return tieneU && !tieneS && r.ubicaciones.includes(ubi);
+            if (alcance === 'sububicacion') return tieneU && tieneS && r.ubicaciones.includes(ubi) && r.subUbicaciones.includes(sub);
+            return false;
+        });
+    }
+
+    function aplicarPaginasEnCheckboxesModal(pageIds) {
+        const set = new Set(Array.isArray(pageIds) ? pageIds : []);
+        document.querySelectorAll('.chk-filtro-pag').forEach(chk => {
+            chk.checked = set.has(chk.value);
+        });
+        actualizarContadorPaginasFiltro();
+    }
+
+    function actualizarHintYSeleccionModalFiltro({ autoCargarPaginas = false } = {}) {
+        const proy = document.getElementById('filtroProyectoSelect')?.value || '';
+        const alcance = document.querySelector('input[name="filtroAlcance"]:checked')?.value || 'ubicacion';
+        const selUbi = document.getElementById('filtroModalUbicacion');
+        const selSub = document.getElementById('filtroModalSubUbicacion');
+        const hintEl = document.getElementById('filtroModalScopeHint');
+        const ubi = selUbi ? selUbi.value : '';
+        const sub = selSub ? selSub.value : '';
+        const reglas = getReglasFiltroProyecto(proy);
+
+        if (hintEl) {
+            hintEl.style.display = 'block';
+            if (alcance === 'proyecto') {
+                const idx = buscarReglaExactaFiltro(proy, 'proyecto', '', '');
+                hintEl.innerHTML = idx >= 0
+                    ? `<i class="fas fa-pen text-primary me-1"></i>Editando la regla general de <strong>todo ${escapeHtml(proy)}</strong> (aplica donde no exista una regla más específica).`
+                    : `<i class="fas fa-info-circle text-primary me-1"></i>Creando regla general para <strong>todo ${escapeHtml(proy)}</strong> (las reglas de ubicación o sub-ubicación seguirán teniendo prioridad).`;
+            } else if (alcance === 'ubicacion') {
+                if (!ubi) {
+                    hintEl.innerHTML = `<i class="fas fa-exclamation-triangle text-warning me-1"></i>Este proyecto no tiene ubicaciones registradas.`;
+                } else {
+                    const idx = buscarReglaExactaFiltro(proy, 'ubicacion', ubi, '');
+                    hintEl.innerHTML = idx >= 0
+                        ? `<i class="fas fa-pen text-primary me-1"></i>Editando la regla de la ubicación <strong>${escapeHtml(ubi)}</strong>.`
+                        : `<i class="fas fa-plus-circle text-success me-1"></i>Nueva regla exclusiva para <strong>${escapeHtml(ubi)}</strong> (no modificará otras ubicaciones).`;
+                }
+            } else {
+                if (!ubi || !sub) {
+                    hintEl.innerHTML = `<i class="fas fa-exclamation-triangle text-warning me-1"></i>Esta ubicación aún no tiene sub-ubicaciones registradas. Créalas primero en la pestaña <strong>Sub-Ubicaciones</strong>.`;
+                } else {
+                    const idx = buscarReglaExactaFiltro(proy, 'sububicacion', ubi, sub);
+                    hintEl.innerHTML = idx >= 0
+                        ? `<i class="fas fa-pen text-primary me-1"></i>Editando la regla exclusiva de <strong>${escapeHtml(ubi)} → ${escapeHtml(sub)}</strong>. Al guardar solo se actualiza esta sub-ubicación.`
+                        : `<i class="fas fa-plus-circle text-success me-1"></i>Nueva regla exclusiva para <strong>${escapeHtml(ubi)} → ${escapeHtml(sub)}</strong>. No afectará a las demás sub-ubicaciones ni a la regla general.`;
+                }
+            }
+        }
+
+        if (autoCargarPaginas && !filtroModalUsuarioEditoCheckboxes) {
+            const exactIdx = buscarReglaExactaFiltro(proy, alcance, ubi, sub);
+            if (exactIdx >= 0 && Array.isArray(reglas[exactIdx]?.paginas)) {
+                aplicarPaginasEnCheckboxesModal(reglas[exactIdx].paginas);
+            } else {
+                // Heredar como punto de partida lo que hoy ve ese destino (para que solo marque/desmarque diferencias)
+                const sim = resolverReglaFiltroSimulador(proy, alcance === 'proyecto' ? '' : ubi, alcance === 'sububicacion' ? sub : '');
+                const heredadas = (sim && Array.isArray(sim.paginas))
+                    ? sim.paginas.filter(p => p.id !== 'pagina-1' && p.id !== 'pagina-final').map(p => p.id)
+                    : getPaginasConfigurables().map(p => p.id);
+                aplicarPaginasEnCheckboxesModal(heredadas);
+            }
+        }
+    }
+
+    function actualizarControlesModalFiltro({ preferSub = '', autoCargarPaginas = false } = {}) {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
         const alcance = document.querySelector('input[name="filtroAlcance"]:checked')?.value || 'ubicacion';
         const rowUbi = document.getElementById('filtroUbicacionRow');
@@ -2442,6 +2565,7 @@
 
         if (alcance === 'proyecto') {
             if (rowUbi) rowUbi.style.display = 'none';
+            actualizarHintYSeleccionModalFiltro({ autoCargarPaginas });
             return;
         }
         if (rowUbi) rowUbi.style.display = 'flex';
@@ -2449,15 +2573,16 @@
 
         if (alcance === 'sububicacion' && selUbi && selSub) {
             const subs = getSubUbicacionesDe(proy, selUbi.value);
-            const prevSub = selSub.value;
+            const prevSub = preferSub || selSub.value;
             selSub.innerHTML = subs.length
                 ? subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('')
                 : `<option value="">-- Sin sub-ubicaciones registradas --</option>`;
             if (prevSub && subs.includes(prevSub)) selSub.value = prevSub;
         }
+        actualizarHintYSeleccionModalFiltro({ autoCargarPaginas });
     }
 
-    function abrirModalFiltro(editIdx = -1, preselectUbi = '') {
+    function abrirModalFiltro(editIdx = -1, preselectUbi = '', preselectSub = '') {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
         if (!proy) {
             toast('warning', 'Selecciona primero un proyecto');
@@ -2465,6 +2590,7 @@
         }
         const reglas = getReglasFiltroProyecto(proy);
         const regla = editIdx >= 0 ? reglas[editIdx] : null;
+        filtroModalUsuarioEditoCheckboxes = false;
 
         document.getElementById('editFiltroKeyOriginal').value = String(editIdx);
         document.getElementById('modalFiltroTitle').textContent = regla
@@ -2478,6 +2604,7 @@
             : `<option value="">-- Sin ubicaciones --</option>`;
 
         let selectedPages = [];
+        let targetSub = '';
         if (regla) {
             selectedPages = Array.isArray(regla.paginas) ? regla.paginas : [];
             const tieneU = Array.isArray(regla.ubicaciones) && regla.ubicaciones.length > 0;
@@ -2485,21 +2612,29 @@
             if (tieneU && tieneS) {
                 document.getElementById('alcanceSubUbicacion').checked = true;
                 selUbi.value = regla.ubicaciones[0];
-                actualizarControlesModalFiltro();
-                document.getElementById('filtroModalSubUbicacion').value = regla.subUbicaciones[0];
+                targetSub = preselectSub || regla.subUbicaciones[0];
             } else if (tieneU) {
                 document.getElementById('alcanceUbicacion').checked = true;
                 selUbi.value = regla.ubicaciones[0];
             } else {
                 document.getElementById('alcanceProyecto').checked = true;
             }
+        } else if (preselectUbi && preselectSub && ubis.includes(preselectUbi)) {
+            document.getElementById('alcanceSubUbicacion').checked = true;
+            selUbi.value = preselectUbi;
+            targetSub = preselectSub;
+            const sim = resolverReglaFiltroSimulador(proy, preselectUbi, preselectSub);
+            selectedPages = (sim && Array.isArray(sim.paginas))
+                ? sim.paginas.filter(p => p.id !== 'pagina-1' && p.id !== 'pagina-final').map(p => p.id)
+                : getPaginasConfigurables().map(p => p.id);
         } else {
             document.getElementById(ubis.length ? 'alcanceUbicacion' : 'alcanceProyecto').checked = true;
             if (preselectUbi && ubis.includes(preselectUbi)) selUbi.value = preselectUbi;
-            selectedPages = getPaginasConfigurables().map(p => p.id);
+            const sim = resolverReglaFiltroSimulador(proy, ubis.length ? selUbi.value : '', '');
+            selectedPages = (sim && Array.isArray(sim.paginas))
+                ? sim.paginas.filter(p => p.id !== 'pagina-1' && p.id !== 'pagina-final').map(p => p.id)
+                : getPaginasConfigurables().map(p => p.id);
         }
-
-        actualizarControlesModalFiltro();
 
         const inpBuscar = document.getElementById('buscarPaginaFiltroModal');
         if (inpBuscar) inpBuscar.value = '';
@@ -2516,6 +2651,7 @@
             `;
         }).join('');
 
+        actualizarControlesModalFiltro({ preferSub: targetSub, autoCargarPaginas: false });
         actualizarContadorPaginasFiltro();
         modalFiltroBs?.show();
     }
@@ -2566,10 +2702,34 @@
             paginas: marcadas
         };
 
-        if (editIdx >= 0 && configDraft.filtros[proy][editIdx]) {
+        const origRule = (editIdx >= 0 && configDraft.filtros[proy][editIdx]) ? configDraft.filtros[proy][editIdx] : null;
+        const mismoAlcanceQueOriginal = origRule
+            && JSON.stringify(origRule.ubicaciones || null) === JSON.stringify(ubicaciones)
+            && JSON.stringify(origRule.subUbicaciones || null) === JSON.stringify(subUbicaciones);
+
+        if (mismoAlcanceQueOriginal) {
             configDraft.filtros[proy][editIdx] = nuevaRegla;
         } else {
-            // Reemplazar si ya existía exactamente el mismo alcance para evitar duplicados
+            // Si existía una regla multi-sub-ubicación que incluía esta misma sub-ubicación, separarla limpiamente
+            if (alcance === 'sububicacion' && ubicaciones && subUbicaciones) {
+                const ubiTarget = ubicaciones[0];
+                const subTarget = subUbicaciones[0];
+                configDraft.filtros[proy] = configDraft.filtros[proy]
+                    .map(r => {
+                        if (
+                            Array.isArray(r.ubicaciones) && r.ubicaciones.includes(ubiTarget) &&
+                            Array.isArray(r.subUbicaciones) && r.subUbicaciones.length > 1 &&
+                            r.subUbicaciones.includes(subTarget)
+                        ) {
+                            const restantes = r.subUbicaciones.filter(s => s !== subTarget);
+                            return restantes.length ? { ...r, subUbicaciones: restantes } : null;
+                        }
+                        return r;
+                    })
+                    .filter(Boolean);
+            }
+
+            // Reemplazar solo si ya existía exactamente el mismo alcance (sin sobrescribir reglas de otro nivel)
             const dupIdx = configDraft.filtros[proy].findIndex(r =>
                 JSON.stringify(r.ubicaciones || null) === JSON.stringify(ubicaciones) &&
                 JSON.stringify(r.subUbicaciones || null) === JSON.stringify(subUbicaciones)
@@ -2584,8 +2744,10 @@
         marcarCambios(true);
         modalFiltroBs?.hide();
         renderFiltrosTab();
+        renderSubUbicacionesTab();
         renderProyectos();
-        toast('success', 'Regla de filtro guardada');
+        const meta = describirReglaFiltro(nuevaRegla, proy);
+        toast('success', `Regla guardada para ${meta.textoPlano}`);
     }
 
     async function eliminarFiltro(idx) {
@@ -3359,7 +3521,7 @@
     async function sincronizarRemotoEnSegundoPlano({ mostrarOverlaySiTarda = false } = {}) {
         if (!window.SUPERVISION_FB) return;
         if (mostrarOverlaySiTarda) {
-            showOverlayDelayed('Sincronizando con Firebase...', 400);
+            showOverlayDelayed('Sincronizando configuración...', 400);
         }
         try {
             const res = await window.SUPERVISION_FB.obtenerConfigEditor();
@@ -3596,6 +3758,23 @@
         });
 
         document.getElementById('listaSubUbicacionesActual')?.addEventListener('click', (e) => {
+            const btnFiltSub = e.target.closest('[data-goto-filtro-sub]');
+            if (btnFiltSub) {
+                const proy = document.getElementById('subProyectoSelect')?.value || '';
+                const ubi = document.getElementById('subUbicacionSelect')?.value || '';
+                const sub = btnFiltSub.getAttribute('data-goto-filtro-sub') || '';
+                if (!proy || !ubi || !sub) return;
+                cambiarTab('filtros');
+                const selP = document.getElementById('filtroProyectoSelect');
+                if (selP) selP.value = proy;
+                actualizarSelectFiltroUbicacionLista();
+                const selU = document.getElementById('filtroUbicacionFilterSelect');
+                if (selU && Array.from(selU.options).some(o => o.value === ubi)) selU.value = ubi;
+                renderListaFiltrosProyecto();
+                const idxS = buscarReglaExactaFiltro(proy, 'sububicacion', ubi, sub);
+                abrirModalFiltro(idxS, ubi, sub);
+                return;
+            }
             const btnUp = e.target.closest('[data-move-sub-up]');
             const btnDown = e.target.closest('[data-move-sub-down]');
             if (btnUp || btnDown) {
@@ -3700,21 +3879,43 @@
         });
 
         // Tab 5: Filtros
-        document.getElementById('filtroProyectoSelect')?.addEventListener('change', renderListaFiltrosProyecto);
-        document.getElementById('btnNuevoFiltro')?.addEventListener('click', () => abrirModalFiltro(-1));
-        document.querySelectorAll('input[name="filtroAlcance"]').forEach(r => {
-            r.addEventListener('change', actualizarControlesModalFiltro);
+        document.getElementById('filtroProyectoSelect')?.addEventListener('change', () => {
+            actualizarSelectFiltroUbicacionLista();
+            renderListaFiltrosProyecto();
         });
-        document.getElementById('filtroModalUbicacion')?.addEventListener('change', actualizarControlesModalFiltro);
+        document.getElementById('filtroUbicacionFilterSelect')?.addEventListener('change', renderListaFiltrosProyecto);
+        document.getElementById('btnNuevoFiltro')?.addEventListener('click', () => {
+            const ubiSel = document.getElementById('filtroUbicacionFilterSelect')?.value || '';
+            abrirModalFiltro(-1, ubiSel);
+        });
+        document.querySelectorAll('input[name="filtroAlcance"]').forEach(r => {
+            r.addEventListener('change', () => {
+                filtroModalUsuarioEditoCheckboxes = false;
+                actualizarControlesModalFiltro({ autoCargarPaginas: true });
+            });
+        });
+        document.getElementById('filtroModalUbicacion')?.addEventListener('change', () => {
+            filtroModalUsuarioEditoCheckboxes = false;
+            actualizarControlesModalFiltro({ autoCargarPaginas: true });
+        });
+        document.getElementById('filtroModalSubUbicacion')?.addEventListener('change', () => {
+            filtroModalUsuarioEditoCheckboxes = false;
+            actualizarHintYSeleccionModalFiltro({ autoCargarPaginas: true });
+        });
         document.getElementById('buscarPaginaFiltroModal')?.addEventListener('input', (e) => filtrarCheckboxesModalFiltro(e.target.value));
         document.getElementById('filtroPaginasCheckboxes')?.addEventListener('change', (e) => {
-            if (e.target.classList.contains('chk-filtro-pag')) actualizarContadorPaginasFiltro();
+            if (e.target.classList.contains('chk-filtro-pag')) {
+                filtroModalUsuarioEditoCheckboxes = true;
+                actualizarContadorPaginasFiltro();
+            }
         });
         document.getElementById('btnFiltroMarcarTodas')?.addEventListener('click', () => {
+            filtroModalUsuarioEditoCheckboxes = true;
             document.querySelectorAll('.chk-filtro-pag').forEach(c => { c.checked = true; });
             actualizarContadorPaginasFiltro();
         });
         document.getElementById('btnFiltroDesmarcarTodas')?.addEventListener('click', () => {
+            filtroModalUsuarioEditoCheckboxes = true;
             document.querySelectorAll('.chk-filtro-pag').forEach(c => { c.checked = false; });
             actualizarContadorPaginasFiltro();
         });

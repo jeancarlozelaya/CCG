@@ -383,20 +383,31 @@ window.addEventListener('pibrisa:catalogo-actualizado', () => {
 function filtrarPaginasDisponibles(proyecto, ubicacion, subUbicacion = null) {
     const configFiltro = CONFIG_PROYECTOS.filtros[proyecto];
     if (!configFiltro) { paginasDisponibles = [...PAGES_CONFIG]; return; }
+    const norm = (v) => String(v || '').trim();
+    const ubiNorm = norm(ubicacion);
+    const subNorm = norm(subUbicacion);
     let reglas = Array.isArray(configFiltro) ? configFiltro : [configFiltro];
     const reglasProyecto = [], reglasUbicacion = [], reglasSubUbicacion = [];
     for (const regla of reglas) {
-        const tieneU = regla.ubicaciones && regla.ubicaciones.length > 0;
-        const tieneS = regla.subUbicaciones && regla.subUbicaciones.length > 0;
+        if (!regla || typeof regla !== 'object') continue;
+        const tieneU = Array.isArray(regla.ubicaciones) && regla.ubicaciones.length > 0;
+        const tieneS = Array.isArray(regla.subUbicaciones) && regla.subUbicaciones.length > 0;
         if (tieneU && tieneS) reglasSubUbicacion.push(regla);
         else if (tieneU) reglasUbicacion.push(regla);
         else reglasProyecto.push(regla);
     }
     let reglaGanadora = null;
-    if (ubicacion && subUbicacion) reglaGanadora = reglasSubUbicacion.find(r => r.ubicaciones.includes(ubicacion) && r.subUbicaciones.includes(subUbicacion));
-    if (!reglaGanadora && ubicacion) reglaGanadora = reglasUbicacion.find(r => r.ubicaciones.includes(ubicacion));
+    if (ubiNorm && subNorm) {
+        reglaGanadora = reglasSubUbicacion.find(r =>
+            r.ubicaciones.some(u => norm(u) === ubiNorm) &&
+            r.subUbicaciones.some(s => norm(s) === subNorm)
+        );
+    }
+    if (!reglaGanadora && ubiNorm) {
+        reglaGanadora = reglasUbicacion.find(r => r.ubicaciones.some(u => norm(u) === ubiNorm));
+    }
     if (!reglaGanadora) reglaGanadora = reglasProyecto[0] || null;
-    if (reglaGanadora && reglaGanadora.paginas && reglaGanadora.paginas.length > 0) {
+    if (reglaGanadora && Array.isArray(reglaGanadora.paginas) && reglaGanadora.paginas.length > 0) {
         paginasDisponibles = PAGES_CONFIG.filter(p => p.id === 'pagina-1' || p.id === 'pagina-final' || reglaGanadora.paginas.includes(p.id));
     } else {
         paginasDisponibles = [...PAGES_CONFIG];
@@ -1037,6 +1048,20 @@ async function compressImage(file, quality = 0.92, maxWidth = 2400) {
     });
 }
 
+function formatearFechaEstampadoFoto(fecha = new Date()) {
+    const dias = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    const meses = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const diaSem = dias[fecha.getDay()];
+    const diaNum = String(fecha.getDate()).padStart(2, '0');
+    const mes = meses[fecha.getMonth()];
+    const anio = fecha.getFullYear();
+    const rawH = fecha.getHours();
+    const ampm = rawH >= 12 ? 'pm' : 'am';
+    const h12 = String(rawH % 12 || 12).padStart(2, '0');
+    const mins = String(fecha.getMinutes()).padStart(2, '0');
+    return `${diaSem}, ${diaNum} ${mes} ${anio} ${h12}:${mins} ${ampm}`;
+}
+
 function estamparFechaHoraEnFoto(dataUrl) {
     return new Promise((resolve) => {
         if (!dataUrl || typeof dataUrl !== 'string') { resolve(dataUrl); return; }
@@ -1049,20 +1074,30 @@ function estamparFechaHoraEnFoto(dataUrl) {
                 canvas.height = img.height;
                 ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-                const ahora = new Date();
-                const fechaStr = ahora.toLocaleDateString('es-HN') + ' ' + ahora.toLocaleTimeString('es-HN', { hour: '2-digit', minute: '2-digit' });
-                const scaleFactor = Math.max(0.75, canvas.width / 800);
-                const barHeight = Math.round(50 * scaleFactor);
-                const fontSize = Math.round(30 * scaleFactor);
-                const padRight = Math.round(20 * scaleFactor);
-                const padBottom = Math.round(15 * scaleFactor);
+                const fechaStr = formatearFechaEstampadoFoto(new Date());
+                const minSide = Math.min(canvas.width, canvas.height);
+                const fontSize = Math.max(18, Math.round(minSide * 0.032));
+                const padRight = Math.round(fontSize * 0.85);
+                const padBottom = Math.round(fontSize * 0.75);
 
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-                ctx.fillRect(0, canvas.height - barHeight, canvas.width, barHeight);
-                ctx.font = `bold ${fontSize}px Arial`;
-                ctx.fillStyle = '#ffffff';
+                ctx.save();
+                ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif`;
                 ctx.textAlign = 'right';
-                ctx.fillText(fechaStr, canvas.width - padRight, canvas.height - padBottom);
+                ctx.textBaseline = 'alphabetic';
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = Math.max(2.5, fontSize * 0.13);
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+                ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.28));
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = Math.max(1, Math.round(fontSize * 0.06));
+
+                const x = canvas.width - padRight;
+                const y = canvas.height - padBottom;
+                ctx.strokeText(fechaStr, x, y);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(fechaStr, x, y);
+                ctx.restore();
 
                 const stamped = canvas.toDataURL('image/jpeg', 0.9);
                 canvas.width = 0; canvas.height = 0;

@@ -20,6 +20,9 @@ window.SUPERVISION_FB = (function () {
         'vglara@grupomacdel.com': 'Victor Lara',
         'pibrisadmin@gmail.com': 'Administrador'
     };
+    const ADMIN_SUPERVISOR_NAMES = Array.from(new Set(
+        Object.values(ADMIN_NAMES_BY_EMAIL).filter(n => n && n.toLowerCase() !== 'administrador')
+    )).sort((a, b) => a.localeCompare(b, 'es'));
     const SDK_VERSION = '11.4.0';
 
     const OperationType = Object.freeze({
@@ -159,7 +162,7 @@ window.SUPERVISION_FB = (function () {
             try {
                 db = sdk.initializeFirestore(
                     app,
-                    { experimentalAutoDetectLongPolling: true },
+                    { experimentalAutoDetectLongPolling: true, useFetchStreams: false },
                     fbConfig.firestoreDatabaseId
                 );
             } catch (fsInitErr) {
@@ -1652,6 +1655,112 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    async function moverReportesAPapeleraLote(reporteIds, eliminadoPor = 'ADMINISTRADOR') {
+        await ensureInit();
+        const ids = Array.from(new Set((reporteIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_reportes';
+        const now = new Date();
+        const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const actor = truncar(eliminadoPor, 100);
+        try {
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(rid => {
+                    batch.update(sdk.doc(db, 'sup_reportes', rid), {
+                        eliminado: true,
+                        fechaEliminacion: fechaElim,
+                        horaEliminacion: horaElim,
+                        eliminadoPor: actor,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                });
+                await batch.commit();
+            }
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function restaurarReportesDePapeleraLote(reporteIds) {
+        await ensureInit();
+        const ids = Array.from(new Set((reporteIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_reportes';
+        try {
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(rid => {
+                    batch.update(sdk.doc(db, 'sup_reportes', rid), {
+                        eliminado: false,
+                        fechaEliminacion: '',
+                        horaEliminacion: '',
+                        eliminadoPor: '',
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                });
+                await batch.commit();
+            }
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarReportesDefinitivoLote(reporteIds) {
+        await ensureInit();
+        const ids = Array.from(new Set((reporteIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_reportes';
+        try {
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(rid => {
+                    batch.delete(sdk.doc(db, 'sup_reportes', rid));
+                });
+                await batch.commit();
+            }
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    async function obtenerResumenMenuRapido({ role, uid }) {
+        await ensureInit();
+        if (!auth || !auth.currentUser) {
+            return { programaciones: [], hallazgos: [] };
+        }
+        try {
+            const qProg = role === 'admin'
+                ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.limit(2500))
+                : sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', uid || auth.currentUser.uid), sdk.limit(1000));
+            const qHal = role === 'admin'
+                ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.limit(2500))
+                : sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', uid || auth.currentUser.uid), sdk.limit(1000));
+
+            const [snapProg, snapHal] = await Promise.all([
+                sdk.getDocs(qProg),
+                sdk.getDocs(qHal)
+            ]);
+            const programaciones = snapProg.docs.map(d => ({ id: d.id, ...d.data() }));
+            const hallazgos = snapHal.docs.map(d => ({ id: d.id, ...d.data() }));
+            return { programaciones, hallazgos };
+        } catch (err) {
+            console.warn('No se pudo cargar resumen rápido del menú:', err);
+            return { programaciones: [], hallazgos: [] };
+        }
+    }
+
+    function obtenerNombresAdministradores() {
+        return [...ADMIN_SUPERVISOR_NAMES];
+    }
+
     // =========================================================================
     // IMPORTACIÓN HISTÓRICA DESDE GOOGLE SHEETS (SOLO ADMINISTRADOR)
     // =========================================================================
@@ -2300,9 +2409,15 @@ window.SUPERVISION_FB = (function () {
         actualizarHallazgo,
         eliminarHallazgoAdmin,
         moverReporteAPapelera,
+        moverReportesAPapeleraLote,
         obtenerPapeleraGeneral,
         restaurarReporteDePapelera,
+        restaurarReportesDePapeleraLote,
         eliminarReporteDefinitivo,
+        eliminarReportesDefinitivoLote,
+        obtenerResumenMenuRapido,
+        obtenerNombresAdministradores,
+        ADMIN_SUPERVISOR_NAMES,
         importarHistoricoDesdeSheets,
         obtenerConfigEditor,
         guardarConfigEditor,

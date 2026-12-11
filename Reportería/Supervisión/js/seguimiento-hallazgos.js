@@ -1179,29 +1179,115 @@ function verFotosHallazgo(idHallazgo, cual = 'antes') {
     verFotoAmpliada(lista[idxInicial], titulos[idxInicial]);
 }
 
+function extraerDriveFileIdFoto(url) {
+    const s = String(url || '').trim();
+    if (!s) return '';
+    const m = s.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/)
+        || s.match(/\/d\/([a-zA-Z0-9_-]{10,})/)
+        || s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    return m ? m[1] : '';
+}
+
+function cargarImagenUrlComoDataUrl(url) {
+    return new Promise((resolve) => {
+        if (!url) { resolve(''); return; }
+        if (url.startsWith('data:image/')) { resolve(url); return; }
+        const fileId = extraerDriveFileIdFoto(url);
+        const candidatos = fileId
+            ? [
+                `https://lh3.googleusercontent.com/d/${fileId}=w1200`,
+                `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`,
+                `https://lh3.googleusercontent.com/d/${fileId}=s1200`
+            ]
+            : [url];
+
+        let idx = 0;
+        const intentar = () => {
+            if (idx >= candidatos.length) { resolve(''); return; }
+            const srcActual = candidatos[idx++];
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.referrerPolicy = 'no-referrer';
+            const timer = setTimeout(() => {
+                img.onload = null;
+                img.onerror = null;
+                intentar();
+            }, 9000);
+            img.onload = () => {
+                clearTimeout(timer);
+                try {
+                    const maxDim = 1200;
+                    let w = img.naturalWidth || img.width;
+                    let h = img.naturalHeight || img.height;
+                    if (!w || !h) { intentar(); return; }
+                    if (w > maxDim || h > maxDim) {
+                        const ratio = Math.min(maxDim / w, maxDim / h);
+                        w = Math.round(w * ratio);
+                        h = Math.round(h * ratio);
+                    }
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, w, h);
+                    const out = canvas.toDataURL('image/jpeg', 0.85);
+                    canvas.width = 0;
+                    canvas.height = 0;
+                    resolve(out);
+                } catch (e) {
+                    intentar();
+                }
+            };
+            img.onerror = () => {
+                clearTimeout(timer);
+                intentar();
+            };
+            img.src = srcActual;
+        };
+        intentar();
+    });
+}
+
 async function obtenerFotosDriveBase64(urls, proyectoOpt = '') {
-    const limpias = (urls || []).filter(Boolean);
+    const limpias = Array.from(new Set((urls || []).filter(Boolean)));
     const proy = proyectoOpt || getProyectoOperativo();
-    if (!limpias.length || (!esModoSesion() && !configProyecto)) return {};
-    try {
-        const resp = await fetch(URL_SCRIPT_GOOGLE, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'obtenerFotosBase64',
-                proyecto: proy,
-                password: configProyecto ? configProyecto.password : '',
-                adminPassword: configProyecto ? configProyecto.password : '',
-                sessionToken: getSessionTokenActual(),
-                urls: limpias
-            })
-        }).then(r => r.json());
-        if (resp.status === 'success' && resp.data && resp.data.base64Map) {
-            return resp.data.base64Map;
+    if (!limpias.length) return {};
+    const resultado = {};
+
+    // 1. Carga directa CORS desde el navegador
+    const directResults = await Promise.all(
+        limpias.map(async (u) => ({ url: u, dataUrl: await cargarImagenUrlComoDataUrl(u) }))
+    );
+    const faltantes = [];
+    directResults.forEach(({ url, dataUrl }) => {
+        if (dataUrl) resultado[url] = dataUrl;
+        else faltantes.push(url);
+    });
+
+    // 2. Respaldo vía Apps Script si alguna URL no permitió carga CORS directa
+    if (faltantes.length > 0 && (esModoSesion() || configProyecto) && typeof URL_SCRIPT_GOOGLE === 'string' && URL_SCRIPT_GOOGLE) {
+        try {
+            const resp = await fetch(URL_SCRIPT_GOOGLE, {
+                method: 'POST',
+                body: JSON.stringify({
+                    action: 'obtenerFotosBase64',
+                    proyecto: proy,
+                    password: configProyecto ? configProyecto.password : '',
+                    adminPassword: configProyecto ? configProyecto.password : '',
+                    sessionToken: getSessionTokenActual(),
+                    urls: faltantes
+                })
+            }).then(r => r.json());
+            if (resp.status === 'success' && resp.data && resp.data.base64Map) {
+                Object.entries(resp.data.base64Map).forEach(([k, v]) => {
+                    if (v && !resultado[k]) resultado[k] = v;
+                });
+            }
+        } catch (e) {
+            console.warn('Error cargando fotos desde Drive vía respaldo:', e);
         }
-    } catch (e) {
-        console.warn('Error cargando fotos desde Drive:', e);
     }
-    return {};
+    return resultado;
 }
 
 function cargarImagenCanvas(src) {
@@ -1520,21 +1606,56 @@ async function generarPDFHallazgo(h, modo = 'preview') {
         });
         y = doc.lastAutoTable.finalY + 14;
 
+        // Descripción del hallazgo + Observación detallada
+        doc.setTextColor(15, 23, 42);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(10.5);
         doc.text('Descripción del Hallazgo:', margin, y);
         y += 14;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(10);
-        const descLines = doc.splitTextToSize(`${h.hallazgo || '—'}${h.observacion ? '\nObservación: ' + h.observacion : ''}`, contentW);
+        const hallazgoTexto = String(h.hallazgo || '—').trim();
+        const descLines = doc.splitTextToSize(hallazgoTexto, contentW);
         doc.text(descLines, margin, y);
-        y += descLines.length * 13 + 14;
+        y += descLines.length * 13 + 10;
 
+        const obsTexto = String(h.observacion || h.observaciones || h.comentario || '').trim();
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        const obsLines = doc.splitTextToSize(obsTexto || 'Sin observación adicional registrada.', contentW - 20);
+        const obsBoxH = 22 + obsLines.length * 12.5 + 8;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(203, 213, 225);
+        doc.roundedRect(margin, y, contentW, obsBoxH, 4, 4, 'FD');
+        doc.setTextColor(71, 85, 105);
+        doc.text('Observación:', margin + 10, y + 14);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(obsLines, margin + 10, y + 28);
+        y += obsBoxH + 14;
+
+        // Comparativo visual Antes vs. Después (proporción preservada)
+        const fotoAntesB64 = h.fotoAntesUrl ? (map[h.fotoAntesUrl] || '') : '';
+        const fotoDespuesB64 = h.fotoDespuesUrl ? (map[h.fotoDespuesUrl] || '') : '';
+        const obtenerDimImg = async (src) => {
+            if (!src) return null;
+            try {
+                const im = await cargarImagenCanvas(src);
+                return { w: im.naturalWidth || im.width || 1, h: im.naturalHeight || im.height || 1 };
+            } catch (e) { return null; }
+        };
+        const [dimAntes, dimDespues] = await Promise.all([
+            obtenerDimImg(fotoAntesB64),
+            obtenerDimImg(fotoDespuesB64)
+        ]);
+
+        const pageH = doc.internal.pageSize.height;
         const colGap = 16;
         const colW = (contentW - colGap) / 2;
-        const imgBoxH = 215;
+        const imgBoxH = Math.max(150, Math.min(215, pageH - y - 125));
 
-        const drawPanel = (x, label, colorRgb, b64) => {
+        const drawPanel = (x, label, colorRgb, b64, dims) => {
             doc.setDrawColor(203, 213, 225);
             doc.setFillColor(248, 250, 252);
             doc.roundedRect(x, y, colW, imgBoxH + 26, 5, 5, 'FD');
@@ -1549,23 +1670,36 @@ async function generarPDFHallazgo(h, modo = 'preview') {
             if (b64) {
                 try {
                     const fmt = b64.includes('image/png') ? 'PNG' : 'JPEG';
-                    doc.addImage(b64, fmt, x + 8, y + 32, colW - 16, imgBoxH - 12, undefined, 'FAST');
+                    const boxX = x + 8;
+                    const boxY = y + 32;
+                    const availW = colW - 16;
+                    const availH = imgBoxH - 12;
+                    let drawW = availW;
+                    let drawH = availH;
+                    if (dims && dims.w > 0 && dims.h > 0) {
+                        const scale = Math.min(availW / dims.w, availH / dims.h);
+                        drawW = dims.w * scale;
+                        drawH = dims.h * scale;
+                    }
+                    const drawX = boxX + (availW - drawW) / 2;
+                    const drawY = boxY + (availH - drawH) / 2;
+                    doc.addImage(b64, fmt, drawX, drawY, drawW, drawH, undefined, 'FAST');
                 } catch (e) {
                     doc.setTextColor(100, 116, 139);
                     doc.setFont('helvetica', 'normal');
-                    doc.text('No se pudo incrustar la imagen', x + colW / 2, y + 130, { align: 'center' });
+                    doc.text('No se pudo incrustar la imagen', x + colW / 2, y + 32 + imgBoxH / 2, { align: 'center' });
                 }
             } else {
                 doc.setTextColor(100, 116, 139);
                 doc.setFont('helvetica', 'normal');
                 doc.setFontSize(9.5);
-                doc.text('Sin fotografía registrada', x + colW / 2, y + 130, { align: 'center' });
+                doc.text('Sin fotografía registrada', x + colW / 2, y + 32 + imgBoxH / 2, { align: 'center' });
             }
         };
 
-        drawPanel(margin, 'EVIDENCIA ANTES', [220, 38, 38], h.fotoAntesUrl ? (map[h.fotoAntesUrl] || '') : '');
-        drawPanel(margin + colW + colGap, 'EVIDENCIA DESPUÉS (CIERRE)', [22, 163, 74], h.fotoDespuesUrl ? (map[h.fotoDespuesUrl] || '') : '');
-        y += imgBoxH + 44;
+        drawPanel(margin, 'EVIDENCIA ANTES', [220, 38, 38], fotoAntesB64, dimAntes);
+        drawPanel(margin + colW + colGap, 'EVIDENCIA DESPUÉS (CIERRE)', [22, 163, 74], fotoDespuesB64, dimDespues);
+        y += imgBoxH + 42;
 
         doc.setTextColor(15, 23, 42);
         doc.setFont('helvetica', 'bold');
@@ -1577,7 +1711,6 @@ async function generarPDFHallazgo(h, modo = 'preview') {
         const accLines = doc.splitTextToSize(h.accionCorrectiva || 'Pendiente de documentar.', contentW);
         doc.text(accLines, margin, y);
 
-        const pageH = doc.internal.pageSize.height;
         doc.setDrawColor(226, 232, 240);
         doc.line(margin, pageH - 36, pageW - margin, pageH - 36);
         doc.setFontSize(8.5);

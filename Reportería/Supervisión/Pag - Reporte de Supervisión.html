@@ -24,8 +24,8 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.3.2"></script>
-    <script src="js/supervision-auth.js?v=3.1.0"></script>
+    <script src="js/supervision-firebase.js?v=3.3.3"></script>
+    <script src="js/supervision-auth.js?v=3.3.3"></script>
 </head>
 
 <body>
@@ -372,35 +372,34 @@
         }
     }
 
-    // ==================== RESUMEN RÁPIDO EN TIEMPO REAL ====================
-    let _menuUnsubProg = null;
-    let _menuUnsubHal = null;
+    // ==================== RESUMEN RÁPIDO DEL EQUIPO ====================
     let _menuResumenUid = '';
+    let _menuResumenCargando = false;
+    let _menuResumenLastFetchMs = 0;
     let _menuProgsRaw = [];
     let _menuHalsRaw = [];
 
     function detenerResumenRapidoMenu(ocultarCard = true) {
-        try { if (typeof _menuUnsubProg === 'function') _menuUnsubProg(); } catch (e) {}
-        try { if (typeof _menuUnsubHal === 'function') _menuUnsubHal(); } catch (e) {}
-        _menuUnsubProg = null;
-        _menuUnsubHal = null;
         _menuResumenUid = '';
+        _menuResumenLastFetchMs = 0;
         if (ocultarCard) {
             const card = document.getElementById('menuResumenRapido');
             if (card) card.style.display = 'none';
         }
     }
-    window.addEventListener('pagehide', () => detenerResumenRapidoMenu(false));
-    window.addEventListener('pageshow', () => {
+    window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted) {
+            _menuResumenLastFetchMs = 0;
+        }
         sincronizarEstadoSesionMenu();
-        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+        if (ev.persisted && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
             window.SUPERVISION_AUTH.ensureFirebaseSession().then(() => {
                 sincronizarEstadoSesionMenu();
             }).catch(() => {});
         }
     });
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible' && (!_menuUnsubProg || !_menuUnsubHal)) {
+        if (document.visibilityState === 'visible' && (Date.now() - _menuResumenLastFetchMs) > 60000) {
             sincronizarEstadoSesionMenu();
         }
     });
@@ -523,33 +522,29 @@
             }
         } catch (e) {}
 
-        if (_menuResumenUid === uidKey && _menuUnsubProg && _menuUnsubHal) return;
+        // Evitar consultas duplicadas simultáneas o recientes para el mismo usuario
+        if (_menuResumenCargando) return;
+        if (_menuResumenUid === uidKey && (Date.now() - _menuResumenLastFetchMs) < 15000) return;
 
-        detenerResumenRapidoMenu(false);
+        _menuResumenCargando = true;
         _menuResumenUid = uidKey;
         const card = document.getElementById('menuResumenRapido');
         if (card) card.style.display = 'block';
 
         try {
-            const anioActual = new Date().getFullYear();
-            _menuUnsubProg = await window.SUPERVISION_FB.suscribirProgramaciones(
-                anioActual,
-                sesion,
-                (lista) => {
-                    _menuProgsRaw = Array.isArray(lista) ? lista : [];
-                    _recalcularResumenMenu(sesion);
-                },
-                () => {}
-            );
-            _menuUnsubHal = await window.SUPERVISION_FB.suscribirHallazgos(
-                sesion,
-                (lista) => {
-                    _menuHalsRaw = Array.isArray(lista) ? lista : [];
-                    _recalcularResumenMenu(sesion);
-                },
-                () => {}
-            );
-        } catch (e) {}
+            await window.SUPERVISION_FB.waitForAuthReady();
+            const res = await window.SUPERVISION_FB.obtenerResumenMenuRapido(sesion);
+            if (_menuResumenUid === uidKey && res) {
+                _menuProgsRaw = Array.isArray(res.programaciones) ? res.programaciones : [];
+                _menuHalsRaw = Array.isArray(res.hallazgos) ? res.hallazgos : [];
+                _menuResumenLastFetchMs = Date.now();
+                _recalcularResumenMenu(sesion);
+            }
+        } catch (e) {
+            console.warn('Resumen rápido no disponible temporalmente:', e);
+        } finally {
+            _menuResumenCargando = false;
+        }
     }
 
     // Pintado instantáneo en 0ms antes de esperar a Firebase ESM

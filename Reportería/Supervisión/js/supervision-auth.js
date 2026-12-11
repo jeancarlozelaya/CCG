@@ -23,17 +23,43 @@ window.SUPERVISION_AUTH = (function () {
             .replace(/'/g, '&#39;');
     }
 
+    const FALLBACK_ADMIN_SUPERVISOR_NAMES = ['Jeancarlo Zelaya', 'Nahún Barahona', 'Victor Lara'];
+
+    function obtenerNombresAdminSiModoAdmin() {
+        const sesion = getSession();
+        if (!sesion || sesion.role !== 'admin') return [];
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerNombresAdministradores === 'function') {
+            const lista = window.SUPERVISION_FB.obtenerNombresAdministradores();
+            if (Array.isArray(lista) && lista.length) return lista;
+        }
+        return FALLBACK_ADMIN_SUPERVISOR_NAMES;
+    }
+
+    function aplicarAdminsSiCorresponde(listaBase) {
+        const mapa = new Map();
+        (Array.isArray(listaBase) ? listaBase : []).forEach(n => {
+            const limpio = String(n || '').trim();
+            if (limpio && !mapa.has(limpio.toLowerCase())) mapa.set(limpio.toLowerCase(), limpio);
+        });
+        obtenerNombresAdminSiModoAdmin().forEach(n => {
+            const limpio = String(n || '').trim();
+            if (limpio && !mapa.has(limpio.toLowerCase())) mapa.set(limpio.toLowerCase(), limpio);
+        });
+        return Array.from(mapa.values()).sort((a, b) => a.localeCompare(b, 'es'));
+    }
+
     function getCachedSupervisores() {
+        let base = getDefaultSupervisores();
         try {
             const raw = localStorage.getItem(SUPERVISORES_CACHE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
                 if (parsed && Array.isArray(parsed.activos) && parsed.activos.length) {
-                    return parsed.activos;
+                    base = parsed.activos;
                 }
             }
         } catch (e) {}
-        return getDefaultSupervisores();
+        return aplicarAdminsSiCorresponde(base);
     }
 
     function setCachedSupervisores(activos) {
@@ -45,9 +71,10 @@ window.SUPERVISION_AUTH = (function () {
                 ts: Date.now(),
                 activos: limpios
             }));
+            const efectivos = aplicarAdminsSiCorresponde(limpios);
             try {
                 window.dispatchEvent(new CustomEvent('pibrisa:supervisores-actualizados', {
-                    detail: { activos: limpios }
+                    detail: { activos: efectivos }
                 }));
             } catch (e) {}
         } catch (e) {}
@@ -759,7 +786,7 @@ window.SUPERVISION_AUTH = (function () {
                 function notificarCambio(activos) {
                     huboCambios = true;
                     if (typeof onChanged === 'function') {
-                        try { onChanged(activos || getCachedSupervisores()); } catch (e) {}
+                        try { onChanged(aplicarAdminsSiCorresponde(activos || getCachedSupervisores())); } catch (e) {}
                     }
                 }
 

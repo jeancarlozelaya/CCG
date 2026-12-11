@@ -27,11 +27,11 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js" defer></script>
 
-    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.2.0">
+    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.3.3">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.3.2"></script>
-    <script src="js/supervision-auth.js?v=3.1.0"></script>
+    <script src="js/supervision-firebase.js?v=3.3.3"></script>
+    <script src="js/supervision-auth.js?v=3.3.3"></script>
 </head>
 <body>
 
@@ -63,47 +63,81 @@
 
     <!-- Modal Papelera (Bootstrap) -->
     <div class="modal fade" id="modalPapelera" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header bg-secondary text-white">
-                    <h5 class="modal-title"><i class="fas fa-trash-restore me-2"></i>Papelera de Reciclaje — <span id="papeleraProyectoNombre">General</span></h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
-                        <div class="alert alert-info border-info bg-info bg-opacity-10 small mb-0 flex-grow-1 py-2">
-                            <i class="fas fa-info-circle me-1"></i>
-                            Los registros eliminados de todos los proyectos se guardan aquí. Puedes <strong>restaurarlos</strong> a su hoja original o eliminarlos <strong>definitivamente</strong>.
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content papelera-modal-content">
+                <div class="modal-header papelera-modal-header">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="papelera-header-icon">
+                            <i class="fas fa-trash-restore"></i>
                         </div>
-                        <div style="min-width: 210px;">
+                        <div>
+                            <h5 class="modal-title mb-0 fw-bold">Papelera de Reciclaje</h5>
+                            <div class="papelera-header-sub">
+                                <span id="papeleraProyectoNombre">General (0)</span> · Restaura o elimina reportes de forma individual o en lote
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body papelera-modal-body">
+                    <div class="papelera-toolbar mb-3">
+                        <div class="papelera-search-wrap">
+                            <i class="fas fa-search"></i>
+                            <input type="text" id="papeleraBuscar" class="form-control form-control-sm" placeholder="Buscar por fecha, supervisor, ubicación..." oninput="filtrarPapeleraLocal()">
+                        </div>
+                        <div class="papelera-filter-wrap">
                             <select id="papeleraFiltroProyecto" class="form-select form-select-sm" onchange="filtrarPapeleraLocal()" aria-label="Filtrar papelera por proyecto">
                                 <option value="TODOS">Todos los proyectos</option>
                             </select>
                         </div>
                     </div>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-hover align-middle">
-                            <thead class="table-secondary">
+
+                    <div class="batch-action-bar papelera-batch-bar mb-3" id="papeleraBatchBar" style="display: none;">
+                        <div class="batch-action-info">
+                            <span class="batch-count-badge" id="papeleraBatchCount">0</span>
+                            <span class="batch-count-label">reporte(s) seleccionado(s)</span>
+                        </div>
+                        <div class="batch-action-btns">
+                            <button type="button" class="btn btn-sm btn-success fw-semibold" onclick="restaurarSeleccionadosPapelera()">
+                                <i class="fas fa-undo me-1"></i>Restaurar seleccionados
+                            </button>
+                            <button type="button" class="btn btn-sm btn-danger fw-semibold" onclick="eliminarSeleccionadosPapelera()">
+                                <i class="fas fa-trash-alt me-1"></i>Eliminar definitivamente
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="limpiarSeleccionPapelera()">
+                                Deseleccionar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive papelera-table-wrap">
+                        <table class="table table-hover align-middle mb-0 papelera-table">
+                            <thead>
                                 <tr>
-                                    <th>Fecha reporte</th>
-                                    <th>Proyecto</th>
+                                    <th class="text-center" style="width: 42px;">
+                                        <input type="checkbox" class="form-check-input" id="chkPapeleraTodos" title="Seleccionar todos los visibles" onchange="toggleSeleccionTodosPapelera(this.checked)">
+                                    </th>
+                                    <th style="width: 105px;">Fecha</th>
+                                    <th>Proyecto / Ubicación</th>
                                     <th>Supervisor</th>
-                                    <th>Ubicación</th>
-                                    <th>Sub Ubicación</th>
                                     <th>Eliminado</th>
-                                    <th class="text-center" style="width: 150px;">Acciones</th>
+                                    <th class="text-center" style="width: 140px;">Acciones</th>
                                 </tr>
                             </thead>
                             <tbody id="papeleraCuerpo"></tbody>
                         </table>
-                        <div id="papeleraVacia" class="text-center p-4 text-muted" style="display:none;">
-                            <i class="fas fa-inbox fa-2x mb-2 d-block opacity-50"></i>
-                            La papelera de reciclaje está vacía.
+                        <div id="papeleraVacia" class="papelera-empty-state" style="display:none;">
+                            <div class="papelera-empty-icon"><i class="fas fa-inbox"></i></div>
+                            <div class="fw-semibold mb-1">La papelera está vacía</div>
+                            <div class="small text-muted">No hay reportes eliminados que coincidan con el filtro actual.</div>
                         </div>
                     </div>
                 </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                <div class="modal-footer papelera-modal-footer">
+                    <div class="small text-muted me-auto" id="papeleraFooterInfo">
+                        <i class="fas fa-shield-alt me-1"></i>Los reportes eliminados definitivamente no se pueden recuperar.
+                    </div>
+                    <button type="button" class="btn btn-outline-secondary btn-sm px-3" data-bs-dismiss="modal">Cerrar</button>
                 </div>
             </div>
         </div>
@@ -114,7 +148,7 @@
         <div class="header-spacer"></div>
         <div class="header-title">Pisos Brillantes</div>
         <div class="header-actions">
-            <button class="header-btn" id="btnImportarSheets" onclick="abrirImportarDesdeSheets()" title="Importar histórico desde Google Sheets" style="display: none;">
+            <button class="header-btn" id="btnImportarSheets" onclick="abrirImportarDesdeSheets()" title="Importar histórico desde Google Sheets" style="display: none !important;" hidden aria-hidden="true">
                 <i class="fas fa-cloud-download-alt"></i>
             </button>
             <button class="header-btn" id="btnVerPapelera" onclick="abrirPapelera()" title="Papelera de reciclaje" style="display: none;">
@@ -278,10 +312,28 @@
                                 </div>
                             </div>
 
+                            <div class="batch-action-bar historial-batch-bar mb-3" id="historialBatchBar" style="display: none;">
+                                <div class="batch-action-info">
+                                    <span class="batch-count-badge" id="historialBatchCount">0</span>
+                                    <span class="batch-count-label">reporte(s) seleccionado(s)</span>
+                                </div>
+                                <div class="batch-action-btns">
+                                    <button type="button" class="btn btn-sm btn-danger fw-semibold" onclick="confirmarEliminarSeleccionadosHistorial()">
+                                        <i class="fas fa-trash-alt me-1"></i>Mover a papelera
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="limpiarSeleccionHistorial()">
+                                        Limpiar selección
+                                    </button>
+                                </div>
+                            </div>
+
                             <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
                                 <table class="table table-hover align-middle">
                                     <thead>
                                         <tr>
+                                            <th id="thHistorialSelect" class="text-center col-select-admin" style="width: 42px; display: none;">
+                                                <input type="checkbox" class="form-check-input" id="chkHistorialTodos" title="Seleccionar todos los visibles" onchange="toggleSeleccionTodosHistorial(this.checked)">
+                                            </th>
                                             <th style="width: 100px;">Fecha</th>
                                             <th>Supervisor</th>
                                             <th>Proyecto / Ubicación</th>
@@ -536,6 +588,6 @@
         </div>
     </div>
 
-    <script src="js/datos-supervisiones.js?v=3.3.2" defer></script>
+    <script src="js/datos-supervisiones.js?v=3.3.3" defer></script>
 </body>
 </html>

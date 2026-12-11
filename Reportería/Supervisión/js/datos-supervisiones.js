@@ -334,20 +334,24 @@
             const $indicadorAdmin = document.getElementById('indicadorAdmin');
             const $wrapSup = document.getElementById('wrapFiltroSupervisor');
             const $subtitulo = document.getElementById('perfilSubtitulo');
+            const $thSel = document.getElementById('thHistorialSelect');
+
+            // Mantener oculto el botón de importación histórica de Sheets (código conservado por respaldo)
+            if ($btnImportar) $btnImportar.style.display = 'none';
 
             if (modoAdmin) {
                 if ($indicadorAdmin) $indicadorAdmin.classList.add('active');
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
-                if ($btnImportar) $btnImportar.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
+                if ($thSel) $thSel.style.display = '';
                 if ($subtitulo) {
                     $subtitulo.textContent = 'Vista en tiempo real de todos los proyectos y supervisores';
                 }
             } else {
                 if ($indicadorAdmin) $indicadorAdmin.classList.remove('active');
                 if ($btnPapelera) $btnPapelera.style.display = 'none';
-                if ($btnImportar) $btnImportar.style.display = 'none';
                 if ($wrapSup) $wrapSup.style.display = 'none';
+                if ($thSel) $thSel.style.display = 'none';
                 if ($subtitulo) {
                     $subtitulo.textContent = `Perfil de ${sesionActual ? sesionActual.supervisor : 'Supervisor'} · Tus supervisiones y hallazgos en tiempo real`;
                 }
@@ -1178,28 +1182,140 @@
         }
 
         // =========================================================
-        // TABLA PRINCIPAL
+        // TABLA PRINCIPAL + SELECCIÓN MÚLTIPLE (MODO ADMIN)
         // =========================================================
+        let seleccionHistorialIds = new Set();
+        let listaHistorialVisibleActual = [];
+
+        function actualizarBarraLoteHistorial() {
+            const bar = document.getElementById('historialBatchBar');
+            const countEl = document.getElementById('historialBatchCount');
+            const chkTodos = document.getElementById('chkHistorialTodos');
+            const thSel = document.getElementById('thHistorialSelect');
+            if (thSel) thSel.style.display = modoAdmin ? '' : 'none';
+
+            if (!modoAdmin) {
+                seleccionHistorialIds.clear();
+                if (bar) bar.style.display = 'none';
+                if (chkTodos) { chkTodos.checked = false; chkTodos.indeterminate = false; }
+                return;
+            }
+
+            const visiblesIds = listaHistorialVisibleActual
+                .map(it => String(it.id || it.reporteId || ''))
+                .filter(Boolean);
+            const setVis = new Set(visiblesIds);
+            // Mantener solo los seleccionados que siguen visibles en la tabla actual
+            seleccionHistorialIds.forEach(id => { if (!setVis.has(id)) seleccionHistorialIds.delete(id); });
+
+            const selCount = seleccionHistorialIds.size;
+            if (countEl) countEl.textContent = String(selCount);
+            if (bar) bar.style.display = selCount > 0 ? 'flex' : 'none';
+
+            if (chkTodos) {
+                chkTodos.checked = visiblesIds.length > 0 && selCount === visiblesIds.length;
+                chkTodos.indeterminate = selCount > 0 && selCount < visiblesIds.length;
+            }
+        }
+
+        function toggleSeleccionHistorialItem(rid, checked) {
+            if (!modoAdmin || !rid) return;
+            if (checked) seleccionHistorialIds.add(rid);
+            else seleccionHistorialIds.delete(rid);
+            const tr = document.querySelector(`#tablaCuerpo tr[data-rid="${CSS.escape(rid)}"]`);
+            if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            actualizarBarraLoteHistorial();
+        }
+
+        function toggleSeleccionTodosHistorial(checked) {
+            if (!modoAdmin) return;
+            listaHistorialVisibleActual.forEach(it => {
+                const rid = String(it.id || it.reporteId || '');
+                if (!rid) return;
+                if (checked) seleccionHistorialIds.add(rid);
+                else seleccionHistorialIds.delete(rid);
+            });
+            document.querySelectorAll('#tablaCuerpo .chk-historial-item').forEach(chk => {
+                chk.checked = !!checked;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            });
+            actualizarBarraLoteHistorial();
+        }
+
+        function limpiarSeleccionHistorial() {
+            seleccionHistorialIds.clear();
+            document.querySelectorAll('#tablaCuerpo .chk-historial-item').forEach(chk => {
+                chk.checked = false;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.remove('row-selected-batch');
+            });
+            actualizarBarraLoteHistorial();
+        }
+
+        async function confirmarEliminarSeleccionadosHistorial() {
+            if (!modoAdmin || !seleccionHistorialIds.size) return;
+            const ids = Array.from(seleccionHistorialIds);
+            const result = await swalConInput({
+                title: `¿Mover ${ids.length} reporte${ids.length === 1 ? '' : 's'} a la papelera?`,
+                html: `<p class="mb-0">Los <strong>${ids.length}</strong> reporte(s) seleccionados se moverán a la Papelera de Reciclaje y podrás restaurarlos cuando necesites.</p>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: `Sí, mover (${ids.length})`,
+                confirmButtonColor: '#dc2626',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.moverReportesAPapeleraLote(
+                    ids,
+                    (sesionActual && (sesionActual.displayName || sesionActual.supervisor)) || 'ADMINISTRADOR'
+                );
+                seleccionHistorialIds.clear();
+                hideLoading();
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} reporte(s) movidos a la papelera`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron mover los reportes seleccionados.', 'error');
+            }
+        }
+
         function renderizarTabla(lista) {
             const tbody = document.getElementById('tablaCuerpo');
             const aviso = document.getElementById('sinResultadosFiltro');
+            listaHistorialVisibleActual = Array.isArray(lista) ? lista : [];
             tbody.innerHTML = '';
-            
-            if (lista.length === 0) { aviso.style.display = 'block'; return; }
+
+            if (listaHistorialVisibleActual.length === 0) {
+                aviso.style.display = 'block';
+                actualizarBarraLoteHistorial();
+                return;
+            }
             aviso.style.display = 'none';
 
-            lista.forEach((item) => {
+            listaHistorialVisibleActual.forEach((item) => {
                 const origIndex = datosTablaGlobal.indexOf(item);
+                const rid = String(item.id || item.reporteId || '');
+                const isSelected = modoAdmin && rid && seleccionHistorialIds.has(rid);
                 let botones = '<span class="text-muted small">-</span>';
-                
+
                 if (item.url && item.url.includes('http')) {
                     const btnVer = `<button class="btn btn-action btn-pdf" onclick="verPDF('${item.url}')" title="Ver Reporte"><i class="fas fa-eye"></i></button>`;
                     const btnShare = `<button class="btn btn-action btn-share" onclick="compartirPDF('${item.url}', '${(item.supervisor||'').replace(/'/g,'')}', '${item.fecha}')" title="Compartir"><i class="fas fa-share-alt"></i></button>`;
                     const btnDownload = `<button class="btn btn-action btn-download" onclick="descargarPDF('${item.url}')" title="Descargar"><i class="fas fa-download"></i></button>`;
-                    const btnDelete = modoAdmin 
-                        ? `<button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>` 
+                    const btnDelete = modoAdmin
+                        ? `<button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>`
                         : '';
-                    
+
                     botones = `<div class="d-flex justify-content-center">${btnVer}${btnShare}${btnDownload}${btnDelete}</div>`;
                 } else {
                     if (modoAdmin) {
@@ -1232,8 +1348,17 @@
                     }
                 }
 
+                const tdSelect = modoAdmin
+                    ? `<td class="text-center col-select-admin">
+                        <input type="checkbox" class="form-check-input chk-historial-item" data-rid="${escapeHtml(rid)}" ${isSelected ? 'checked' : ''} onchange="toggleSeleccionHistorialItem('${escapeHtml(rid).replace(/'/g, "\\'")}', this.checked)" aria-label="Seleccionar reporte">
+                    </td>`
+                    : '';
+
                 const tr = document.createElement('tr');
+                if (rid) tr.setAttribute('data-rid', rid);
+                if (isSelected) tr.classList.add('row-selected-batch');
                 tr.innerHTML = `
+                    ${tdSelect}
                     <td class="fw-bold num-tabular">${escapeHtml(item.fecha)}</td>
                     <td><span class="badge badge-supervisor">${escapeHtml(supervisor)}</span></td>
                     <td>${ubicacionCompuesta}</td>
@@ -1244,6 +1369,8 @@
                 `;
                 tbody.appendChild(tr);
             });
+
+            actualizarBarraLoteHistorial();
         }
 
         // =========================================================
@@ -1307,8 +1434,145 @@
         }
 
         // =========================================================
-        // PAPELERA GENERAL EN TIEMPO REAL (SOLO ADMINISTRADOR)
+        // PAPELERA GENERAL REDISEÑADA + ACCIONES EN LOTE (SOLO ADMIN)
         // =========================================================
+        let seleccionPapeleraIds = new Set();
+        let listaPapeleraVisibleActual = [];
+
+        function actualizarBarraLotePapelera() {
+            const bar = document.getElementById('papeleraBatchBar');
+            const countEl = document.getElementById('papeleraBatchCount');
+            const chkTodos = document.getElementById('chkPapeleraTodos');
+
+            const visiblesIds = listaPapeleraVisibleActual
+                .map(it => String(it.id || it.reporteId || ''))
+                .filter(Boolean);
+            const setVis = new Set(visiblesIds);
+            seleccionPapeleraIds.forEach(id => { if (!setVis.has(id)) seleccionPapeleraIds.delete(id); });
+
+            const selCount = seleccionPapeleraIds.size;
+            if (countEl) countEl.textContent = String(selCount);
+            if (bar) bar.style.display = selCount > 0 ? 'flex' : 'none';
+            if (chkTodos) {
+                chkTodos.checked = visiblesIds.length > 0 && selCount === visiblesIds.length;
+                chkTodos.indeterminate = selCount > 0 && selCount < visiblesIds.length;
+            }
+        }
+
+        function toggleSeleccionPapeleraItem(rid, checked) {
+            if (!modoAdmin || !rid) return;
+            if (checked) seleccionPapeleraIds.add(rid);
+            else seleccionPapeleraIds.delete(rid);
+            const tr = document.querySelector(`#papeleraCuerpo tr[data-rid="${CSS.escape(rid)}"]`);
+            if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            actualizarBarraLotePapelera();
+        }
+
+        function toggleSeleccionTodosPapelera(checked) {
+            if (!modoAdmin) return;
+            listaPapeleraVisibleActual.forEach(it => {
+                const rid = String(it.id || it.reporteId || '');
+                if (!rid) return;
+                if (checked) seleccionPapeleraIds.add(rid);
+                else seleccionPapeleraIds.delete(rid);
+            });
+            document.querySelectorAll('#papeleraCuerpo .chk-papelera-item').forEach(chk => {
+                chk.checked = !!checked;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            });
+            actualizarBarraLotePapelera();
+        }
+
+        function limpiarSeleccionPapelera() {
+            seleccionPapeleraIds.clear();
+            document.querySelectorAll('#papeleraCuerpo .chk-papelera-item').forEach(chk => {
+                chk.checked = false;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.remove('row-selected-batch');
+            });
+            actualizarBarraLotePapelera();
+        }
+
+        async function restaurarSeleccionadosPapelera() {
+            if (!modoAdmin || !seleccionPapeleraIds.size) return;
+            const ids = Array.from(seleccionPapeleraIds);
+            const result = await swalConInput({
+                title: `¿Restaurar ${ids.length} reporte${ids.length === 1 ? '' : 's'}?`,
+                html: `<p class="mb-0">Se restaurarán <strong>${ids.length}</strong> reporte(s) al historial activo de sus proyectos correspondientes.</p>`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: `Sí, restaurar (${ids.length})`,
+                confirmButtonColor: '#16a34a',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.restaurarReportesDePapeleraLote(ids);
+                const idSet = new Set(ids);
+                datosPapeleraGlobal = datosPapeleraGlobal.filter(x => !idSet.has(String(x.id || x.reporteId || '')));
+                seleccionPapeleraIds.clear();
+                hideLoading();
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} reporte(s) restaurados`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron restaurar los reportes seleccionados.', 'error');
+            }
+        }
+
+        async function eliminarSeleccionadosPapelera() {
+            if (!modoAdmin || !seleccionPapeleraIds.size) return;
+            const ids = Array.from(seleccionPapeleraIds);
+            const result = await swalConInput({
+                title: `Eliminar ${ids.length} reporte${ids.length === 1 ? '' : 's'} DEFINITIVAMENTE`,
+                html: `
+                    <div class="text-start">
+                        <p>Se borrarán permanentemente <strong>${ids.length}</strong> reporte(s) seleccionados de la papelera.</p>
+                        <div class="alert alert-danger small mt-2 mb-0">
+                            <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
+                        </div>
+                    </div>
+                `,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: `Sí, borrar (${ids.length})`,
+                confirmButtonColor: '#dc2626',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.eliminarReportesDefinitivoLote(ids);
+                const idSet = new Set(ids);
+                datosPapeleraGlobal = datosPapeleraGlobal.filter(x => !idSet.has(String(x.id || x.reporteId || '')));
+                seleccionPapeleraIds.clear();
+                hideLoading();
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} reporte(s) eliminados definitivamente`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron eliminar los reportes seleccionados.', 'error');
+            }
+        }
+
         async function abrirPapelera() {
             if (!modoAdmin) {
                 Swal.fire('Acceso restringido', 'Solo el Modo Administrador puede acceder a la papelera.', 'warning');
@@ -1316,6 +1580,9 @@
             }
 
             proyectoPapeleraActual = 'TODOS';
+            seleccionPapeleraIds.clear();
+            const inpBus = document.getElementById('papeleraBuscar');
+            if (inpBus) inpBus.value = '';
 
             showLoading();
             try {
@@ -1342,10 +1609,21 @@
 
         function filtrarPapeleraLocal() {
             const selProy = document.getElementById('papeleraFiltroProyecto');
+            const inpBus = document.getElementById('papeleraBuscar');
             const filtro = selProy ? selProy.value : 'TODOS';
-            const lista = filtro === 'TODOS'
+            const q = String(inpBus ? inpBus.value : '').trim().toLowerCase();
+
+            let lista = filtro === 'TODOS'
                 ? datosPapeleraGlobal
                 : datosPapeleraGlobal.filter(it => it.proyecto === filtro);
+
+            if (q) {
+                lista = lista.filter(it => {
+                    const blob = `${it.fechaReporte || ''} ${it.proyecto || ''} ${it.supervisor || ''} ${it.ubicacion || ''} ${it.subUbicacion || ''} ${it.eliminadoPor || ''}`.toLowerCase();
+                    return blob.includes(q);
+                });
+            }
+
             const lbl = document.getElementById('papeleraProyectoNombre');
             if (lbl) {
                 lbl.textContent = filtro === 'TODOS'
@@ -1358,40 +1636,56 @@
         function renderizarPapelera(items) {
             const tbody = document.getElementById('papeleraCuerpo');
             const vacia = document.getElementById('papeleraVacia');
+            listaPapeleraVisibleActual = Array.isArray(items) ? items : [];
             tbody.innerHTML = '';
 
-            if (!items || items.length === 0) {
+            if (!listaPapeleraVisibleActual.length) {
                 vacia.style.display = 'block';
+                actualizarBarraLotePapelera();
                 return;
             }
             vacia.style.display = 'none';
 
-            items.forEach((it) => {
+            listaPapeleraVisibleActual.forEach((it) => {
                 const origIdx = datosPapeleraGlobal.indexOf(it);
-                const ubic = it.ubicacion || '-';
-                const sub = it.subUbicacion || '-';
-                const fechaElim = it.fechaEliminacion || '-';
-                const horaElim = it.horaEliminacion ? ' ' + it.horaEliminacion : '';
-                const proyBadge = it.proyecto
-                    ? `<span class="badge badge-proyecto">${escapeHtml(it.proyecto)}</span>`
+                const rid = String(it.id || it.reporteId || '');
+                const isSelected = rid && seleccionPapeleraIds.has(rid);
+                const proyBadge = it.proyecto ? `<span class="badge badge-proyecto me-1 mb-1">${escapeHtml(it.proyecto)}</span>` : '';
+                const ubicBadge = it.ubicacion ? `<span class="badge badge-ubicacion me-1 mb-1">${escapeHtml(it.ubicacion)}</span>` : '';
+                const subBadge = it.subUbicacion ? `<span class="badge badge-sub mb-1">${escapeHtml(it.subUbicacion)}</span>` : '';
+                const destinoHtml = (proyBadge || ubicBadge || subBadge)
+                    ? `<div class="d-flex flex-wrap align-items-center">${proyBadge}${ubicBadge}${subBadge}</div>`
                     : '<span class="text-muted small">-</span>';
 
+                const fechaElim = it.fechaEliminacion || '-';
+                const horaElim = it.horaEliminacion ? ` ${it.horaEliminacion}` : '';
+                const porElim = it.eliminadoPor ? `<div class="small text-muted" style="font-size:0.74rem;">Por ${escapeHtml(it.eliminadoPor)}</div>` : '';
+
                 const tr = document.createElement('tr');
+                if (rid) tr.setAttribute('data-rid', rid);
+                if (isSelected) tr.classList.add('row-selected-batch');
                 tr.innerHTML = `
-                    <td class="fw-bold">${escapeHtml(it.fechaReporte || '-')}</td>
-                    <td>${proyBadge}</td>
-                    <td>${escapeHtml(it.supervisor || '-')}</td>
-                    <td>${ubic !== '-' ? `<span class="badge badge-ubicacion">${escapeHtml(ubic)}</span>` : '-'}</td>
-                    <td>${sub !== '-' ? `<span class="badge badge-sub">${escapeHtml(sub)}</span>` : '-'}</td>
-                    <td class="small text-muted">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</td>
                     <td class="text-center">
-                        ${it.url ? `<button class="btn btn-action btn-pdf" onclick="verPDF('${escapeHtml(it.url)}')" title="Ver PDF"><i class="fas fa-eye"></i></button>` : ''}
-                        <button class="btn btn-action btn-restore" onclick="confirmarRestaurar(${origIdx})" title="Restaurar"><i class="fas fa-undo"></i></button>
-                        <button class="btn btn-action btn-delete" onclick="confirmarEliminarDefinitivo(${origIdx})" title="Borrar definitivamente"><i class="fas fa-trash-alt"></i></button>
+                        <input type="checkbox" class="form-check-input chk-papelera-item" data-rid="${escapeHtml(rid)}" ${isSelected ? 'checked' : ''} onchange="toggleSeleccionPapeleraItem('${escapeHtml(rid).replace(/'/g, "\\'")}', this.checked)" aria-label="Seleccionar reporte eliminado">
+                    </td>
+                    <td class="fw-bold num-tabular">${escapeHtml(it.fechaReporte || '-')}</td>
+                    <td>${destinoHtml}</td>
+                    <td><span class="badge badge-supervisor">${escapeHtml(it.supervisor || '-')}</span></td>
+                    <td>
+                        <div class="small num-tabular">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</div>
+                        ${porElim}
+                    </td>
+                    <td class="text-center">
+                        <div class="d-flex justify-content-center">
+                            ${it.url ? `<button class="btn btn-action btn-pdf" onclick="verPDF('${escapeHtml(it.url)}')" title="Ver PDF"><i class="fas fa-eye"></i></button>` : ''}
+                            <button class="btn btn-action btn-restore" onclick="confirmarRestaurar(${origIdx})" title="Restaurar"><i class="fas fa-undo"></i></button>
+                            <button class="btn btn-action btn-delete" onclick="confirmarEliminarDefinitivo(${origIdx})" title="Borrar definitivamente"><i class="fas fa-trash-alt"></i></button>
+                        </div>
                     </td>
                 `;
                 tbody.appendChild(tr);
             });
+            actualizarBarraLotePapelera();
         }
 
         async function confirmarRestaurar(index) {
@@ -2549,26 +2843,112 @@
         // COMPARTIR EVIDENCIA DE HALLAZGO COMO ARCHIVO DE IMAGEN
         // =========================================================
 
+        function extraerDriveFileIdFoto(url) {
+            const s = String(url || '').trim();
+            if (!s) return '';
+            const m = s.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/)
+                || s.match(/\/d\/([a-zA-Z0-9_-]{10,})/)
+                || s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+            return m ? m[1] : '';
+        }
+
+        function cargarImagenUrlComoDataUrl(url) {
+            return new Promise((resolve) => {
+                if (!url) { resolve(''); return; }
+                if (url.startsWith('data:image/')) { resolve(url); return; }
+                const fileId = extraerDriveFileIdFoto(url);
+                const candidatos = fileId
+                    ? [
+                        `https://lh3.googleusercontent.com/d/${fileId}=w1200`,
+                        `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`,
+                        `https://lh3.googleusercontent.com/d/${fileId}=s1200`
+                    ]
+                    : [url];
+
+                let idx = 0;
+                const intentar = () => {
+                    if (idx >= candidatos.length) { resolve(''); return; }
+                    const srcActual = candidatos[idx++];
+                    const img = new Image();
+                    img.crossOrigin = 'anonymous';
+                    img.referrerPolicy = 'no-referrer';
+                    const timer = setTimeout(() => {
+                        img.onload = null;
+                        img.onerror = null;
+                        intentar();
+                    }, 9000);
+                    img.onload = () => {
+                        clearTimeout(timer);
+                        try {
+                            const maxDim = 1200;
+                            let w = img.naturalWidth || img.width;
+                            let h = img.naturalHeight || img.height;
+                            if (!w || !h) { intentar(); return; }
+                            if (w > maxDim || h > maxDim) {
+                                const ratio = Math.min(maxDim / w, maxDim / h);
+                                w = Math.round(w * ratio);
+                                h = Math.round(h * ratio);
+                            }
+                            const canvas = document.createElement('canvas');
+                            canvas.width = w;
+                            canvas.height = h;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, w, h);
+                            const out = canvas.toDataURL('image/jpeg', 0.85);
+                            canvas.width = 0;
+                            canvas.height = 0;
+                            resolve(out);
+                        } catch (e) {
+                            intentar();
+                        }
+                    };
+                    img.onerror = () => {
+                        clearTimeout(timer);
+                        intentar();
+                    };
+                    img.src = srcActual;
+                };
+                intentar();
+            });
+        }
+
         async function obtenerFotosHallazgoBase64(proyecto, urls) {
-            const limpias = (urls || []).filter(Boolean);
+            const limpias = Array.from(new Set((urls || []).filter(Boolean)));
             if (!limpias.length) return {};
-            try {
-                const respImg = await fetch(URL_SCRIPT_GOOGLE, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'obtenerFotosBase64',
-                        proyecto: proyecto,
-                        ...getAuthPayload(),
-                        urls: limpias
-                    })
-                }).then(r => r.json());
-                if (respImg.status === 'success' && respImg.data && respImg.data.base64Map) {
-                    return respImg.data.base64Map;
+            const resultado = {};
+
+            // 1. Carga directa CORS desde el navegador (rápida y sin depender de token de Apps Script)
+            const directResults = await Promise.all(
+                limpias.map(async (u) => ({ url: u, dataUrl: await cargarImagenUrlComoDataUrl(u) }))
+            );
+            const faltantes = [];
+            directResults.forEach(({ url, dataUrl }) => {
+                if (dataUrl) resultado[url] = dataUrl;
+                else faltantes.push(url);
+            });
+
+            // 2. Respaldo vía Apps Script solo para URLs que no permitieron CORS directo
+            if (faltantes.length > 0 && typeof URL_SCRIPT_GOOGLE === 'string' && URL_SCRIPT_GOOGLE) {
+                try {
+                    const respImg = await fetch(URL_SCRIPT_GOOGLE, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            action: 'obtenerFotosBase64',
+                            proyecto: proyecto,
+                            ...getAuthPayload(),
+                            urls: faltantes
+                        })
+                    }).then(r => r.json());
+                    if (respImg.status === 'success' && respImg.data && respImg.data.base64Map) {
+                        Object.entries(respImg.data.base64Map).forEach(([k, v]) => {
+                            if (v && !resultado[k]) resultado[k] = v;
+                        });
+                    }
+                } catch (errImg) {
+                    console.warn('No se pudieron descargar fotos de Drive vía respaldo:', errImg);
                 }
-            } catch (errImg) {
-                console.warn('No se pudieron descargar fotos de Drive:', errImg);
             }
-            return {};
+            return resultado;
         }
 
         function cargarImagenCanvas(src) {
@@ -2903,23 +3283,57 @@
                 });
                 y = doc.lastAutoTable.finalY + 14;
 
-                // Descripción del hallazgo
+                // Descripción del hallazgo + Observación detallada
+                doc.setTextColor(15, 23, 42);
                 doc.setFont('helvetica', 'bold');
                 doc.setFontSize(10.5);
                 doc.text('Descripción del Hallazgo:', margin, y);
                 y += 14;
                 doc.setFont('helvetica', 'normal');
                 doc.setFontSize(10);
-                const descLines = doc.splitTextToSize(`${h.hallazgo || '—'}${h.observacion ? '\nObservación: ' + h.observacion : ''}`, contentW);
+                const hallazgoTexto = String(h.hallazgo || '—').trim();
+                const descLines = doc.splitTextToSize(hallazgoTexto, contentW);
                 doc.text(descLines, margin, y);
-                y += descLines.length * 13 + 14;
+                y += descLines.length * 13 + 10;
 
-                // Comparativo visual Antes vs. Después
+                const obsTexto = String(h.observacion || h.observaciones || h.comentario || '').trim();
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(9.5);
+                const obsLines = doc.splitTextToSize(obsTexto || 'Sin observación adicional registrada.', contentW - 20);
+                const obsBoxH = 22 + obsLines.length * 12.5 + 8;
+                doc.setFillColor(248, 250, 252);
+                doc.setDrawColor(203, 213, 225);
+                doc.roundedRect(margin, y, contentW, obsBoxH, 4, 4, 'FD');
+                doc.setTextColor(71, 85, 105);
+                doc.text('Observación:', margin + 10, y + 14);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(9.5);
+                doc.setTextColor(30, 41, 59);
+                doc.text(obsLines, margin + 10, y + 28);
+                y += obsBoxH + 14;
+
+                // Comparativo visual Antes vs. Después (con proporción preservada)
+                const fotoAntesB64 = h.fotoAntesUrl ? (base64Map[h.fotoAntesUrl] || '') : '';
+                const fotoDespuesB64 = h.fotoDespuesUrl ? (base64Map[h.fotoDespuesUrl] || '') : '';
+                const obtenerDimImg = async (src) => {
+                    if (!src) return null;
+                    try {
+                        const im = await cargarImagenCanvas(src);
+                        return { w: im.naturalWidth || im.width || 1, h: im.naturalHeight || im.height || 1 };
+                    } catch (e) { return null; }
+                };
+                const [dimAntes, dimDespues] = await Promise.all([
+                    obtenerDimImg(fotoAntesB64),
+                    obtenerDimImg(fotoDespuesB64)
+                ]);
+
+                const pageH = doc.internal.pageSize.height;
                 const colGap = 16;
                 const colW = (contentW - colGap) / 2;
-                const imgBoxH = 215;
+                const maxAvailForEvidence = Math.max(150, Math.min(215, pageH - y - 125));
+                const imgBoxH = maxAvailForEvidence;
 
-                const drawEvidencePanel = (x, label, colorRgb, base64Src) => {
+                const drawEvidencePanel = (x, label, colorRgb, base64Src, dims) => {
                     doc.setDrawColor(203, 213, 225);
                     doc.setFillColor(248, 250, 252);
                     doc.roundedRect(x, y, colW, imgBoxH + 26, 5, 5, 'FD');
@@ -2934,26 +3348,36 @@
                     if (base64Src) {
                         try {
                             const fmt = base64Src.includes('image/png') ? 'PNG' : 'JPEG';
-                            doc.addImage(base64Src, fmt, x + 8, y + 32, colW - 16, imgBoxH - 12, undefined, 'FAST');
+                            const boxX = x + 8;
+                            const boxY = y + 32;
+                            const availW = colW - 16;
+                            const availH = imgBoxH - 12;
+                            let drawW = availW;
+                            let drawH = availH;
+                            if (dims && dims.w > 0 && dims.h > 0) {
+                                const scale = Math.min(availW / dims.w, availH / dims.h);
+                                drawW = dims.w * scale;
+                                drawH = dims.h * scale;
+                            }
+                            const drawX = boxX + (availW - drawW) / 2;
+                            const drawY = boxY + (availH - drawH) / 2;
+                            doc.addImage(base64Src, fmt, drawX, drawY, drawW, drawH, undefined, 'FAST');
                         } catch (e) {
                             doc.setTextColor(100, 116, 139);
                             doc.setFont('helvetica', 'normal');
-                            doc.text('No se pudo incrustar la imagen', x + colW / 2, y + 130, { align: 'center' });
+                            doc.text('No se pudo incrustar la imagen', x + colW / 2, y + 32 + imgBoxH / 2, { align: 'center' });
                         }
                     } else {
                         doc.setTextColor(100, 116, 139);
                         doc.setFont('helvetica', 'normal');
                         doc.setFontSize(9.5);
-                        doc.text('Sin fotografía registrada', x + colW / 2, y + 130, { align: 'center' });
+                        doc.text('Sin fotografía registrada', x + colW / 2, y + 32 + imgBoxH / 2, { align: 'center' });
                     }
                 };
 
-                const fotoAntesB64 = h.fotoAntesUrl ? (base64Map[h.fotoAntesUrl] || '') : '';
-                const fotoDespuesB64 = h.fotoDespuesUrl ? (base64Map[h.fotoDespuesUrl] || '') : '';
-
-                drawEvidencePanel(margin, 'EVIDENCIA ANTES', [220, 38, 38], fotoAntesB64);
-                drawEvidencePanel(margin + colW + colGap, 'EVIDENCIA DESPUÉS (CIERRE)', [22, 163, 74], fotoDespuesB64);
-                y += imgBoxH + 44;
+                drawEvidencePanel(margin, 'EVIDENCIA ANTES', [220, 38, 38], fotoAntesB64, dimAntes);
+                drawEvidencePanel(margin + colW + colGap, 'EVIDENCIA DESPUÉS (CIERRE)', [22, 163, 74], fotoDespuesB64, dimDespues);
+                y += imgBoxH + 42;
 
                 // Acción correctiva
                 doc.setTextColor(15, 23, 42);
@@ -2967,7 +3391,6 @@
                 doc.text(accLines, margin, y);
 
                 // Pie de página
-                const pageH = doc.internal.pageSize.height;
                 doc.setDrawColor(226, 232, 240);
                 doc.line(margin, pageH - 36, pageW - margin, pageH - 36);
                 doc.setFontSize(8.5);

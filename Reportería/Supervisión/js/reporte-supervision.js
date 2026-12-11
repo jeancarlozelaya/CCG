@@ -2292,85 +2292,6 @@ document.addEventListener('DOMContentLoaded', async function() {
     $('#btn-delete-pendientes-sel').on('click', () => eliminarRegistrosSeleccionados('check-pendiente'));
     $('#btn-delete-sincronizados-sel').on('click', () => eliminarRegistrosSeleccionados('check-sincronizado'));
 
-    $(document).on('click', '.btn-resync-nube', async function() {
-        const id = parseInt($(this).data('id'), 10);
-        if (!id || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.guardarReporteYHallazgos !== 'function') return;
-        const $btn = $(this);
-        const origHtml = $btn.html();
-        $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
-        try {
-            const todos = await obtenerPendientes();
-            const reporte = todos.find(r => r.id === id);
-            if (!reporte) return;
-            const rawF = String(reporte.fecha || '').trim();
-            let fechaIsoFb = '';
-            const mDm = rawF.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-            if (mDm) fechaIsoFb = `${mDm[3]}-${mDm[2].padStart(2, '0')}-${mDm[1].padStart(2, '0')}`;
-            else if (/^\d{4}-\d{2}-\d{2}/.test(rawF)) fechaIsoFb = rawF.slice(0, 10);
-            else {
-                const hoyNow = new Date();
-                fechaIsoFb = `${hoyNow.getFullYear()}-${String(hoyNow.getMonth() + 1).padStart(2, '0')}-${String(hoyNow.getDate()).padStart(2, '0')}`;
-            }
-            const payloadGuardar = {
-                reporte: {
-                    reporteId: reporte.reporteId || '',
-                    supervisor: reporte.supervisor || '',
-                    proyecto: reporte.proyecto,
-                    ubicacion: reporte.ubicacion || '',
-                    subUbicacion: reporte.subUbicacion || '',
-                    fecha: reporte.fecha,
-                    fechaIso: fechaIsoFb,
-                    hora: reporte.hora || '',
-                    horaInicio: reporte.horaInicio || '',
-                    duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
-                    gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
-                    gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
-                    gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
-                    gpsCapturadoEn: reporte.gpsCapturadoEn || '',
-                    gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
-                    gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
-                    gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
-                    gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
-                    puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
-                    url: reporte.pdfUrl || '',
-                    seleccionMultiple: reporte.resumenExtra || ''
-                },
-                hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
-                programacionId: reporte.programacionId || ''
-            };
-            let fbRes;
-            try {
-                fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
-            } catch (firstErr) {
-                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-                    await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
-                }
-                fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
-            }
-            if (fbRes && fbRes.reporteId && !reporte.reporteId) {
-                await marcarComoSincronizado(id, { reporteId: fbRes.reporteId });
-            }
-            Swal.fire({
-                icon: 'success',
-                title: fbRes && fbRes.alreadyExisted ? 'Ya estaba en Revisión' : 'Sincronizado en Revisión',
-                text: fbRes && fbRes.alreadyExisted
-                    ? 'Este reporte ya se encontraba registrado en Revisión de Supervisiones.'
-                    : 'El reporte ya aparece en Revisión de Supervisiones.',
-                timer: 2000,
-                showConfirmButton: false
-            });
-        } catch (err) {
-            console.error('Error re-sincronizando reporte del historial:', err);
-            Swal.fire({
-                icon: 'error',
-                title: 'No se pudo sincronizar',
-                text: 'Verifica tu conexión o vuelve a iniciar sesión e intenta de nuevo.'
-            });
-        } finally {
-            $btn.prop('disabled', false).html(origHtml);
-        }
-    });
-
     $(document).on('click', '.btn-delete-registro', function() {
         const id = parseInt($(this).data('id'));
         Swal.fire({
@@ -3504,7 +3425,6 @@ async function renderizarModalPendientes() {
                     </div>
                     <div class="status-wrapper ms-auto" style="display:none;"></div>
                     <div class="action-buttons ms-auto d-flex gap-1">
-                        <button class="btn btn-sm btn-outline-info btn-resync-nube" data-id="${reporte.id}" title="Sincronizar en Revisión de Supervisiones"><i class="fas fa-cloud-arrow-up"></i></button>
                         <button class="btn btn-sm btn-outline-primary btn-ver-pdf" data-id="${reporte.id}" title="Ver PDF"><i class="fas fa-eye"></i></button>
                         <button class="btn btn-sm btn-outline-success btn-share-pdf" data-id="${reporte.id}" title="Compartir"><i class="fas fa-share-alt"></i></button>
                         <button class="btn btn-sm btn-outline-danger btn-delete-registro" data-id="${reporte.id}" title="Eliminar Historial"><i class="fas fa-trash"></i></button>

@@ -3581,17 +3581,28 @@
             if (mapaLeaflet || typeof L === 'undefined') return;
             const el = document.getElementById('mapaSupervisionesCanvas');
             if (!el) return;
-            // Centro inicial en Honduras (Tegucigalpa / San Pedro Sula)
+            // Centro inicial en Honduras
             mapaLeaflet = L.map(el, {
-                center: [14.8, -87.4],
+                center: [14.514168, -87.652372],
                 zoom: 7,
                 zoomControl: true,
                 scrollWheelZoom: true
             });
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                maxZoom: 19,
-                attribution: '&copy; OpenStreetMap'
-            }).addTo(mapaLeaflet);
+            const capaGeoapify = L.tileLayer('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=8583cb8c813242e8b1c1832272d20839', {
+                maxZoom: 20,
+                attribution: 'Powered by Geoapify | &copy; OpenStreetMap contributors'
+            });
+            let fallbackActivado = false;
+            capaGeoapify.on('tileerror', function () {
+                if (fallbackActivado || !mapaLeaflet) return;
+                fallbackActivado = true;
+                try { mapaLeaflet.removeLayer(capaGeoapify); } catch (e) {}
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    maxZoom: 19,
+                    attribution: '&copy; OpenStreetMap contributors'
+                }).addTo(mapaLeaflet);
+            });
+            capaGeoapify.addTo(mapaLeaflet);
             mapaMarkersLayer = L.layerGroup().addTo(mapaLeaflet);
         }
 

@@ -753,6 +753,7 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     }
 
     detenerSuscripcionesAgenda();
+    const myAgendaSeq = ++solicitudAgendaSeq;
     anioSuscrito = anioSolicitado;
     uidSuscrito = sesionActual.uid;
     primerSnapshotRecibido = false;
@@ -775,6 +776,7 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     }
 
     const onErr = (err) => {
+        if (myAgendaSeq !== solicitudAgendaSeq) return;
         hideLoading();
         marcarRefrescoAgenda(false);
         console.error('Error en suscripción Firestore:', err);
@@ -782,10 +784,11 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     };
 
     try {
-        unsubProgramaciones = await window.SUPERVISION_FB.suscribirProgramaciones(
+        const uProg = await window.SUPERVISION_FB.suscribirProgramaciones(
             anioSolicitado,
             sesionActual,
             (lista) => {
+                if (myAgendaSeq !== solicitudAgendaSeq) return;
                 rawProgramacionesAnio = lista;
                 if (!primerSnapshotRecibido) {
                     primerSnapshotRecibido = true;
@@ -797,30 +800,48 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
             },
             onErr
         );
+        if (myAgendaSeq !== solicitudAgendaSeq) {
+            try { uProg(); } catch (e) {}
+            return;
+        }
+        unsubProgramaciones = uProg;
 
-        unsubReportes = await window.SUPERVISION_FB.suscribirReportes(
+        const uRep = await window.SUPERVISION_FB.suscribirReportes(
             anioSolicitado,
             sesionActual,
             (lista) => {
+                if (myAgendaSeq !== solicitudAgendaSeq) return;
                 rawReportesAnio = lista;
                 guardarProgSnapshotCache(sesionActual.uid, anioSolicitado);
                 reconstruirVistaDesdeSnapshots();
             },
             (err) => console.warn('Error suscribirReportes:', err)
         );
+        if (myAgendaSeq !== solicitudAgendaSeq) {
+            try { uRep(); } catch (e) {}
+            return;
+        }
+        unsubReportes = uRep;
 
-        unsubHallazgos = await window.SUPERVISION_FB.suscribirHallazgos(
+        const uHal = await window.SUPERVISION_FB.suscribirHallazgos(
             sesionActual,
             (lista) => {
+                if (myAgendaSeq !== solicitudAgendaSeq) return;
                 rawHallazgosTodos = lista;
                 guardarProgSnapshotCache(sesionActual.uid, anioSolicitado);
                 reconstruirVistaDesdeSnapshots();
             },
             (err) => console.warn('Error suscribirHallazgos:', err)
         );
+        if (myAgendaSeq !== solicitudAgendaSeq) {
+            try { uHal(); } catch (e) {}
+            return;
+        }
+        unsubHallazgos = uHal;
 
         if (forzarRefresco) {
             setTimeout(() => {
+                if (myAgendaSeq !== solicitudAgendaSeq) return;
                 marcarRefrescoAgenda(false);
                 Swal.fire({
                     icon: 'success',
@@ -830,6 +851,7 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
             }, 350);
         }
     } catch (e) {
+        if (myAgendaSeq !== solicitudAgendaSeq) return;
         hideLoading();
         marcarRefrescoAgenda(false);
         console.error(e);
@@ -2075,8 +2097,6 @@ function iniciarSupervisionProgramada(id) {
 // ARRANQUE
 // =========================================================
 
-window.addEventListener('beforeunload', detenerSuscripcionesAgenda);
-
 window.addEventListener('DOMContentLoaded', async () => {
     modalProgramacion = new bootstrap.Modal(document.getElementById('modalProgramacion'));
     inicializarCatalogosYFiltros();
@@ -2131,8 +2151,8 @@ window.addEventListener('DOMContentLoaded', async () => {
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
-                        reconstruirAgendaDesdeSnapshots();
-                    });
+                        reconstruirVistaDesdeSnapshots();
+                    }).catch(() => {});
                 }
             }).catch(() => {});
         }
@@ -2146,8 +2166,8 @@ window.addEventListener('DOMContentLoaded', async () => {
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
-                        reconstruirAgendaDesdeSnapshots();
-                    });
+                        reconstruirVistaDesdeSnapshots();
+                    }).catch(() => {});
                 }
             }
         }

@@ -138,6 +138,7 @@ window.SUPERVISION_FB = (function () {
                 signOut: authMod.signOut,
                 onAuthStateChanged: authMod.onAuthStateChanged,
                 getFirestore: fsMod.getFirestore,
+                initializeFirestore: fsMod.initializeFirestore,
                 collection: fsMod.collection,
                 doc: fsMod.doc,
                 getDoc: fsMod.getDoc,
@@ -155,14 +156,18 @@ window.SUPERVISION_FB = (function () {
             };
 
             app = sdk.getApps().length ? sdk.getApp() : sdk.initializeApp(fbConfig);
-            db = sdk.getFirestore(app, fbConfig.firestoreDatabaseId);
+            try {
+                db = sdk.initializeFirestore(
+                    app,
+                    { experimentalAutoDetectLongPolling: true },
+                    fbConfig.firestoreDatabaseId
+                );
+            } catch (fsInitErr) {
+                db = sdk.getFirestore(app, fbConfig.firestoreDatabaseId);
+            }
             auth = sdk.getAuth(app);
             googleProvider = new sdk.GoogleAuthProvider();
             googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-            if (typeof window !== 'undefined') {
-                testConnection();
-            }
 
             sdk.onAuthStateChanged(auth, (user) => {
                 if (!authReadyResolved) {
@@ -228,15 +233,17 @@ window.SUPERVISION_FB = (function () {
         try {
             const ref = sdk.doc(db, 'sup_usuarios', uid, 'private', 'info');
             const snap = await sdk.getDoc(ref);
-            const payload = {
-                uid: uid,
-                email: truncar(email, 160),
-                updatedAt: sdk.serverTimestamp()
-            };
+            const emailLimpio = truncar(email, 160);
             if (snap.exists()) {
-                await sdk.updateDoc(ref, { email: payload.email, updatedAt: payload.updatedAt });
+                // Evitar escrituras redundantes en cada recarga si el correo no ha cambiado
+                if (String(snap.data()?.email || '').trim() === emailLimpio) return;
+                await sdk.updateDoc(ref, { email: emailLimpio, updatedAt: sdk.serverTimestamp() });
             } else {
-                await sdk.setDoc(ref, payload);
+                await sdk.setDoc(ref, {
+                    uid: uid,
+                    email: emailLimpio,
+                    updatedAt: sdk.serverTimestamp()
+                });
             }
         } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, path);
@@ -371,7 +378,9 @@ window.SUPERVISION_FB = (function () {
             throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
         }
         const ses = await registrarPerfilSupervisor(user, acceso.nombre);
-        await vincularUidEnAcceso(emailLimpio, user.uid);
+        if (String(acceso.linkedUid || '') !== String(user.uid || '')) {
+            await vincularUidEnAcceso(emailLimpio, user.uid);
+        }
         return ses;
     }
 
@@ -1152,9 +1161,9 @@ window.SUPERVISION_FB = (function () {
         return suscribirConUnionSupervisor({
             path,
             sesion,
-            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500)),
-            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(300)),
-            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(300)) : null,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(5000)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2000)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2000)) : null,
             mapSnap: (docs) => docs.map(d => {
                 const x = d.data();
                 const horaIni = x.horaProgramada || '08:00';
@@ -1339,9 +1348,9 @@ window.SUPERVISION_FB = (function () {
         return suscribirConUnionSupervisor({
             path,
             sesion,
-            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(500)),
-            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400)),
-            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(400)) : null,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(5000)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2500)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2500)) : null,
             mapSnap: (docs) => docs
                 .map(d => ({ id: d.id, ...d.data() }))
                 .filter(r => r.eliminado !== true && (!anio || Number(r.anio) === Number(anio))),
@@ -1359,9 +1368,9 @@ window.SUPERVISION_FB = (function () {
         return suscribirConUnionSupervisor({
             path,
             sesion,
-            adminQuery: sdk.query(sdk.collection(db, path), sdk.limit(500)),
-            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(400)),
-            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(400)) : null,
+            adminQuery: sdk.query(sdk.collection(db, path), sdk.limit(3000)),
+            uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
+            nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
             mapSnap: (docs) => {
                 const lista = docs.map(d => {
                     const h = d.data();
@@ -1590,7 +1599,7 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = 'sup_reportes';
         try {
-            const q = sdk.query(sdk.collection(db, path), sdk.where('eliminado', '==', true), sdk.limit(200));
+            const q = sdk.query(sdk.collection(db, path), sdk.where('eliminado', '==', true), sdk.limit(500));
             const snap = await sdk.getDocs(q);
             const items = snap.docs.map(d => {
                 const r = d.data();
@@ -1729,44 +1738,63 @@ window.SUPERVISION_FB = (function () {
             totalHallazgos += hallazgos.length;
             totalProgramaciones += agenda.length;
 
-            // Supervisores (nunca re-agregar al administrador a la lista de supervisores)
-            sups.forEach(s => {
-                const limpio = truncar(s, 100);
-                if (limpio.length < 2) return;
-                const lower = limpio.toLowerCase();
-                if (lower === 'jeancarlo zelaya' || lower === 'administrador') return;
-                const id = slugId(limpio, 'sup');
-                opsMap.set(`sup_supervisores/${id}`, {
-                    col: 'sup_supervisores',
-                    id,
-                    data: {
-                        nombre: limpio,
-                        estado: 'Activo',
-                        linkedUid: uidPorSup[limpio.toLowerCase()] || '',
-                        createdAt: sdk.serverTimestamp(),
-                        updatedAt: sdk.serverTimestamp()
-                    }
-                });
-            });
+            // Nota: no re-crear supervisores históricos desde Sheets para no reactivar ex-supervisores dados de baja.
 
             // Reportes
+            const extraerDriveIdCorto = (urlStr) => {
+                const s = String(urlStr || '');
+                const m = s.match(/\/d\/([a-zA-Z0-9_-]{8,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{8,})/);
+                return m ? m[1].slice(0, 18) : '';
+            };
+
             reportes.forEach((r, idx) => {
                 let fechaIso = '';
-                if (/^\d{4}-\d{2}-\d{2}$/.test(String(r.fechaIso || ''))) {
-                    fechaIso = String(r.fechaIso);
+                const rawIso = String(r.fechaIso || '').trim();
+                if (/^\d{4}-\d{2}-\d{2}$/.test(rawIso)) {
+                    fechaIso = rawIso;
                 } else {
-                    const dm = String(r.fecha || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-                    if (dm) fechaIso = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
-                    else fechaIso = `${anioNum}-${String(mNum).padStart(2, '0')}-${String(Math.min(28, Math.max(1, parseInt(r.dia, 10) || 1))).padStart(2, '0')}`;
+                    const dm = String(r.fecha || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                    if (dm) {
+                        const y = Math.min(2100, Math.max(2020, parseInt(dm[3], 10) || anioNum));
+                        const mo = Math.min(12, Math.max(1, parseInt(dm[2], 10) || mNum));
+                        const d = Math.min(31, Math.max(1, parseInt(dm[1], 10) || 1));
+                        fechaIso = `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    } else {
+                        const d = Math.min(28, Math.max(1, parseInt(r.dia, 10) || 1));
+                        fechaIso = `${anioNum}-${String(mNum).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+                    }
                 }
                 const p = fechaIso.split('-');
+                const anioSafe = Math.min(2100, Math.max(2020, parseInt(p[0], 10) || anioNum));
+                const mesSafe = Math.min(12, Math.max(1, parseInt(p[1], 10) || mNum));
+                const diaSafe = Math.min(31, Math.max(1, parseInt(p[2], 10) || 1));
+                fechaIso = `${anioSafe}-${String(mesSafe).padStart(2, '0')}-${String(diaSafe).padStart(2, '0')}`;
+
                 const supNombre = ensureMin2(r.supervisor, 'Sin asignar', 100);
                 const proyNombre = ensureMin2(r.proyecto, 'Proyecto', 120);
-                const repId = truncar(
+                let repId = truncar(
                     r.reporteId || slugId(`${proyNombre}_${fechaIso}_${supNombre}_${mNum}_${idx}`, 'imp'),
-                    128
+                    120
                 ).replace(/[^a-zA-Z0-9_-]/g, '_');
-                const fechaDisplay = truncar(r.fecha || `${p[2]}/${p[1]}/${p[0]}`, 20);
+                if (!repId) repId = `imp_${anioSafe}_${mNum}_${idx}`;
+
+                // Evitar colisiones de ID si dos reportes largos se truncan igual en slugId
+                if (opsMap.has(`sup_reportes/${repId}`)) {
+                    const driveTag = extraerDriveIdCorto(r.url);
+                    const sufijo = driveTag ? `_${driveTag}` : `_m${mNum}_i${idx}`;
+                    repId = `${repId.slice(0, Math.max(10, 120 - sufijo.length))}${sufijo}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+                    let extra = 2;
+                    while (opsMap.has(`sup_reportes/${repId}`)) {
+                        const tag = `_${extra++}`;
+                        repId = `${repId.slice(0, 120 - tag.length)}${tag}`;
+                    }
+                }
+
+                const fechaDisplayRaw = truncar(r.fecha || `${String(diaSafe).padStart(2, '0')}/${String(mesSafe).padStart(2, '0')}/${anioSafe}`, 20);
+                const fechaDisplay = fechaDisplayRaw.length >= 8
+                    ? fechaDisplayRaw
+                    : `${String(diaSafe).padStart(2, '0')}/${String(mesSafe).padStart(2, '0')}/${anioSafe}`;
+
                 opsMap.set(`sup_reportes/${repId}`, {
                     col: 'sup_reportes',
                     id: repId,
@@ -1777,14 +1805,14 @@ window.SUPERVISION_FB = (function () {
                         proyecto: proyNombre,
                         ubicacion: truncar(r.ubicacion || '', 160),
                         subUbicacion: truncar(r.subUbicacion || '', 160),
-                        fecha: fechaDisplay.length >= 8 ? fechaDisplay : `${p[2]}/${p[1]}/${p[0]}`,
+                        fecha: fechaDisplay,
                         fechaIso: fechaIso,
                         hora: truncar(r.hora || '', 20),
-                        dia: parseInt(p[2], 10) || 1,
-                        mes: parseInt(p[1], 10) || mNum,
-                        anio: parseInt(p[0], 10) || anioNum,
+                        dia: diaSafe,
+                        mes: mesSafe,
+                        anio: anioSafe,
                         puntaje: r.puntaje !== null && r.puntaje !== undefined && r.puntaje !== '' && !isNaN(Number(r.puntaje)) ? Number(r.puntaje) : null,
-                        hallazgos: Math.max(0, parseInt(r.hallazgos, 10) || 0),
+                        hallazgos: Math.min(500, Math.max(0, parseInt(r.hallazgos, 10) || 0)),
                         url: truncar(r.url || '', 500),
                         seleccionMultiple: truncar(r.seleccionMultiple || '', 300),
                         programacionId: '',
@@ -1822,7 +1850,7 @@ window.SUPERVISION_FB = (function () {
                         proyecto: proyNombre,
                         ubicacion: truncar(h.ubicacion || '', 160),
                         subUbicacion: truncar(h.subUbicacion || '', 160),
-                        area: truncar(h.area || 'General', 120),
+                        area: truncar(h.area || 'General', 120) || 'General',
                         hallazgo: ensureMin2(h.hallazgo, 'Hallazgo registrado', 500),
                         observacion: truncar(h.observacion || '', 1000),
                         prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
@@ -1868,8 +1896,8 @@ window.SUPERVISION_FB = (function () {
                     subUbicacion: truncar(a.subUbicacion || '', 160),
                     fechaProgramada: fecha,
                     horaProgramada: horaIni,
-                    mes: parseInt(p[1], 10) || mNum,
-                    anio: parseInt(p[0], 10) || anioNum,
+                    mes: Math.min(12, Math.max(1, parseInt(p[1], 10) || mNum)),
+                    anio: Math.min(2100, Math.max(2020, parseInt(p[0], 10) || anioNum)),
                     notas: truncar(a.notas || '', 500),
                     estado: est,
                     fechaRealizada: truncar(a.fechaRealizacion || a.fechaRealizada || '', 30),
@@ -1888,24 +1916,55 @@ window.SUPERVISION_FB = (function () {
             });
         }
 
-        // Commit en lotes de 400 (solo documentos que aún no existen para evitar sobrescribir cambios en vivo)
+        // Verificación paralela de existentes y guardado en lotes con respaldo por documento
         const ops = Array.from(opsMap.values());
-        notify(`Guardando ${ops.length} registros en Firebase...`);
+        notify(`Verificando ${ops.length} registros en Firebase...`);
+        const pendientesCrear = [];
+        let existentes = 0;
+        let enPapelera = 0;
+
+        for (let i = 0; i < ops.length; i += 25) {
+            const grupo = ops.slice(i, i + 25);
+            const snaps = await Promise.all(grupo.map(op => sdk.getDoc(sdk.doc(db, op.col, op.id))));
+            snaps.forEach((snap, idx) => {
+                const op = grupo[idx];
+                if (!snap.exists()) {
+                    pendientesCrear.push(op);
+                } else {
+                    existentes++;
+                    if (op.col === 'sup_reportes' && snap.data()?.eliminado === true) {
+                        enPapelera++;
+                    }
+                }
+            });
+        }
+
         let importados = 0;
-        for (let i = 0; i < ops.length; i += 400) {
-            const chunk = ops.slice(i, i + 400);
-            const batch = sdk.writeBatch(db);
-            let enLote = 0;
-            for (const op of chunk) {
-                const ref = sdk.doc(db, op.col, op.id);
-                const existe = await sdk.getDoc(ref);
-                if (!existe.exists()) {
-                    batch.set(ref, op.data);
-                    enLote++;
-                    importados++;
+        let errores = 0;
+        if (pendientesCrear.length > 0) {
+            notify(`Guardando ${pendientesCrear.length} registros nuevos en Firebase...`);
+            for (let i = 0; i < pendientesCrear.length; i += 350) {
+                const chunk = pendientesCrear.slice(i, i + 350);
+                try {
+                    const batch = sdk.writeBatch(db);
+                    chunk.forEach(op => {
+                        batch.set(sdk.doc(db, op.col, op.id), op.data);
+                    });
+                    await batch.commit();
+                    importados += chunk.length;
+                } catch (batchErr) {
+                    console.warn('Lote de importación con error, reintentando registro por registro:', batchErr);
+                    for (const op of chunk) {
+                        try {
+                            await sdk.setDoc(sdk.doc(db, op.col, op.id), op.data);
+                            importados++;
+                        } catch (itemErr) {
+                            errores++;
+                            console.warn(`No se pudo importar ${op.col}/${op.id}:`, itemErr?.message || itemErr);
+                        }
+                    }
                 }
             }
-            if (enLote > 0) await batch.commit();
         }
 
         return {
@@ -1913,7 +1972,10 @@ window.SUPERVISION_FB = (function () {
             hallazgos: totalHallazgos,
             programaciones: totalProgramaciones,
             agenda: totalProgramaciones,
-            importados
+            importados,
+            existentes,
+            enPapelera,
+            errores
         };
     }
 

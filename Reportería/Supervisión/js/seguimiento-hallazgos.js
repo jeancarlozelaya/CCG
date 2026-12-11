@@ -248,7 +248,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
 });
 
-window.addEventListener('beforeunload', detenerSuscripcionHallazgosFB);
 window.addEventListener('pibrisa:catalogo-actualizado', () => {
     const proyectosLive = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getCachedProyectos() : [];
     if (proyectosLive.length) {

@@ -55,8 +55,29 @@
         let anioSuscritoFB = null;
         let uidSuscritoFB = null;
         let primerSnapshotDashRecibido = false;
+        let suscripcionDashSeq = 0;
+        let rebuildDashTimer = null;
+
+        // Firmas de gráficos para evitar destrucciones y parpadeos repetidos
+        let sigChartMensual = '';
+        let sigChartAnual = '';
+        let sigChartUbicaciones = '';
+        let sigChartCumplimientoSup = '';
+
+        function listasTextoIguales(a, b) {
+            if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) {
+                if (String(a[i]) !== String(b[i])) return false;
+            }
+            return true;
+        }
 
         function detenerSuscripcionesDashboard() {
+            suscripcionDashSeq++;
+            if (rebuildDashTimer) {
+                clearTimeout(rebuildDashTimer);
+                rebuildDashTimer = null;
+            }
             try { if (typeof unsubReportesFB === 'function') unsubReportesFB(); } catch (e) {}
             try { if (typeof unsubHallazgosFB === 'function') unsubHallazgosFB(); } catch (e) {}
             try { if (typeof unsubProgramacionesFB === 'function') unsubProgramacionesFB(); } catch (e) {}
@@ -67,7 +88,21 @@
             uidSuscritoFB = null;
             primerSnapshotDashRecibido = false;
         }
-        window.addEventListener('beforeunload', detenerSuscripcionesDashboard);
+
+        function programarReconstruccionDashboard(inmediato = false) {
+            if (rebuildDashTimer) {
+                clearTimeout(rebuildDashTimer);
+                rebuildDashTimer = null;
+            }
+            if (inmediato) {
+                reconstruirDatasetDashboardDesdeSnapshots();
+                return;
+            }
+            rebuildDashTimer = setTimeout(() => {
+                rebuildDashTimer = null;
+                reconstruirDatasetDashboardDesdeSnapshots();
+            }, 90);
+        }
 
         function getSessionToken() {
             const ses = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : sesionActual;
@@ -223,12 +258,12 @@
                     poblarSelectSupervisoresDashboard(supsIniciales);
                     if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                         window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
-                            if (Array.isArray(activos) && activos.length > 0) {
+                            if (Array.isArray(activos) && activos.length > 0 && !listasTextoIguales(listaSupervisoresActivos, activos)) {
                                 listaSupervisoresActivos = activos;
                                 poblarSelectSupervisoresDashboard(activos);
                                 if (rawDatasetMes) {
                                     rawDatasetMes.supervisores = [...activos];
-                                    aplicarFiltrosLocalesYRenderizar();
+                                    programarReconstruccionDashboard(false);
                                 }
                             }
                         }).catch(() => {});
@@ -266,12 +301,12 @@
                             iniciarDashboardConSesion(fbSes);
                         } else if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                             const activos = await window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false);
-                            if (Array.isArray(activos) && activos.length > 0) {
+                            if (Array.isArray(activos) && activos.length > 0 && !listasTextoIguales(listaSupervisoresActivos, activos)) {
                                 listaSupervisoresActivos = activos;
                                 poblarSelectSupervisoresDashboard(activos);
                                 if (rawDatasetMes) {
                                     rawDatasetMes.supervisores = [...activos];
-                                    aplicarFiltrosLocalesYRenderizar();
+                                    programarReconstruccionDashboard(false);
                                 }
                             }
                         }
@@ -492,6 +527,7 @@
             }
 
             detenerSuscripcionesDashboard();
+            const mySeq = suscripcionDashSeq;
             anioSuscritoFB = anioNum;
             uidSuscritoFB = sesionActual.uid;
             primerSnapshotDashRecibido = false;
@@ -522,10 +558,11 @@
             }
 
             try {
-                unsubReportesFB = await window.SUPERVISION_FB.suscribirReportes(
+                const uRep = await window.SUPERVISION_FB.suscribirReportes(
                     anioNum,
                     sesionActual,
                     (lista) => {
+                        if (mySeq !== suscripcionDashSeq) return;
                         rawReportesAnioFB = Array.isArray(lista) ? lista : [];
                         if (!primerSnapshotDashRecibido) {
                             primerSnapshotDashRecibido = true;
@@ -533,39 +570,58 @@
                             setRefreshSpin(false);
                         }
                         guardarDashSnap();
-                        reconstruirDatasetDashboardDesdeSnapshots();
+                        programarReconstruccionDashboard(false);
                     },
                     (err) => {
+                        if (mySeq !== suscripcionDashSeq) return;
                         hideLoading();
                         setRefreshSpin(false);
                         console.error('Error suscripción reportes:', err);
                         Swal.fire('Error', 'No se pudo conectar en tiempo real con los reportes.', 'error');
                     }
                 );
+                if (mySeq !== suscripcionDashSeq) {
+                    try { uRep(); } catch (e) {}
+                    return;
+                }
+                unsubReportesFB = uRep;
 
-                unsubHallazgosFB = await window.SUPERVISION_FB.suscribirHallazgos(
+                const uHal = await window.SUPERVISION_FB.suscribirHallazgos(
                     sesionActual,
                     (lista) => {
+                        if (mySeq !== suscripcionDashSeq) return;
                         rawHallazgosTodosFB = Array.isArray(lista) ? lista : [];
                         guardarDashSnap();
-                        reconstruirDatasetDashboardDesdeSnapshots();
+                        programarReconstruccionDashboard(false);
                     },
                     (err) => console.warn('Error suscripción hallazgos:', err)
                 );
+                if (mySeq !== suscripcionDashSeq) {
+                    try { uHal(); } catch (e) {}
+                    return;
+                }
+                unsubHallazgosFB = uHal;
 
                 if (typeof window.SUPERVISION_FB.suscribirProgramaciones === 'function') {
-                    unsubProgramacionesFB = await window.SUPERVISION_FB.suscribirProgramaciones(
+                    const uProg = await window.SUPERVISION_FB.suscribirProgramaciones(
                         anioNum,
                         sesionActual,
                         (lista) => {
+                            if (mySeq !== suscripcionDashSeq) return;
                             rawProgramacionesAnioFB = Array.isArray(lista) ? lista : [];
                             guardarDashSnap();
-                            reconstruirDatasetDashboardDesdeSnapshots();
+                            programarReconstruccionDashboard(false);
                         },
                         (err) => console.warn('Error suscripción programaciones:', err)
                     );
+                    if (mySeq !== suscripcionDashSeq) {
+                        try { uProg(); } catch (e) {}
+                        return;
+                    }
+                    unsubProgramacionesFB = uProg;
                 }
             } catch (err) {
+                if (mySeq !== suscripcionDashSeq) return;
                 hideLoading();
                 setRefreshSpin(false);
                 console.error('Error iniciando Firestore Dashboard:', err);
@@ -889,52 +945,82 @@
             });
 
             const esOscuroChart = document.documentElement.classList.contains('modo-oscuro');
-            Chart.defaults.color = esOscuroChart ? '#cbd5e1' : '#666666';
-            Chart.defaults.borderColor = esOscuroChart ? 'rgba(148, 163, 184, 0.18)' : 'rgba(0, 0, 0, 0.1)';
+            const chartTextColor = esOscuroChart ? '#cbd5e1' : '#666666';
+            const chartGridColor = esOscuroChart ? 'rgba(148, 163, 184, 0.18)' : 'rgba(0, 0, 0, 0.1)';
+            const chartTitleColor = esOscuroChart ? '#f1f5f9' : '#2c3e50';
+            Chart.defaults.color = chartTextColor;
+            Chart.defaults.borderColor = chartGridColor;
             if (Chart.defaults.plugins && Chart.defaults.plugins.title) {
-                Chart.defaults.plugins.title.color = esOscuroChart ? '#f1f5f9' : '#2c3e50';
+                Chart.defaults.plugins.title.color = chartTitleColor;
             }
 
-            const ctxMensual = document.getElementById('chartMensual');
-            if (chartMensual) chartMensual.destroy();
-            chartMensual = new Chart(ctxMensual, {
-                type: 'bar',
-                data: {
-                    labels: data.datosGraficoDia.labels,
-                    datasets: [{ label: 'Supervisiones', data: data.datosGraficoDia.data, backgroundColor: '#3498db', borderRadius: 4 }]
-                },
-                options: { 
-                    ...commonOpts(`Supervisiones Diarias - ${nombreMes} ${anio}`), 
-                    scales: { 
-                        x: { title: { display: true, text: 'Día del mes', font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
-                        y: { title: { display: true, text: 'N° Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
-                    } 
-                }
-            });
-
-            const ctxAnual = document.getElementById('chartAnual');
-            if (chartAnual) chartAnual.destroy();
-            chartAnual = new Chart(ctxAnual, {
-                type: 'line',
-                data: {
-                    labels: data.datosGraficoAnual.labels,
-                    datasets: [{ 
-                        label: 'Supervisiones', data: data.datosGraficoAnual.data, 
-                        borderColor: '#3498db', backgroundColor: 'rgba(52, 152, 219, 0.1)', 
-                        fill: true, tension: 0.3,
-                        pointBackgroundColor: '#3498db', pointBorderColor: '#fff',
-                        pointBorderWidth: 2, pointRadius: 4
-                    }]
-                },
-                options: {
-                    ...commonOpts(`Tendencia Anual - ${anio}`),
-                    scales: { 
-                        x: { ticks: { font: { size: 9 } } },
-                        y: { title: { display: true, text: 'Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } } 
+            // 1. Gráfico mensual (actualización en sitio sin parpadeo)
+            const tituloMensual = `Supervisiones Diarias - ${nombreMes} ${anio}`;
+            const nuevaSigMensual = JSON.stringify([esOscuroChart, tituloMensual, data.datosGraficoDia.labels, data.datosGraficoDia.data]);
+            if (!chartMensual) {
+                const ctxMensual = document.getElementById('chartMensual');
+                chartMensual = new Chart(ctxMensual, {
+                    type: 'bar',
+                    data: {
+                        labels: data.datosGraficoDia.labels,
+                        datasets: [{ label: 'Supervisiones', data: data.datosGraficoDia.data, backgroundColor: '#3498db', borderRadius: 4 }]
+                    },
+                    options: {
+                        ...commonOpts(tituloMensual),
+                        animation: { duration: 260 },
+                        scales: {
+                            x: { title: { display: true, text: 'Día del mes', font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
+                            y: { title: { display: true, text: 'N° Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
+                        }
                     }
-                }
-            });
+                });
+                sigChartMensual = nuevaSigMensual;
+            } else if (sigChartMensual !== nuevaSigMensual) {
+                chartMensual.data.labels = data.datosGraficoDia.labels;
+                chartMensual.data.datasets[0].data = data.datosGraficoDia.data;
+                chartMensual.options.plugins.title.text = tituloMensual;
+                chartMensual.options.plugins.title.color = chartTitleColor;
+                chartMensual.update('none');
+                sigChartMensual = nuevaSigMensual;
+            }
 
+            // 2. Gráfico anual (actualización en sitio sin parpadeo)
+            const tituloAnual = `Tendencia Anual - ${anio}`;
+            const nuevaSigAnual = JSON.stringify([esOscuroChart, tituloAnual, data.datosGraficoAnual.labels, data.datosGraficoAnual.data]);
+            if (!chartAnual) {
+                const ctxAnual = document.getElementById('chartAnual');
+                chartAnual = new Chart(ctxAnual, {
+                    type: 'line',
+                    data: {
+                        labels: data.datosGraficoAnual.labels,
+                        datasets: [{
+                            label: 'Supervisiones', data: data.datosGraficoAnual.data,
+                            borderColor: '#3498db', backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                            fill: true, tension: 0.3,
+                            pointBackgroundColor: '#3498db', pointBorderColor: '#fff',
+                            pointBorderWidth: 2, pointRadius: 4
+                        }]
+                    },
+                    options: {
+                        ...commonOpts(tituloAnual),
+                        animation: { duration: 260 },
+                        scales: {
+                            x: { ticks: { font: { size: 9 } } },
+                            y: { title: { display: true, text: 'Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
+                        }
+                    }
+                });
+                sigChartAnual = nuevaSigAnual;
+            } else if (sigChartAnual !== nuevaSigAnual) {
+                chartAnual.data.labels = data.datosGraficoAnual.labels;
+                chartAnual.data.datasets[0].data = data.datosGraficoAnual.data;
+                chartAnual.options.plugins.title.text = tituloAnual;
+                chartAnual.options.plugins.title.color = chartTitleColor;
+                chartAnual.update('none');
+                sigChartAnual = nuevaSigAnual;
+            }
+
+            // 3. Gráfico por Proyecto / Ubicación (actualización en sitio sin parpadeo)
             const seccion = document.getElementById('seccionUbicaciones');
             const labelsUbi = data.supervisionesPorUbicacion?.labels || [];
             const dataUbi = data.supervisionesPorUbicacion?.data || [];
@@ -948,39 +1034,54 @@
 
             if (labelsUbi.length > 0) {
                 seccion.style.display = 'block';
-                const ctxUbi = document.getElementById('chartUbicaciones');
-                if (chartUbicaciones) chartUbicaciones.destroy();
-                chartUbicaciones = new Chart(ctxUbi, {
-                    type: 'bar',
-                    data: {
-                        labels: labelsUbi,
-                        datasets: [{
-                            label: esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación',
-                            data: dataUbi,
-                            backgroundColor: ['#3498db','#2ecc71','#e74c3c','#f39c12','#9b59b6','#1abc9c','#e67e22','#34495e','#16a085','#c0392b','#8e44ad','#27ae60','#d35400','#2980b9','#7f8c8d'],
-                            borderRadius: 5
-                        }]
-                    },
-                    options: {
-                        responsive: true, maintainAspectRatio: false,
-                        plugins: {
-                            title: {
-                                display: true,
-                                text: `${esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación'} - ${nombreMes} ${anio}`,
-                                font: { size: 12 }
-                            },
-                            legend: { display: false },
-                            tooltip: { callbacks: { label: ctx => `Supervisiones: ${ctx.raw}` } }
+                const tituloUbi = `${esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación'} - ${nombreMes} ${anio}`;
+                const ejeXTexto = esPorProyecto ? 'Proyecto' : 'Ubicación';
+                const nuevaSigUbi = JSON.stringify([esOscuroChart, tituloUbi, ejeXTexto, labelsUbi, dataUbi]);
+                if (!chartUbicaciones) {
+                    const ctxUbi = document.getElementById('chartUbicaciones');
+                    chartUbicaciones = new Chart(ctxUbi, {
+                        type: 'bar',
+                        data: {
+                            labels: labelsUbi,
+                            datasets: [{
+                                label: esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación',
+                                data: dataUbi,
+                                backgroundColor: ['#3498db','#2ecc71','#e74c3c','#f39c12','#9b59b6','#1abc9c','#e67e22','#34495e','#16a085','#c0392b','#8e44ad','#27ae60','#d35400','#2980b9','#7f8c8d'],
+                                borderRadius: 5
+                            }]
                         },
-                        scales: {
-                            x: { title: { display: true, text: esPorProyecto ? 'Proyecto' : 'Ubicación', font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
-                            y: { title: { display: true, text: 'N° Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
+                        options: {
+                            responsive: true, maintainAspectRatio: false,
+                            animation: { duration: 260 },
+                            plugins: {
+                                title: { display: true, text: tituloUbi, font: { size: 12 }, color: chartTitleColor },
+                                legend: { display: false },
+                                tooltip: { callbacks: { label: ctx => `Supervisiones: ${ctx.raw}` } }
+                            },
+                            scales: {
+                                x: { title: { display: true, text: ejeXTexto, font: { weight: 'bold', size: 10 } }, ticks: { font: { size: 9 } } },
+                                y: { title: { display: true, text: 'N° Supervisiones', font: { weight: 'bold', size: 10 } }, beginAtZero: true, ticks: { precision: 0, font: { size: 9 } } }
+                            }
                         }
-                    }
-                });
+                    });
+                    sigChartUbicaciones = nuevaSigUbi;
+                } else if (sigChartUbicaciones !== nuevaSigUbi) {
+                    chartUbicaciones.data.labels = labelsUbi;
+                    chartUbicaciones.data.datasets[0].label = esPorProyecto ? 'Supervisiones por Proyecto' : 'Supervisiones por Ubicación';
+                    chartUbicaciones.data.datasets[0].data = dataUbi;
+                    chartUbicaciones.options.plugins.title.text = tituloUbi;
+                    chartUbicaciones.options.plugins.title.color = chartTitleColor;
+                    chartUbicaciones.options.scales.x.title.text = ejeXTexto;
+                    chartUbicaciones.update('none');
+                    sigChartUbicaciones = nuevaSigUbi;
+                }
             } else {
                 seccion.style.display = 'none';
-                if (chartUbicaciones) { chartUbicaciones.destroy(); chartUbicaciones = null; }
+                if (chartUbicaciones) {
+                    chartUbicaciones.destroy();
+                    chartUbicaciones = null;
+                    sigChartUbicaciones = '';
+                }
             }
 
             filtrarTablaLocal();
@@ -1466,10 +1567,15 @@
                 });
                 if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
+                const extras = [];
+                if (res.existentes) extras.push(`${res.existentes} ya estaban sincronizados`);
+                if (res.enPapelera) extras.push(`${res.enPapelera} en Papelera`);
+                if (res.errores) extras.push(`${res.errores} con error de formato`);
+                const detalleLinea = `${res.importados || 0} registros nuevos guardados en Firebase${extras.length ? ' · ' + extras.join(' · ') : ''}`;
                 Swal.fire({
                     icon: 'success',
                     title: 'Importación completada',
-                    html: `Se sincronizaron a tiempo real:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.<br><span class="small text-muted">(${res.importados || 0} registros nuevos guardados en Firebase)</span>`
+                    html: `Se revisaron desde Sheets:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.<br><span class="small text-muted">(${detalleLinea})</span>`
                 });
             } catch (err) {
                 if (loadingSub) loadingSub.textContent = '';
@@ -1714,6 +1820,7 @@
                 if (chartCumplimientoSup) {
                     chartCumplimientoSup.destroy();
                     chartCumplimientoSup = null;
+                    sigChartCumplimientoSup = '';
                 }
                 return;
             }
@@ -1725,64 +1832,88 @@
             const esOscuro = document.documentElement.classList.contains('modo-oscuro');
             const textColor = esOscuro ? '#cbd5e1' : '#475569';
             const gridColor = esOscuro ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+            const titleColor = esOscuro ? '#f1f5f9' : '#1e293b';
 
-            if (chartCumplimientoSup) chartCumplimientoSup.destroy();
-            chartCumplimientoSup = new Chart(canvas, {
-                type: 'bar',
-                data: {
-                    labels: conActividad.map(s => s.supervisor),
-                    datasets: [
-                        {
-                            label: 'Programadas',
-                            data: conActividad.map(s => s.programadas),
-                            backgroundColor: '#3b82f6',
-                            borderRadius: 5,
-                            maxBarThickness: 28
-                        },
-                        {
-                            label: 'Realizadas (Agenda)',
-                            data: conActividad.map(s => s.realizadas),
-                            backgroundColor: '#22c55e',
-                            borderRadius: 5,
-                            maxBarThickness: 28
-                        },
-                        {
-                            label: 'Reportes enviados',
-                            data: conActividad.map(s => s.reportesMes),
-                            backgroundColor: '#f59e0b',
-                            borderRadius: 5,
-                            maxBarThickness: 28
-                        }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        title: {
-                            display: true,
-                            text: `Agenda vs. Ejecución por Supervisor · ${periodoTexto}`,
-                            color: esOscuro ? '#f1f5f9' : '#1e293b',
-                            font: { size: 12, weight: 'bold' }
-                        },
-                        legend: {
-                            position: 'bottom',
-                            labels: { color: textColor, boxWidth: 12, padding: 14, font: { size: 11 } }
-                        }
+            const labelsSup = conActividad.map(s => s.supervisor);
+            const dataProg = conActividad.map(s => s.programadas);
+            const dataReal = conActividad.map(s => s.realizadas);
+            const dataRep = conActividad.map(s => s.reportesMes);
+            const tituloExec = `Agenda vs. Ejecución por Supervisor · ${periodoTexto}`;
+            const nuevaSigExec = JSON.stringify([esOscuro, tituloExec, labelsSup, dataProg, dataReal, dataRep]);
+
+            if (!chartCumplimientoSup) {
+                chartCumplimientoSup = new Chart(canvas, {
+                    type: 'bar',
+                    data: {
+                        labels: labelsSup,
+                        datasets: [
+                            {
+                                label: 'Programadas',
+                                data: dataProg,
+                                backgroundColor: '#3b82f6',
+                                borderRadius: 5,
+                                maxBarThickness: 28
+                            },
+                            {
+                                label: 'Realizadas (Agenda)',
+                                data: dataReal,
+                                backgroundColor: '#22c55e',
+                                borderRadius: 5,
+                                maxBarThickness: 28
+                            },
+                            {
+                                label: 'Reportes enviados',
+                                data: dataRep,
+                                backgroundColor: '#f59e0b',
+                                borderRadius: 5,
+                                maxBarThickness: 28
+                            }
+                        ]
                     },
-                    scales: {
-                        x: {
-                            ticks: { color: textColor, font: { size: 11 } },
-                            grid: { display: false }
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 260 },
+                        plugins: {
+                            title: {
+                                display: true,
+                                text: tituloExec,
+                                color: titleColor,
+                                font: { size: 12, weight: 'bold' }
+                            },
+                            legend: {
+                                position: 'bottom',
+                                labels: { color: textColor, boxWidth: 12, padding: 14, font: { size: 11 } }
+                            }
                         },
-                        y: {
-                            beginAtZero: true,
-                            ticks: { precision: 0, color: textColor, font: { size: 10 } },
-                            grid: { color: gridColor }
+                        scales: {
+                            x: {
+                                ticks: { color: textColor, font: { size: 11 } },
+                                grid: { display: false }
+                            },
+                            y: {
+                                beginAtZero: true,
+                                ticks: { precision: 0, color: textColor, font: { size: 10 } },
+                                grid: { color: gridColor }
+                            }
                         }
                     }
-                }
-            });
+                });
+                sigChartCumplimientoSup = nuevaSigExec;
+            } else if (sigChartCumplimientoSup !== nuevaSigExec) {
+                chartCumplimientoSup.data.labels = labelsSup;
+                chartCumplimientoSup.data.datasets[0].data = dataProg;
+                chartCumplimientoSup.data.datasets[1].data = dataReal;
+                chartCumplimientoSup.data.datasets[2].data = dataRep;
+                chartCumplimientoSup.options.plugins.title.text = tituloExec;
+                chartCumplimientoSup.options.plugins.title.color = titleColor;
+                chartCumplimientoSup.options.plugins.legend.labels.color = textColor;
+                chartCumplimientoSup.options.scales.x.ticks.color = textColor;
+                chartCumplimientoSup.options.scales.y.ticks.color = textColor;
+                chartCumplimientoSup.options.scales.y.grid.color = gridColor;
+                chartCumplimientoSup.update('none');
+                sigChartCumplimientoSup = nuevaSigExec;
+            }
         }
 
         function renderizarTableroEjecutivo(ctx) {

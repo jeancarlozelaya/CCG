@@ -1473,11 +1473,14 @@ window.SUPERVISION_FB = (function () {
             return decimales !== null ? Number(n.toFixed(decimales)) : n;
         };
 
+        const proyectoLimpio = truncar(reporte.proyecto || '', 120);
+        const proyectoFinal = proyectoLimpio.length >= 2 ? proyectoLimpio : 'Sin Proyecto';
+
         const reporteDocData = {
             reporteId: reporteId,
             supervisorUid: targetSupervisorUid,
             supervisor: supNombre,
-            proyecto: truncar(reporte.proyecto, 120),
+            proyecto: proyectoFinal,
             ubicacion: truncar(reporte.ubicacion || '', 160),
             subUbicacion: truncar(reporte.subUbicacion || '', 160),
             fecha: truncar(fechaDisplay, 20),
@@ -1487,7 +1490,7 @@ window.SUPERVISION_FB = (function () {
             mes: mes,
             anio: anio,
             puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
-            hallazgos: Array.isArray(hallazgos) ? hallazgos.length : 0,
+            hallazgos: Array.isArray(hallazgos) ? Math.min(500, hallazgos.length) : 0,
             url: truncar(reporte.url || '', 500),
             seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
             programacionId: truncar(programacionId || '', 128),
@@ -1525,47 +1528,94 @@ window.SUPERVISION_FB = (function () {
 
         const path = `sup_reportes/${reporteId}`;
         try {
-            const batch = sdk.writeBatch(db);
-            batch.set(sdk.doc(db, 'sup_reportes', reporteId), reporteDocData);
+            const reporteRef = sdk.doc(db, 'sup_reportes', reporteId);
+            let alreadyExisted = false;
+            try {
+                const prevSnap = await sdk.getDoc(reporteRef);
+                if (prevSnap && prevSnap.exists()) {
+                    alreadyExisted = true;
+                    const prevUrl = String((prevSnap.data() && prevSnap.data().url) || '').trim();
+                    if (!prevUrl && reporteDocData.url) {
+                        await actualizarUrlReporte(reporteId, reporteDocData.url);
+                    }
+                }
+            } catch (eCheck) {
+                // Si el documento no existe aún o getDoc devuelve permiso restringido, intentar crearlo directamente
+            }
 
+            if (!alreadyExisted) {
+                await sdk.setDoc(reporteRef, reporteDocData);
+            }
+
+            // Escribir hallazgos en lotes pequeños (máx. 3 docs por batch) para no exceder límite de lecturas en reglas
             const hallazgoIds = [];
-            (hallazgos || []).forEach((h, idx) => {
-                const hid = truncar(h.idHallazgo || `HAL-${anio}${String(mes).padStart(2, '0')}${String(dia).padStart(2, '0')}-${String(Date.now()).slice(-4)}-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+            const hallazgosDocs = (hallazgos || []).map((h, idx) => {
+                const hidRaw = truncar(h.idHallazgo || `HAL-${anio}${String(mes).padStart(2, '0')}${String(dia).padStart(2, '0')}-${reporteId.slice(-6)}-${idx + 1}`, 64).replace(/[^a-zA-Z0-9_-]/g, '-');
+                const hid = hidRaw.length >= 1 ? hidRaw : `HAL-${Date.now()}-${idx + 1}`;
                 hallazgoIds.push(hid);
-                batch.set(sdk.doc(db, 'sup_hallazgos', hid), {
-                    idHallazgo: hid,
-                    reporteId: reporteId,
-                    supervisorUid: targetSupervisorUid,
-                    supervisor: supNombre,
-                    proyecto: truncar(reporte.proyecto, 120),
-                    ubicacion: truncar(reporte.ubicacion || '', 160),
-                    subUbicacion: truncar(reporte.subUbicacion || '', 160),
-                    area: truncar(h.area || 'General', 120),
-                    hallazgo: truncar(h.hallazgo || h.pregunta || 'No Cumple', 500),
-                    observacion: truncar(h.observacion || '', 1000),
-                    prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
-                    estado: 'Abierto',
-                    responsable: truncar(h.responsable || '', 120),
-                    fechaCreacion: truncar(fechaDisplay, 20),
-                    fechaCreacionIso: fechaIso,
-                    hora: truncar(reporte.hora || '', 20),
-                    fechaLimite: truncar(h.fechaLimite || '', 20),
-                    fechaCierre: '',
-                    horasResolucion: null,
-                    accionCorrectiva: '',
-                    cerradoPor: '',
-                    fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
-                    fotoDespuesUrl: '',
-                    createdAt: sdk.serverTimestamp(),
-                    updatedAt: sdk.serverTimestamp()
-                });
+                const areaTxt = truncar(h.area || 'General', 120) || 'General';
+                const hallTxtRaw = truncar(h.hallazgo || h.pregunta || 'No Cumple', 500);
+                const hallTxt = hallTxtRaw.length >= 2 ? hallTxtRaw : 'Hallazgo registrado';
+                return {
+                    hid,
+                    data: {
+                        idHallazgo: hid,
+                        reporteId: reporteId,
+                        supervisorUid: targetSupervisorUid,
+                        supervisor: supNombre,
+                        proyecto: proyectoFinal,
+                        ubicacion: truncar(reporte.ubicacion || '', 160),
+                        subUbicacion: truncar(reporte.subUbicacion || '', 160),
+                        area: areaTxt,
+                        hallazgo: hallTxt,
+                        observacion: truncar(h.observacion || '', 1000),
+                        prioridad: ['Crítica', 'Media', 'Baja'].includes(h.prioridad) ? h.prioridad : 'Media',
+                        estado: 'Abierto',
+                        responsable: truncar(h.responsable || '', 120),
+                        fechaCreacion: truncar(fechaDisplay, 20),
+                        fechaCreacionIso: fechaIso,
+                        hora: truncar(reporte.hora || '', 20),
+                        fechaLimite: truncar(h.fechaLimite || '', 20),
+                        fechaCierre: '',
+                        horasResolucion: null,
+                        accionCorrectiva: '',
+                        cerradoPor: '',
+                        fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
+                        fotoDespuesUrl: '',
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    }
+                };
             });
 
-            await batch.commit();
-            if (programacionId) {
-                await marcarProgramacionRealizada(programacionId);
+            const CHUNK_SIZE = 3;
+            for (let i = 0; i < hallazgosDocs.length; i += CHUNK_SIZE) {
+                const slice = hallazgosDocs.slice(i, i + CHUNK_SIZE);
+                const toCreate = [];
+                for (const item of slice) {
+                    if (alreadyExisted) {
+                        const hSnap = await sdk.getDoc(sdk.doc(db, 'sup_hallazgos', item.hid)).catch(() => null);
+                        if (hSnap && hSnap.exists()) continue;
+                    }
+                    toCreate.push(item);
+                }
+                if (toCreate.length > 0) {
+                    const hBatch = sdk.writeBatch(db);
+                    toCreate.forEach(item => {
+                        hBatch.set(sdk.doc(db, 'sup_hallazgos', item.hid), item.data);
+                    });
+                    await hBatch.commit();
+                }
             }
-            return { reporteId, hallazgoIds };
+
+            if (programacionId) {
+                try {
+                    await marcarProgramacionRealizada(programacionId);
+                } catch (eProg) {
+                    console.warn('No se pudo actualizar estado de programación:', eProg);
+                }
+            }
+            return { reporteId, hallazgoIds, alreadyExisted };
         } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, path);
         }

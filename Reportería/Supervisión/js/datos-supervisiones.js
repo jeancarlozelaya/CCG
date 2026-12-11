@@ -22,6 +22,28 @@
         let rawDatasetMes = null;
         let proyectoPapeleraActual = '';
         let listaProyectosDisponibles = [];
+        let listaSupervisoresActivos = [];
+
+        function normSupervisorClave(nombre) {
+            return String(nombre || '')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim()
+                .toLowerCase();
+        }
+
+        function obtenerListaSupervisoresActivos() {
+            if (Array.isArray(listaSupervisoresActivos) && listaSupervisoresActivos.length > 0) {
+                return listaSupervisoresActivos;
+            }
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function') {
+                const cached = window.SUPERVISION_AUTH.getCachedSupervisores();
+                if (Array.isArray(cached) && cached.length > 0) return cached;
+            }
+            return (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
+                ? [...window.SUPERVISION_CATALOGOS.SUPERVISORES]
+                : [];
+        }
 
         // Estado en tiempo real (Firestore onSnapshot)
         let rawReportesAnioFB = [];
@@ -196,12 +218,21 @@
                 poblarSelectProyectosDashboard(proyectosIniciales);
 
                 if (modoAdmin) {
-                    const supsIniciales = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
-                        ? window.SUPERVISION_AUTH.getCachedSupervisores()
-                        : ((window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
-                            ? window.SUPERVISION_CATALOGOS.SUPERVISORES
-                            : []);
+                    const supsIniciales = obtenerListaSupervisoresActivos();
+                    listaSupervisoresActivos = supsIniciales;
                     poblarSelectSupervisoresDashboard(supsIniciales);
+                    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
+                        window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
+                            if (Array.isArray(activos) && activos.length > 0) {
+                                listaSupervisoresActivos = activos;
+                                poblarSelectSupervisoresDashboard(activos);
+                                if (rawDatasetMes) {
+                                    rawDatasetMes.supervisores = [...activos];
+                                    aplicarFiltrosLocalesYRenderizar();
+                                }
+                            }
+                        }).catch(() => {});
+                    }
                 }
 
                 consultarDatos(false);
@@ -233,6 +264,16 @@
                         if (fbSes.uid !== sesionActual.uid || fbSes.role !== sesionActual.role) {
                             detenerSuscripcionesDashboard();
                             iniciarDashboardConSesion(fbSes);
+                        } else if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
+                            const activos = await window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false);
+                            if (Array.isArray(activos) && activos.length > 0) {
+                                listaSupervisoresActivos = activos;
+                                poblarSelectSupervisoresDashboard(activos);
+                                if (rawDatasetMes) {
+                                    rawDatasetMes.supervisores = [...activos];
+                                    aplicarFiltrosLocalesYRenderizar();
+                                }
+                            }
                         }
                     }).catch(() => {});
                 }
@@ -411,14 +452,8 @@
             rawHallazgosTodosFB.forEach(h => { if (h.proyecto) proySet.add(h.proyecto); });
             programacionesMes.forEach(p => { if (p.proyecto) proySet.add(p.proyecto); });
 
-            const supSet = new Set(
-                (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
-                    ? window.SUPERVISION_AUTH.getCachedSupervisores()
-                    : []
-            );
-            reportesAnio.forEach(r => { if (r.supervisor) supSet.add(r.supervisor); });
-            rawHallazgosTodosFB.forEach(h => { if (h.supervisor) supSet.add(h.supervisor); });
-            programacionesMes.forEach(p => { if (p.supervisor) supSet.add(p.supervisor); });
+            // Solo incluir supervisores activos del catálogo oficial (no arrastrar ex-supervisores del histórico)
+            const supervisoresActivos = obtenerListaSupervisoresActivos();
 
             rawDatasetMes = {
                 listaReportes: reportesMes,
@@ -426,7 +461,7 @@
                 hallazgosLista: rawHallazgosTodosFB,
                 programacionesMes: programacionesMes,
                 proyectos: Array.from(proySet),
-                supervisores: Array.from(supSet)
+                supervisores: [...supervisoresActivos]
             };
 
             sincronizarSelectoresDesdeDataset(rawDatasetMes);
@@ -553,10 +588,7 @@
             }
 
             if (modoAdmin) {
-                const supSet = new Set(info.supervisores || []);
-                (info.listaReportes || []).forEach(r => { if (r && r.supervisor) supSet.add(r.supervisor); });
-                (info.hallazgosLista || []).forEach(h => { if (h && h.supervisor) supSet.add(h.supervisor); });
-                poblarSelectSupervisoresDashboard(Array.from(supSet));
+                poblarSelectSupervisoresDashboard(obtenerListaSupervisoresActivos());
             }
         }
 
@@ -636,11 +668,13 @@
             }
 
             const mapa = {};
-            const asegurar = (nombre) => {
-                const key = String(nombre || 'Sin asignar').trim() || 'Sin asignar';
+            const registrarActivo = (nombre) => {
+                const limpio = String(nombre || '').trim();
+                if (!limpio) return null;
+                const key = normSupervisorClave(limpio);
                 if (!mapa[key]) {
                     mapa[key] = {
-                        supervisor: key,
+                        supervisor: limpio,
                         total: 0,
                         sumaPuntaje: 0,
                         conteoPuntaje: 0,
@@ -653,10 +687,17 @@
                 }
                 return mapa[key];
             };
+            const buscarActivo = (nombre) => {
+                const key = normSupervisorClave(nombre);
+                return key ? (mapa[key] || null) : null;
+            };
 
-            (rawDatasetMes?.supervisores || []).forEach(s => asegurar(s));
+            // Solo mostrar supervisores activos actuales
+            obtenerListaSupervisoresActivos().forEach(s => registrarActivo(s));
+
             (reportesFiltradosProy || []).forEach(r => {
-                const row = asegurar(r.supervisor);
+                const row = buscarActivo(r.supervisor);
+                if (!row) return;
                 row.total++;
                 if (r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje))) {
                     row.sumaPuntaje += Number(r.puntaje);
@@ -664,7 +705,8 @@
                 }
             });
             (hallazgosFiltradosProy || []).forEach(h => {
-                const row = asegurar(h.supervisor);
+                const row = buscarActivo(h.supervisor);
+                if (!row) return;
                 if (h.estado === 'Cerrado') {
                     row.cerrados++;
                     if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {
@@ -1874,13 +1916,15 @@
                 elTasaSub.textContent = `${resumenHal.cerrados} cerrados · ${activosTot} pendientes`;
             }
 
-            // 2. Tabla + Gráfico Programadas vs Realizadas por Supervisor
+            // 2. Tabla + Gráfico Programadas vs Realizadas por Supervisor (solo supervisores activos)
             const mapaSup = {};
-            const asegurarSup = (nombre) => {
-                const key = String(nombre || 'Sin asignar').trim() || 'Sin asignar';
+            const registrarSupActivo = (nombre) => {
+                const limpio = String(nombre || '').trim();
+                if (!limpio) return null;
+                const key = normSupervisorClave(limpio);
                 if (!mapaSup[key]) {
                     mapaSup[key] = {
-                        supervisor: key,
+                        supervisor: limpio,
                         programadas: 0,
                         realizadas: 0,
                         pendientes: 0,
@@ -1895,17 +1939,22 @@
                 }
                 return mapaSup[key];
             };
+            const buscarSupActivo = (nombre) => {
+                const key = normSupervisorClave(nombre);
+                return key ? (mapaSup[key] || null) : null;
+            };
 
             if (modoAdmin && supFiltro === 'TODOS') {
-                (rawDatasetMes?.supervisores || []).forEach(s => asegurarSup(s));
+                obtenerListaSupervisoresActivos().forEach(s => registrarSupActivo(s));
             } else if (!modoAdmin && sesionActual && sesionActual.supervisor) {
-                asegurarSup(sesionActual.supervisor);
+                registrarSupActivo(sesionActual.supervisor);
             } else if (supFiltro !== 'TODOS') {
-                asegurarSup(supFiltro);
+                registrarSupActivo(supFiltro);
             }
 
             progActivas.forEach(p => {
-                const row = asegurarSup(p.supervisor);
+                const row = buscarSupActivo(p.supervisor);
+                if (!row) return;
                 row.programadas++;
                 if (p.estado === 'Realizada') row.realizadas++;
                 else if (p.estado === 'Programada') {
@@ -1915,12 +1964,14 @@
             });
 
             (reportesMes || []).forEach(r => {
-                const row = asegurarSup(r.supervisor);
+                const row = buscarSupActivo(r.supervisor);
+                if (!row) return;
                 row.reportesMes++;
             });
 
             (hallazgosFiltrados || []).forEach(h => {
-                const row = asegurarSup(h.supervisor);
+                const row = buscarSupActivo(h.supervisor);
+                if (!row) return;
                 if (h.estado === 'Cerrado') {
                     row.cerrados++;
                     if (h.horasResolucion !== null && h.horasResolucion !== undefined && !isNaN(Number(h.horasResolucion))) {

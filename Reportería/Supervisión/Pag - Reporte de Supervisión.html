@@ -379,16 +379,31 @@
     let _menuProgsRaw = [];
     let _menuHalsRaw = [];
 
-    function detenerResumenRapidoMenu() {
+    function detenerResumenRapidoMenu(ocultarCard = true) {
         try { if (typeof _menuUnsubProg === 'function') _menuUnsubProg(); } catch (e) {}
         try { if (typeof _menuUnsubHal === 'function') _menuUnsubHal(); } catch (e) {}
         _menuUnsubProg = null;
         _menuUnsubHal = null;
         _menuResumenUid = '';
-        const card = document.getElementById('menuResumenRapido');
-        if (card) card.style.display = 'none';
+        if (ocultarCard) {
+            const card = document.getElementById('menuResumenRapido');
+            if (card) card.style.display = 'none';
+        }
     }
-    window.addEventListener('beforeunload', detenerResumenRapidoMenu);
+    window.addEventListener('pagehide', () => detenerResumenRapidoMenu(false));
+    window.addEventListener('pageshow', () => {
+        sincronizarEstadoSesionMenu();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+            window.SUPERVISION_AUTH.ensureFirebaseSession().then(() => {
+                sincronizarEstadoSesionMenu();
+            }).catch(() => {});
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && (!_menuUnsubProg || !_menuUnsubHal)) {
+            sincronizarEstadoSesionMenu();
+        }
+    });
 
     function _obtenerHoyIsoLocal() {
         const d = new Date();
@@ -510,7 +525,7 @@
 
         if (_menuResumenUid === uidKey && _menuUnsubProg && _menuUnsubHal) return;
 
-        detenerResumenRapidoMenu();
+        detenerResumenRapidoMenu(false);
         _menuResumenUid = uidKey;
         const card = document.getElementById('menuResumenRapido');
         if (card) card.style.display = 'block';

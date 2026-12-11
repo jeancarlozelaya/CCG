@@ -638,12 +638,13 @@ function reconstruirVistaDesdeSnapshots() {
             };
         });
 
-    // Construir resumen por supervisor (para vista Equipo del Admin y KPIs)
+    // Construir resumen por supervisor (solo supervisores activos para vista Equipo del Admin)
+    const normClaveSup = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
     const mapaSup = new Map();
     const registrarSup = (nombre) => {
         const limpio = String(nombre || '').trim();
         if (!limpio) return null;
-        const k = norm(limpio);
+        const k = normClaveSup(limpio);
         if (!mapaSup.has(k)) {
             mapaSup.set(k, {
                 supervisor: limpio,
@@ -663,6 +664,10 @@ function reconstruirVistaDesdeSnapshots() {
         }
         return mapaSup.get(k);
     };
+    const buscarSup = (nombre) => {
+        const k = normClaveSup(nombre);
+        return k ? (mapaSup.get(k) || null) : null;
+    };
 
     if (sesionActual.role === 'admin') {
         const baseSups = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getCachedSupervisores === 'function')
@@ -675,7 +680,7 @@ function reconstruirVistaDesdeSnapshots() {
 
     progMesLista.forEach(p => {
         if (p.cancelada || p.estado === 'Cancelada') return;
-        const row = registrarSup(p.colaborador || p.supervisor);
+        const row = buscarSup(p.colaborador || p.supervisor);
         if (!row) return;
         row.programadas++;
         if (p.realizada || p.estado === 'Realizada') row.realizadasProgramadas++;
@@ -684,7 +689,7 @@ function reconstruirVistaDesdeSnapshots() {
     });
 
     reportesMes.forEach(r => {
-        const row = registrarSup(r.supervisor);
+        const row = buscarSup(r.supervisor);
         if (!row) return;
         row.totalReportesMes++;
         if (r.puntaje !== null && r.puntaje !== undefined && !isNaN(Number(r.puntaje))) {
@@ -694,7 +699,7 @@ function reconstruirVistaDesdeSnapshots() {
     });
 
     rawHallazgosTodos.forEach(h => {
-        const row = registrarSup(h.supervisor);
+        const row = buscarSup(h.supervisor);
         if (!row) return;
         if (h.estado === 'Cerrado') row.hallazgosCerrados++;
         else if (h.estado === 'En Proceso') row.hallazgosEnProceso++;
@@ -2126,6 +2131,7 @@ window.addEventListener('DOMContentLoaded', async () => {
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
+                        reconstruirAgendaDesdeSnapshots();
                     });
                 }
             }).catch(() => {});
@@ -2140,6 +2146,7 @@ window.addEventListener('DOMContentLoaded', async () => {
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
+                        reconstruirAgendaDesdeSnapshots();
                     });
                 }
             }

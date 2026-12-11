@@ -24,7 +24,7 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.3.3"></script>
+    <script src="js/supervision-firebase.js?v=3.3.4"></script>
     <script src="js/supervision-auth.js?v=3.3.3"></script>
 </head>
 
@@ -306,10 +306,40 @@
         }
 
         const esAdmin = sesion.role === 'admin';
+        const isDark = document.documentElement.classList.contains('modo-oscuro');
+        const cBgCard = isDark ? '#1e293b' : '#f8fafc';
+        const cBorder = isDark ? '#334155' : '#e2e8f0';
+        const cText = isDark ? '#f1f5f9' : '#0f172a';
+        const cMuted = isDark ? '#94a3b8' : '#64748b';
         let abrirCambioClave = false;
         const emailHtml = sesion.email
-            ? `<div style="font-size:0.84rem; color:#64748b; margin-top:4px;">${sesion.email.replace(/</g, '&lt;')}</div>`
+            ? `<div style="font-size:0.84rem; color:${cMuted}; margin-top:4px;">${sesion.email.replace(/</g, '&lt;')}</div>`
             : '';
+
+        const gpsCardHtml = esAdmin ? `
+            <div style="margin-top:14px; padding:12px 14px; border-radius:12px; background:${cBgCard}; border:1px solid ${cBorder}; text-align:left;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                    <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+                        <span style="width:32px; height:32px; border-radius:9px; background:${isDark ? 'rgba(37,99,235,0.22)' : '#dbeafe'}; color:${isDark ? '#93c5fd' : '#1d4ed8'}; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;">
+                            <i class="fas fa-location-dot"></i>
+                        </span>
+                        <div style="min-width:0;">
+                            <div style="font-weight:700; font-size:0.86rem; color:${cText};">GPS obligatorio en reportes</div>
+                            <span id="pbAdminGpsBadge" style="display:inline-block; margin-top:2px; font-size:0.72rem; font-weight:700; padding:1px 8px; border-radius:999px; background:${isDark ? '#334155' : '#e2e8f0'}; color:${cMuted};">Consultando...</span>
+                        </div>
+                    </div>
+                    <label style="position:relative; display:inline-block; width:46px; height:26px; flex-shrink:0; cursor:pointer; margin:0;" aria-label="Activar o desactivar GPS obligatorio">
+                        <input type="checkbox" id="pbAdminGpsToggle" disabled style="opacity:0; width:0; height:0;">
+                        <span id="pbAdminGpsTrack" style="position:absolute; inset:0; border-radius:999px; background:#94a3b8; transition:background 0.2s ease;"></span>
+                        <span id="pbAdminGpsKnob" style="position:absolute; left:3px; top:3px; width:20px; height:20px; border-radius:50%; background:#ffffff; box-shadow:0 1px 3px rgba(0,0,0,0.28); transition:transform 0.2s ease;"></span>
+                    </label>
+                </div>
+                <div id="pbAdminGpsDesc" style="margin-top:8px; font-size:0.78rem; color:${cMuted}; line-height:1.4;">
+                    Cargando configuración actual...
+                </div>
+            </div>
+        ` : '';
+
         const res = await Swal.fire({
             title: esAdmin ? 'Administrador' : sesion.supervisor,
             html: `
@@ -318,7 +348,8 @@
                         ? 'Acceso completo en tiempo real a programación, reportes, hallazgos y supervisores autorizados.'
                         : 'Tu perfil se carga automáticamente en reportes, programación y hallazgos.'}</div>
                     ${emailHtml}
-                    ${esAdmin ? `<div style="margin-top:10px;"><button type="button" id="pbMenuAdminChangePwd" style="background:none;border:none;color:#2563eb;font-size:0.84rem;font-weight:600;cursor:pointer;text-decoration:underline;"><i class="fas fa-key" style="margin-right:4px;"></i>Cambiar mi contraseña</button></div>` : ''}
+                    ${gpsCardHtml}
+                    ${esAdmin ? `<div style="margin-top:12px;"><button type="button" id="pbMenuAdminChangePwd" style="background:none;border:none;color:#2563eb;font-size:0.84rem;font-weight:600;cursor:pointer;text-decoration:underline;"><i class="fas fa-key" style="margin-right:4px;"></i>Cambiar mi contraseña</button></div>` : ''}
                 </div>
             `,
             icon: 'info',
@@ -336,6 +367,71 @@
                     abrirCambioClave = true;
                     Swal.close();
                 });
+
+                if (esAdmin && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
+                    const chk = document.getElementById('pbAdminGpsToggle');
+                    const track = document.getElementById('pbAdminGpsTrack');
+                    const knob = document.getElementById('pbAdminGpsKnob');
+                    const badge = document.getElementById('pbAdminGpsBadge');
+                    const desc = document.getElementById('pbAdminGpsDesc');
+
+                    const pintarEstadoGps = (activo, cargando = false, extra = '') => {
+                        if (chk) {
+                            chk.checked = Boolean(activo);
+                            chk.disabled = Boolean(cargando);
+                        }
+                        if (track) track.style.background = activo ? '#16a34a' : (isDark ? '#475569' : '#cbd5e1');
+                        if (knob) knob.style.transform = activo ? 'translateX(20px)' : 'translateX(0)';
+                        if (badge) {
+                            if (cargando) {
+                                badge.textContent = 'Guardando...';
+                                badge.style.background = isDark ? 'rgba(59,130,246,0.22)' : '#dbeafe';
+                                badge.style.color = isDark ? '#93c5fd' : '#1d4ed8';
+                            } else if (activo) {
+                                badge.textContent = 'Activado (Obligatorio)';
+                                badge.style.background = isDark ? 'rgba(22,163,74,0.24)' : '#dcfce7';
+                                badge.style.color = isDark ? '#86efac' : '#15803d';
+                            } else {
+                                badge.textContent = 'Desactivado (Oculto)';
+                                badge.style.background = isDark ? '#334155' : '#e2e8f0';
+                                badge.style.color = isDark ? '#cbd5e1' : '#475569';
+                            }
+                        }
+                        if (desc) {
+                            const baseTxt = activo
+                                ? 'Los supervisores deben tener el GPS encendido para iniciar y enviar sus reportes.'
+                                : 'No solicita ni muestra GPS a los supervisores. La duración se sigue registrando en segundo plano.';
+                            desc.textContent = extra ? `${baseTxt} (${extra})` : baseTxt;
+                        }
+                    };
+
+                    const cachedPol = typeof window.SUPERVISION_FB.leerCachePoliticaGps === 'function'
+                        ? window.SUPERVISION_FB.leerCachePoliticaGps()
+                        : null;
+                    if (cachedPol) {
+                        pintarEstadoGps(cachedPol.gpsObligatorio, false);
+                    }
+
+                    window.SUPERVISION_FB.obtenerPoliticaGps(true).then((pol) => {
+                        const info = pol && pol.updatedBy ? `Último cambio: ${pol.updatedBy}` : '';
+                        pintarEstadoGps(Boolean(pol && pol.gpsObligatorio), false, info);
+                    }).catch(() => {
+                        pintarEstadoGps(Boolean(cachedPol && cachedPol.gpsObligatorio), false);
+                    });
+
+                    chk?.addEventListener('change', async () => {
+                        const nuevoValor = chk.checked;
+                        pintarEstadoGps(nuevoValor, true);
+                        try {
+                            const actor = sesion.displayName || sesion.supervisor || sesion.email || 'Administrador';
+                            const resPol = await window.SUPERVISION_FB.guardarPoliticaGps(nuevoValor, actor);
+                            pintarEstadoGps(resPol.gpsObligatorio, false, `Actualizado por ${resPol.updatedBy}`);
+                        } catch (err) {
+                            console.error('Error actualizando política GPS:', err);
+                            pintarEstadoGps(!nuevoValor, false, 'No se pudo guardar');
+                        }
+                    });
+                }
             }
         });
 

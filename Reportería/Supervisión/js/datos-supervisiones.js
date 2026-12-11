@@ -335,6 +335,7 @@
             const $wrapSup = document.getElementById('wrapFiltroSupervisor');
             const $subtitulo = document.getElementById('perfilSubtitulo');
             const $thSel = document.getElementById('thHistorialSelect');
+            const $tabBtnMapa = document.getElementById('tabBtnMapa');
 
             // Mantener oculto el botón de importación histórica de Sheets (código conservado por respaldo)
             if ($btnImportar) $btnImportar.style.display = 'none';
@@ -344,14 +345,20 @@
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
                 if ($thSel) $thSel.style.display = '';
+                if ($tabBtnMapa) $tabBtnMapa.style.display = '';
                 if ($subtitulo) {
                     $subtitulo.textContent = 'Vista en tiempo real de todos los proyectos y supervisores';
                 }
+                sincronizarPoliticaGpsDashboard(false);
             } else {
                 if ($indicadorAdmin) $indicadorAdmin.classList.remove('active');
                 if ($btnPapelera) $btnPapelera.style.display = 'none';
                 if ($wrapSup) $wrapSup.style.display = 'none';
                 if ($thSel) $thSel.style.display = 'none';
+                if ($tabBtnMapa) $tabBtnMapa.style.display = 'none';
+                if (tabDashboardActual === 'mapa') {
+                    cambiarTabDashboard('resumen');
+                }
                 if ($subtitulo) {
                     $subtitulo.textContent = `Perfil de ${sesionActual ? sesionActual.supervisor : 'Supervisor'} · Tus supervisiones y hallazgos en tiempo real`;
                 }
@@ -1089,6 +1096,9 @@
             }
 
             filtrarTablaLocal();
+            if (modoAdmin) {
+                renderizarPanelMapaYTiempos(tabDashboardActual === 'mapa');
+            }
         }
 
         function ordenarDatosPorFecha(datos, direccion = 'desc') {
@@ -2064,6 +2074,9 @@
         }
 
         function cambiarTabDashboard(tab) {
+            if (tab === 'mapa' && !modoAdmin) {
+                tab = 'resumen';
+            }
             tabDashboardActual = tab;
             document.querySelectorAll('.seg-tab').forEach(btn => {
                 const isTarget = btn.getAttribute('data-tab') === tab;
@@ -2079,6 +2092,10 @@
                 if (ultimoContextoEjecutivo) {
                     renderizarGraficoCumplimientoEjecutivo(ultimoContextoEjecutivo.filasSup, ultimoContextoEjecutivo.periodoTexto);
                 }
+            }
+            if (tab === 'mapa' && modoAdmin) {
+                sincronizarPoliticaGpsDashboard(true);
+                renderizarPanelMapaYTiempos(true);
             }
         }
 
@@ -3412,5 +3429,558 @@
                 Swal.fire('Error', 'No se pudo generar el PDF comparativo.', 'error');
             }
         }
+
+        // =========================================================
+        // MAPA DE SUPERVISIONES Y ESTADÍSTICAS DE TIEMPOS (SOLO ADMIN)
+        // =========================================================
+        let mapaLeaflet = null;
+        let mapaMarkersLayer = null;
+        let mapaMarkersById = new Map();
+        let mapaColorModo = 'score'; // 'score' | 'supervisor'
+        let chartDuracionSup = null;
+        let sigChartDuracionSup = '';
+        let politicaGpsDashActual = { gpsObligatorio: false, updatedBy: '' };
+        let reporteFocusedMapaId = '';
+
+        const MAPA_SUP_PALETTE = [
+            '#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed',
+            '#0891b2', '#db2777', '#059669', '#ea580c', '#4f46e5',
+            '#0d9488', '#b45309'
+        ];
+
+        function formatearDuracionMinutos(min) {
+            if (min === null || min === undefined || !Number.isFinite(Number(min))) return '—';
+            const m = Number(min);
+            if (m < 1) return '< 1 min';
+            if (m < 60) return `${Math.round(m)} min`;
+            const h = Math.floor(m / 60);
+            const r = Math.round(m % 60);
+            return r > 0 ? `${h}h ${r}m` : `${h}h`;
+        }
+
+        function calcularDistanciaMetros(lat1, lng1, lat2, lng2) {
+            const vals = [lat1, lng1, lat2, lng2].map(Number);
+            if (vals.some(v => !Number.isFinite(v))) return null;
+            const R = 6371000;
+            const toRad = (d) => (d * Math.PI) / 180;
+            const dLat = toRad(vals[2] - vals[0]);
+            const dLng = toRad(vals[3] - vals[1]);
+            const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(vals[0])) * Math.cos(toRad(vals[2])) * Math.sin(dLng / 2) ** 2;
+            return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+        }
+
+        function tieneGpsValido(rep) {
+            if (!rep) return false;
+            const lat = Number(rep.gpsLat);
+            const lng = Number(rep.gpsLng);
+            return rep.gpsLat !== null && rep.gpsLat !== undefined &&
+                rep.gpsLng !== null && rep.gpsLng !== undefined &&
+                Number.isFinite(lat) && Number.isFinite(lng) &&
+                lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 &&
+                !(lat === 0 && lng === 0);
+        }
+
+        function obtenerColorSupervisorMapa(nombre) {
+            const s = String(nombre || '').trim().toLowerCase();
+            let hash = 0;
+            for (let i = 0; i < s.length; i++) hash = ((hash << 5) - hash) + s.charCodeAt(i);
+            return MAPA_SUP_PALETTE[Math.abs(hash) % MAPA_SUP_PALETTE.length];
+        }
+
+        function obtenerColorPinReporte(rep) {
+            if (mapaColorModo === 'supervisor') {
+                return obtenerColorSupervisorMapa(rep.supervisor);
+            }
+            const p = rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)) ? Number(rep.puntaje) : null;
+            if (p === null) return '#2563eb';
+            if (p >= 90) return '#16a34a';
+            if (p >= 75) return '#d97706';
+            return '#dc2626';
+        }
+
+        function pintarPoliticaGpsDashboardUI(pol, cargando = false) {
+            const estadoEl = document.getElementById('mapaKpiPoliticaEstado');
+            const subEl = document.getElementById('mapaKpiPoliticaSub');
+            const btnEl = document.getElementById('btnTogglePoliticaGpsDash');
+            const activo = Boolean(pol && pol.gpsObligatorio);
+
+            if (estadoEl) {
+                estadoEl.textContent = cargando ? 'Guardando...' : (activo ? 'Activado' : 'Desactivado');
+                estadoEl.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
+                if (!cargando) estadoEl.classList.add(activo ? 'kpi-ok' : 'kpi-warn');
+            }
+            if (subEl) {
+                if (activo) {
+                    subEl.textContent = pol && pol.updatedBy
+                        ? `Exigido al equipo · Por ${pol.updatedBy}`
+                        : 'Exigido a supervisores al iniciar y enviar';
+                } else {
+                    subEl.textContent = 'Oculto al equipo · Solo se registra duración';
+                }
+            }
+            if (btnEl) {
+                btnEl.disabled = Boolean(cargando);
+                btnEl.textContent = activo ? 'Desactivar' : 'Activar';
+                btnEl.className = activo
+                    ? 'btn btn-sm btn-outline-danger fw-semibold'
+                    : 'btn btn-sm btn-success fw-semibold';
+            }
+        }
+
+        async function sincronizarPoliticaGpsDashboard(forzarRed = false) {
+            if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.obtenerPoliticaGps !== 'function') return;
+            try {
+                const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
+                politicaGpsDashActual = pol || { gpsObligatorio: false, updatedBy: '' };
+                pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
+            } catch (e) {}
+        }
+
+        async function togglePoliticaGpsDesdeDashboard() {
+            if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.guardarPoliticaGps !== 'function') return;
+            const nuevoEstado = !Boolean(politicaGpsDashActual && politicaGpsDashActual.gpsObligatorio);
+            const conf = await Swal.fire({
+                icon: 'question',
+                title: nuevoEstado ? '¿Activar GPS obligatorio?' : '¿Desactivar GPS obligatorio?',
+                html: nuevoEstado
+                    ? 'A partir de este momento, los supervisores <strong>deberán tener el GPS encendido</strong> para iniciar y enviar sus reportes.'
+                    : 'Se dejará de solicitar GPS a los supervisores. El sistema continuará registrando la duración de cada visita de forma silenciosa.',
+                showCancelButton: true,
+                confirmButtonText: nuevoEstado ? 'Sí, activar GPS' : 'Sí, desactivar',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: nuevoEstado ? '#16a34a' : '#dc2626'
+            });
+            if (!conf.isConfirmed) return;
+
+            pintarPoliticaGpsDashboardUI({ gpsObligatorio: nuevoEstado }, true);
+            try {
+                const actor = (sesionActual && (sesionActual.displayName || sesionActual.supervisor || sesionActual.email)) || 'Administrador';
+                politicaGpsDashActual = await window.SUPERVISION_FB.guardarPoliticaGps(nuevoEstado, actor);
+                pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
+                Swal.fire({
+                    icon: 'success',
+                    title: nuevoEstado ? 'GPS obligatorio activado' : 'GPS obligatorio desactivado',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
+                });
+            } catch (err) {
+                console.error('Error guardando política GPS:', err);
+                pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
+                Swal.fire('Error', 'No se pudo actualizar la configuración de GPS.', 'error');
+            }
+        }
+
+        function cambiarModoColorMapa(modo) {
+            mapaColorModo = modo === 'supervisor' ? 'supervisor' : 'score';
+            document.getElementById('btnMapaColorScore')?.classList.toggle('active', mapaColorModo === 'score');
+            document.getElementById('btnMapaColorSup')?.classList.toggle('active', mapaColorModo === 'supervisor');
+            renderizarMarcadoresMapa();
+        }
+
+        function inicializarMapaLeafletSiFalta() {
+            if (mapaLeaflet || typeof L === 'undefined') return;
+            const el = document.getElementById('mapaSupervisionesCanvas');
+            if (!el) return;
+            // Centro inicial en Honduras (Tegucigalpa / San Pedro Sula)
+            mapaLeaflet = L.map(el, {
+                center: [14.8, -87.4],
+                zoom: 7,
+                zoomControl: true,
+                scrollWheelZoom: true
+            });
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap'
+            }).addTo(mapaLeaflet);
+            mapaMarkersLayer = L.layerGroup().addTo(mapaLeaflet);
+        }
+
+        function ajustarVistaMapa() {
+            if (!mapaLeaflet) return;
+            const puntos = [];
+            mapaMarkersById.forEach(m => {
+                const ll = m.getLatLng();
+                if (ll) puntos.push([ll.lat, ll.lng]);
+            });
+            if (puntos.length === 1) {
+                mapaLeaflet.setView(puntos[0], 16, { animate: true });
+            } else if (puntos.length > 1) {
+                mapaLeaflet.fitBounds(puntos, { padding: [36, 36], maxZoom: 16, animate: true });
+            } else {
+                mapaLeaflet.setView([14.8, -87.4], 7, { animate: true });
+            }
+        }
+
+        function enfocarReporteEnMapa(reporteId) {
+            if (!reporteId || !mapaLeaflet) return;
+            const marker = mapaMarkersById.get(String(reporteId));
+            if (!marker) return;
+            reporteFocusedMapaId = String(reporteId);
+            document.querySelectorAll('.mapa-report-item').forEach(el => {
+                el.classList.toggle('is-focused', el.getAttribute('data-rep-id') === reporteFocusedMapaId);
+            });
+            const ll = marker.getLatLng();
+            if (ll) {
+                mapaLeaflet.flyTo([ll.lat, ll.lng], 17, { duration: 0.65 });
+                setTimeout(() => marker.openPopup(), 350);
+            }
+        }
+
+        function construirPopupHtmlMapa(rep) {
+            const esc = escapeHtml;
+            const proy = esc(rep.proyecto || 'Sin proyecto');
+            const ubic = esc([rep.ubicacion, rep.subUbicacion].filter(Boolean).join(' · ') || 'Sin ubicación');
+            const sup = esc(rep.supervisor || 'Sin supervisor');
+            const fecha = esc(rep.fecha || rep.fechaIso || '—');
+            const horario = rep.horaInicio && rep.hora
+                ? `${esc(rep.horaInicio.slice(0, 5))} → ${esc(rep.hora.slice(0, 5))}`
+                : esc((rep.hora || rep.gpsCapturadoEn || '—').slice(0, 5));
+            const durTxt = formatearDuracionMinutos(rep.duracionMinutos);
+            const scoreTxt = (rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)))
+                ? `${Number(rep.puntaje).toFixed(1)}%`
+                : '—';
+            const precTxt = (rep.gpsPrecisionM !== null && rep.gpsPrecisionM !== undefined && Number.isFinite(Number(rep.gpsPrecisionM)))
+                ? `±${Math.round(Number(rep.gpsPrecisionM))} m`
+                : '—';
+            const distM = (rep.gpsInicioLat !== undefined && rep.gpsInicioLng !== undefined)
+                ? calcularDistanciaMetros(rep.gpsInicioLat, rep.gpsInicioLng, rep.gpsLat, rep.gpsLng)
+                : null;
+            const distTxt = distM !== null ? (distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`) : '';
+            const safeUrl = String(rep.url || '').trim();
+            const mapsHref = `https://www.google.com/maps?q=${encodeURIComponent(`${rep.gpsLat},${rep.gpsLng}`)}`;
+
+            return `
+                <div class="mapa-popup-card">
+                    <div class="mapa-popup-title">${proy}</div>
+                    <div class="mapa-popup-sub">${ubic}</div>
+                    <div style="font-size:0.78rem; margin-bottom:6px;">
+                        <i class="fas fa-user text-primary me-1"></i><strong>${sup}</strong><br>
+                        <i class="far fa-calendar-alt text-muted me-1"></i>${fecha} · ${horario}
+                    </div>
+                    <div class="mapa-popup-grid">
+                        <div class="mapa-popup-cell">
+                            <div class="mapa-popup-cell-lbl">Duración</div>
+                            <div class="mapa-popup-cell-val">${durTxt}</div>
+                        </div>
+                        <div class="mapa-popup-cell">
+                            <div class="mapa-popup-cell-lbl">Puntaje</div>
+                            <div class="mapa-popup-cell-val">${scoreTxt}</div>
+                        </div>
+                        <div class="mapa-popup-cell">
+                            <div class="mapa-popup-cell-lbl">Precisión GPS</div>
+                            <div class="mapa-popup-cell-val">${precTxt}</div>
+                        </div>
+                        <div class="mapa-popup-cell">
+                            <div class="mapa-popup-cell-lbl">${distTxt ? 'Recorrido' : 'Hallazgos'}</div>
+                            <div class="mapa-popup-cell-val">${distTxt || String(Number(rep.hallazgos) || 0)}</div>
+                        </div>
+                    </div>
+                    <div class="mapa-popup-actions">
+                        ${safeUrl ? `<button type="button" class="mapa-popup-btn-pdf" onclick="verPDF('${safeUrl.replace(/'/g, "\\'")}')"><i class="fas fa-file-pdf me-1"></i>Ver PDF</button>` : ''}
+                        <a class="mapa-popup-btn-ext" href="${mapsHref}" target="_blank" rel="noopener noreferrer"><i class="fas fa-external-link-alt me-1"></i>Google Maps</a>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderizarLeyendaMapa(conGps) {
+            const el = document.getElementById('mapaLegend');
+            if (!el) return;
+            if (mapaColorModo === 'score') {
+                el.innerHTML = `
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#16a34a;"></span>≥ 90%</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#d97706;"></span>75% – 89%</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#dc2626;"></span>&lt; 75%</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#2563eb;"></span>Sin puntaje</span>
+                `;
+                return;
+            }
+            const sups = Array.from(new Set((conGps || []).map(r => r.supervisor).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+            if (!sups.length) {
+                el.innerHTML = '<span class="small text-muted">Sin supervisores con GPS en este periodo</span>';
+                return;
+            }
+            el.innerHTML = sups.map(s => `
+                <span class="mapa-legend-item">
+                    <span class="mapa-dot" style="background:${obtenerColorSupervisorMapa(s)};"></span>${escapeHtml(s)}
+                </span>
+            `).join('');
+        }
+
+        function renderizarMarcadoresMapa() {
+            const lista = Array.isArray(datosTablaGlobal) ? datosTablaGlobal : [];
+            const conGps = lista.filter(tieneGpsValido);
+            const emptyEl = document.getElementById('mapaEmptyState');
+            const emptyDesc = document.getElementById('mapaEmptyStateDesc');
+
+            renderizarLeyendaMapa(conGps);
+
+            if (!mapaLeaflet || !mapaMarkersLayer) return;
+            mapaMarkersLayer.clearLayers();
+            mapaMarkersById.clear();
+
+            if (conGps.length === 0) {
+                if (emptyEl) emptyEl.style.display = 'flex';
+                if (emptyDesc) {
+                    emptyDesc.textContent = politicaGpsDashActual && politicaGpsDashActual.gpsObligatorio
+                        ? 'El GPS obligatorio está activado. Los nuevos reportes enviados en este periodo aparecerán aquí con su pin exacto.'
+                        : 'El GPS obligatorio está desactivado actualmente. Actívalo desde tu perfil de Administrador o arriba para empezar a mapear ubicaciones.';
+                }
+                return;
+            }
+            if (emptyEl) emptyEl.style.display = 'none';
+
+            conGps.forEach((rep) => {
+                const rid = String(rep.id || rep.reporteId || `${rep.gpsLat}_${rep.gpsLng}`);
+                const color = obtenerColorPinReporte(rep);
+                const iniciales = String(rep.supervisor || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || 'S';
+                const icon = L.divIcon({
+                    className: 'mapa-pin-marker',
+                    html: `<div class="mapa-pin-circle" style="background:${color};">${escapeHtml(iniciales)}</div>`,
+                    iconSize: [22, 22],
+                    iconAnchor: [11, 11],
+                    popupAnchor: [0, -12]
+                });
+                const marker = L.marker([Number(rep.gpsLat), Number(rep.gpsLng)], { icon });
+                marker.bindPopup(construirPopupHtmlMapa(rep), { maxWidth: 290 });
+                marker.addTo(mapaMarkersLayer);
+                mapaMarkersById.set(rid, marker);
+            });
+
+            ajustarVistaMapa();
+        }
+
+        function renderizarListaReportesMapa() {
+            const cont = document.getElementById('listaReportesMapa');
+            if (!cont) return;
+            const q = (document.getElementById('buscarReporteMapa')?.value || '').trim().toLowerCase();
+            const lista = (Array.isArray(datosTablaGlobal) ? datosTablaGlobal : []).filter(r => {
+                if (!q) return true;
+                return (r.proyecto || '').toLowerCase().includes(q) ||
+                    (r.supervisor || '').toLowerCase().includes(q) ||
+                    (r.ubicacion || '').toLowerCase().includes(q) ||
+                    (r.fecha || '').toLowerCase().includes(q);
+            });
+
+            if (lista.length === 0) {
+                cont.innerHTML = `<div class="text-center text-muted small py-4">No hay reportes en este periodo.</div>`;
+                return;
+            }
+
+            cont.innerHTML = lista.slice(0, 120).map(rep => {
+                const rid = String(rep.id || rep.reporteId || '');
+                const hasGps = tieneGpsValido(rep);
+                const durVal = (rep.duracionMinutos !== null && rep.duracionMinutos !== undefined && Number.isFinite(Number(rep.duracionMinutos)))
+                    ? Number(rep.duracionMinutos)
+                    : null;
+                const durChip = durVal !== null
+                    ? `<span class="mapa-meta-chip ${durVal < 3 ? 'dur-short' : 'dur-ok'}" title="${durVal < 3 ? 'Supervisión muy corta (< 3 min)' : 'Duración registrada'}"><i class="far fa-clock"></i>${formatearDuracionMinutos(durVal)}</span>`
+                    : `<span class="mapa-meta-chip gps-off"><i class="far fa-clock"></i>Sin tiempo</span>`;
+                const gpsChip = hasGps
+                    ? `<span class="mapa-meta-chip gps-ok"><i class="fas fa-map-marker-alt"></i>${rep.gpsPrecisionM ? `±${Math.round(Number(rep.gpsPrecisionM))}m` : 'GPS'}</span>`
+                    : `<span class="mapa-meta-chip gps-off"><i class="fas fa-location-arrow"></i>Sin GPS</span>`;
+                const scoreChip = (rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)))
+                    ? `<span class="mapa-meta-chip">${Number(rep.puntaje).toFixed(0)}%</span>`
+                    : '';
+                const clickAttr = hasGps ? `onclick="enfocarReporteEnMapa('${rid.replace(/'/g, "\\'")}')"` : '';
+                const focusCls = reporteFocusedMapaId === rid ? ' is-focused' : '';
+
+                return `
+                    <div class="mapa-report-item ${hasGps ? 'has-gps' : ''}${focusCls}" data-rep-id="${escapeHtml(rid)}" ${clickAttr}>
+                        <div class="mapa-report-title">${escapeHtml(rep.proyecto || 'Sin proyecto')}${rep.ubicacion ? ' · ' + escapeHtml(rep.ubicacion) : ''}</div>
+                        <div class="mapa-report-sub">${escapeHtml(rep.supervisor || 'Sin supervisor')} · ${escapeHtml(rep.fecha || '')}${rep.hora ? ' ' + escapeHtml(String(rep.hora).slice(0, 5)) : ''}</div>
+                        <div class="mapa-report-meta">${gpsChip}${durChip}${scoreChip}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderizarEstadisticasMapaYTiempos() {
+            const lista = Array.isArray(datosTablaGlobal) ? datosTablaGlobal : [];
+            const mesVal = parseInt(document.getElementById('filtroMes')?.value, 10) || (new Date().getMonth() + 1);
+            const anioVal = document.getElementById('filtroAnio')?.value || new Date().getFullYear();
+            const periodoChip = document.getElementById('mapaPeriodoChip');
+            if (periodoChip) periodoChip.textContent = `${mesesNombres[mesVal - 1] || ''} ${anioVal}`;
+
+            const conDur = lista.filter(r => r.duracionMinutos !== null && r.duracionMinutos !== undefined && Number.isFinite(Number(r.duracionMinutos)));
+            const conGps = lista.filter(tieneGpsValido);
+
+            const sumaDur = conDur.reduce((acc, r) => acc + Number(r.duracionMinutos), 0);
+            const promDur = conDur.length > 0 ? (sumaDur / conDur.length) : null;
+            const minDur = conDur.length > 0 ? Math.min(...conDur.map(r => Number(r.duracionMinutos))) : null;
+            const maxDur = conDur.length > 0 ? Math.max(...conDur.map(r => Number(r.duracionMinutos))) : null;
+            const pctGps = lista.length > 0 ? Math.round((conGps.length / lista.length) * 100) : 0;
+
+            const setEl = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+            setEl('mapaKpiDuracionProm', promDur !== null ? formatearDuracionMinutos(promDur) : '—');
+            setEl('mapaKpiDuracionRango', conDur.length > 0
+                ? `Mín: ${formatearDuracionMinutos(minDur)} · Máx: ${formatearDuracionMinutos(maxDur)}`
+                : 'Se registra automáticamente en cada envío');
+            setEl('mapaKpiGpsCobertura', `${pctGps}%`);
+            setEl('mapaKpiGpsDetalle', `${conGps.length} de ${lista.length} reporte${lista.length === 1 ? '' : 's'} con GPS`);
+            setEl('mapaKpiTiempoTotal', conDur.length > 0 ? formatearDuracionMinutos(sumaDur) : '—');
+            setEl('mapaKpiTiempoTotalSub', `${conDur.length} supervisión${conDur.length === 1 ? '' : 'es'} cronometrada${conDur.length === 1 ? '' : 's'}`);
+
+            // Agrupar por supervisor
+            const mapaSup = {};
+            lista.forEach(r => {
+                const nom = String(r.supervisor || 'Sin asignar').trim();
+                const key = normSupervisorClave(nom) || 'sin_asignar';
+                if (!mapaSup[key]) {
+                    mapaSup[key] = {
+                        supervisor: nom,
+                        total: 0,
+                        duraciones: [],
+                        gpsCount: 0,
+                        precisiones: []
+                    };
+                }
+                const row = mapaSup[key];
+                row.total++;
+                if (r.duracionMinutos !== null && r.duracionMinutos !== undefined && Number.isFinite(Number(r.duracionMinutos))) {
+                    row.duraciones.push(Number(r.duracionMinutos));
+                }
+                if (tieneGpsValido(r)) {
+                    row.gpsCount++;
+                    if (r.gpsPrecisionM !== null && r.gpsPrecisionM !== undefined && Number.isFinite(Number(r.gpsPrecisionM))) {
+                        row.precisiones.push(Number(r.gpsPrecisionM));
+                    }
+                }
+            });
+
+            const filas = Object.values(mapaSup).map(row => {
+                const prom = row.duraciones.length ? row.duraciones.reduce((a, b) => a + b, 0) / row.duraciones.length : null;
+                const min = row.duraciones.length ? Math.min(...row.duraciones) : null;
+                const max = row.duraciones.length ? Math.max(...row.duraciones) : null;
+                const precProm = row.precisiones.length ? Math.round(row.precisiones.reduce((a, b) => a + b, 0) / row.precisiones.length) : null;
+                const gpsPct = row.total > 0 ? Math.round((row.gpsCount / row.total) * 100) : 0;
+                return { ...row, prom, min, max, precProm, gpsPct };
+            }).sort((a, b) => (b.total - a.total) || a.supervisor.localeCompare(b.supervisor, 'es'));
+
+            // Tabla por supervisor
+            const tbody = document.getElementById('tablaMapaSupervisores');
+            if (tbody) {
+                if (!filas.length) {
+                    tbody.innerHTML = `<tr><td colspan="7" class="text-center text-muted py-4">No hay supervisiones registradas en este periodo.</td></tr>`;
+                } else {
+                    tbody.innerHTML = filas.map(f => {
+                        const shortAlert = f.min !== null && f.min < 3;
+                        const minMaxHtml = f.min !== null
+                            ? `<span class="${shortAlert ? 'text-danger fw-bold' : ''}" title="${shortAlert ? 'Incluye al menos una supervisión menor a 3 min' : ''}">${formatearDuracionMinutos(f.min)}</span> / ${formatearDuracionMinutos(f.max)}`
+                            : '—';
+                        const gpsColor = f.gpsPct >= 90 ? 'text-success' : (f.gpsPct > 0 ? 'text-warning' : 'text-muted');
+                        return `
+                            <tr>
+                                <td class="fw-semibold">${escapeHtml(f.supervisor)}</td>
+                                <td class="text-center fw-bold">${f.total}</td>
+                                <td class="text-center fw-bold text-primary">${formatearDuracionMinutos(f.prom)}</td>
+                                <td class="text-center small">${minMaxHtml}</td>
+                                <td class="text-center fw-semibold ${gpsColor}">${f.gpsCount} / ${f.total} <span class="small text-muted">(${f.gpsPct}%)</span></td>
+                                <td class="text-center small">${f.precProm !== null ? `±${f.precProm} m` : '—'}</td>
+                                <td class="text-center">
+                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="filtrarPorSupervisorDesdeResumen('${escapeHtml(f.supervisor).replace(/'/g, "\\'")}')">
+                                        Ver
+                                    </button>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            }
+
+            // Gráfico de duración promedio por supervisor
+            const wrapChart = document.getElementById('mapaChartDuracionWrap');
+            const emptyChart = document.getElementById('mapaChartEmpty');
+            const canvas = document.getElementById('chartDuracionSup');
+            const conDurSup = filas.filter(f => f.prom !== null);
+            if (!wrapChart || !canvas || typeof Chart === 'undefined') return;
+
+            if (conDurSup.length === 0) {
+                wrapChart.style.display = 'none';
+                if (emptyChart) emptyChart.style.display = 'block';
+                if (chartDuracionSup) {
+                    chartDuracionSup.destroy();
+                    chartDuracionSup = null;
+                    sigChartDuracionSup = '';
+                }
+                return;
+            }
+
+            wrapChart.style.display = 'block';
+            if (emptyChart) emptyChart.style.display = 'none';
+
+            const esOscuro = document.documentElement.classList.contains('modo-oscuro');
+            const textColor = esOscuro ? '#cbd5e1' : '#475569';
+            const gridColor = esOscuro ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+            const labels = conDurSup.map(f => f.supervisor);
+            const values = conDurSup.map(f => Number(f.prom.toFixed(1)));
+            const colors = conDurSup.map(f => obtenerColorSupervisorMapa(f.supervisor));
+            const sig = JSON.stringify([esOscuro, labels, values]);
+
+            if (!chartDuracionSup) {
+                chartDuracionSup = new Chart(canvas, {
+                    type: 'bar',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: 'Duración promedio (min)',
+                            data: values,
+                            backgroundColor: colors,
+                            borderRadius: 6,
+                            maxBarThickness: 46
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        animation: { duration: 240 },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: (ctx) => `Promedio: ${formatearDuracionMinutos(ctx.raw)}`
+                                }
+                            }
+                        },
+                        scales: {
+                            x: { ticks: { color: textColor, font: { size: 11 } }, grid: { display: false } },
+                            y: {
+                                beginAtZero: true,
+                                title: { display: true, text: 'Minutos', color: textColor, font: { weight: 'bold', size: 11 } },
+                                ticks: { color: textColor, font: { size: 10 } },
+                                grid: { color: gridColor }
+                            }
+                        }
+                    }
+                });
+                sigChartDuracionSup = sig;
+            } else if (sigChartDuracionSup !== sig) {
+                chartDuracionSup.data.labels = labels;
+                chartDuracionSup.data.datasets[0].data = values;
+                chartDuracionSup.data.datasets[0].backgroundColor = colors;
+                chartDuracionSup.options.scales.x.ticks.color = textColor;
+                chartDuracionSup.options.scales.y.ticks.color = textColor;
+                chartDuracionSup.options.scales.y.title.color = textColor;
+                chartDuracionSup.options.scales.y.grid.color = gridColor;
+                chartDuracionSup.update('none');
+                sigChartDuracionSup = sig;
+            }
+        }
+
+        function renderizarPanelMapaYTiempos(panelVisible = false) {
+            if (!modoAdmin) return;
+            renderizarEstadisticasMapaYTiempos();
+            renderizarListaReportesMapa();
+            if (panelVisible) {
+                inicializarMapaLeafletSiFalta();
+                setTimeout(() => {
+                    if (mapaLeaflet) {
+                        mapaLeaflet.invalidateSize();
+                        renderizarMarcadoresMapa();
+                    }
+                }, 80);
+            }
+        }
+
 
 

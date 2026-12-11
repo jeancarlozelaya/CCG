@@ -36,6 +36,120 @@ let multipleData = {};
 
 // ID único del reporte actual de la sesión (persistente hasta clearSession)
 let reporteIdSesion = null;
+let inicioSupervisionMs = null;
+let horaInicioSupervision = '';
+let gpsInicioSesion = null;
+let gpsFinSesion = null;
+let gpsObligatorioPolitica = false;
+
+function formatearHoraHHMMSS(fecha = new Date()) {
+    return `${String(fecha.getHours()).padStart(2, '0')}:${String(fecha.getMinutes()).padStart(2, '0')}:${String(fecha.getSeconds()).padStart(2, '0')}`;
+}
+
+function registrarInicioSupervisionSiFalta() {
+    if (!inicioSupervisionMs) {
+        const ahora = new Date();
+        inicioSupervisionMs = ahora.getTime();
+        horaInicioSupervision = formatearHoraHHMMSS(ahora);
+    }
+}
+
+async function sincronizarPoliticaGpsSilenciosa(forzarRed = false) {
+    try {
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
+            const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
+            gpsObligatorioPolitica = Boolean(pol && pol.gpsObligatorio === true);
+            return gpsObligatorioPolitica;
+        }
+    } catch (e) {}
+    return gpsObligatorioPolitica;
+}
+
+function solicitarPosicionGeolocation(options) {
+    return new Promise((resolve, reject) => {
+        if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
+            reject({ code: -1, message: 'Tu navegador no soporta geolocalización GPS.' });
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const c = pos && pos.coords ? pos.coords : null;
+                if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) {
+                    reject({ code: -2, message: 'Coordenadas GPS inválidas.' });
+                    return;
+                }
+                resolve({
+                    lat: Number(c.latitude.toFixed(6)),
+                    lng: Number(c.longitude.toFixed(6)),
+                    precisionM: Number.isFinite(c.accuracy) ? Math.round(c.accuracy) : null,
+                    hora: formatearHoraHHMMSS(new Date())
+                });
+            },
+            (err) => reject(err || { code: 2, message: 'No se pudo obtener ubicación.' }),
+            options
+        );
+    });
+}
+
+async function obtenerPosicionGpsActual() {
+    try {
+        return await solicitarPosicionGeolocation({
+            enableHighAccuracy: true,
+            timeout: 14000,
+            maximumAge: 25000
+        });
+    } catch (err) {
+        if (err && err.code === 1) throw err; // Permiso denegado explícitamente
+        return await solicitarPosicionGeolocation({
+            enableHighAccuracy: false,
+            timeout: 10000,
+            maximumAge: 45000
+        });
+    }
+}
+
+async function asegurarGpsObligatorio(momento = 'inicio') {
+    const requerido = await sincronizarPoliticaGpsSilenciosa(false);
+    if (!requerido) return null;
+
+    while (true) {
+        showLoadingOverlay(
+            'Por favor espera un momento...',
+            momento === 'envio' ? 'Verificando ubicación GPS antes de guardar...' : 'Verificando ubicación GPS...'
+        );
+        try {
+            const pos = await obtenerPosicionGpsActual();
+            hideLoadingOverlay();
+            return pos;
+        } catch (err) {
+            hideLoadingOverlay();
+            let detalle = 'Asegúrate de tener el GPS / Ubicación activado en tu dispositivo y buena señal.';
+            if (err && err.code === 1) {
+                detalle = 'El permiso de ubicación fue bloqueado. Activa el permiso de Ubicación en los ajustes del navegador para este sitio y vuelve a intentarlo.';
+            } else if (err && err.code === 3) {
+                detalle = 'El GPS tardó demasiado en responder. Verifica que la ubicación esté encendida e inténtalo nuevamente.';
+            } else if (err && err.code === -1) {
+                detalle = 'Este navegador no soporta ubicación GPS. Abre el sistema desde un dispositivo con GPS activo.';
+            }
+            const res = await Swal.fire({
+                icon: 'warning',
+                title: 'Ubicación GPS obligatoria',
+                html: `<div style="font-size:0.92rem; line-height:1.5;">
+                    <p class="mb-2">Para ${momento === 'envio' ? 'guardar y enviar este reporte' : 'iniciar la supervisión'} es obligatorio tener el <strong>GPS activo</strong>.</p>
+                    <p class="small text-muted mb-0">${detalle}</p>
+                </div>`,
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-location-crosshairs me-1"></i> Reintentar GPS',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#2563eb',
+                allowOutsideClick: false
+            });
+            if (!res.isConfirmed) {
+                return false;
+            }
+        }
+    }
+}
 
 let $form, $progressBar;
 let logoBase64_Cache = null;
@@ -1900,6 +2014,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 poblarSelectSupervisoresReporte(activos);
             });
         }
+        sincronizarPoliticaGpsSilenciosa(true).catch(() => {});
         inicializarAnotadorFoto();
         actualizarScoreEnVivo();
         await actualizarContadorPendientes();
@@ -1928,6 +2043,14 @@ document.addEventListener('DOMContentLoaded', async function() {
             const tieneFiltroUbicacion = filtro && filtro.ubicaciones && filtro.ubicaciones.length > 0 && filtro.ubicaciones.includes(ubicacion);
             if (tieneFiltroUbicacion) { Swal.fire('Sin páginas disponibles', `No hay páginas de calificación disponibles para la ubicación "${ubicacion}" del proyecto "${proyecto}".`, 'warning'); return; }
         }
+        if (!gpsInicioSesion) {
+            const posIni = await asegurarGpsObligatorio('inicio');
+            if (posIni === false) return;
+            if (posIni && typeof posIni === 'object') {
+                gpsInicioSesion = posIni;
+            }
+        }
+        registrarInicioSupervisionSiFalta();
         if (huboCambios || !window.paginasYaGeneradas) {
             const $btn = $(this);
             const originalText = $btn.html();
@@ -1941,12 +2064,14 @@ document.addEventListener('DOMContentLoaded', async function() {
                 const pageOrder = getPageOrder();
                 const nextPageIndex = pageOrder.indexOf('pagina-1') + 1;
                 if (nextPageIndex < pageOrder.length) navegarPagina(pageOrder[nextPageIndex]);
+                saveSession();
             } catch (error) { Swal.fire('Error', 'Hubo un problema al reconstruir las páginas.', 'error'); }
             finally { $btn.prop('disabled', false).html(originalText); window.isReconstruyendoPaginas = false; }
         } else {
             const pageOrder = getPageOrder();
             const nextPageIndex = pageOrder.indexOf('pagina-1') + 1;
             if (nextPageIndex < pageOrder.length) navegarPagina(pageOrder[nextPageIndex]);
+            saveSession();
         }
     });
 
@@ -1983,6 +2108,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
 
     $form.on('change', '.btn-check', function() {
+        registrarInicioSupervisionSiFalta();
         const name = $(this).attr('name');
         const val = $(this).val();
         const $commentContainer = $(`#comentario-${name}`);
@@ -2112,6 +2238,10 @@ async function saveSession() {
         ubicacion: $('#select-ubicacion').val() || '',
         subUbicacion: $('#select-sub-ubicacion').val() || '',
         reporteId: obtenerOCrearReporteIdSesion(),
+        inicioSupervisionMs: inicioSupervisionMs || null,
+        horaInicioSupervision: horaInicioSupervision || '',
+        gpsInicioSesion: gpsInicioSesion || null,
+        gpsFinSesion: gpsFinSesion || null,
         toggles: {}, radios: {}, comentariosPreguntas: {},
         fotos: selectedFiles,
         multipleData: multipleData,
@@ -2167,6 +2297,10 @@ async function loadSession() {
         validarPagina1();
         if (data.reporteId) reporteIdSesion = data.reporteId;
         else reporteIdSesion = generarReporteId();
+        inicioSupervisionMs = Number.isFinite(Number(data.inicioSupervisionMs)) ? Number(data.inicioSupervisionMs) : (data.timestamp || null);
+        horaInicioSupervision = data.horaInicioSupervision || '';
+        gpsInicioSesion = (data.gpsInicioSesion && Number.isFinite(Number(data.gpsInicioSesion.lat))) ? data.gpsInicioSesion : null;
+        gpsFinSesion = (data.gpsFinSesion && Number.isFinite(Number(data.gpsFinSesion.lat))) ? data.gpsFinSesion : null;
         window.lastProyectoSeleccionado = data.proyecto || null;
         window.lastUbicacionSeleccionada = data.ubicacion || null;
         window.lastSubUbicacionSeleccionada = data.subUbicacion || null;
@@ -2248,6 +2382,10 @@ async function clearSession() {
     selectedFiles = {};
     multipleData = {};
     reporteIdSesion = null;
+    inicioSupervisionMs = null;
+    horaInicioSupervision = '';
+    gpsInicioSesion = null;
+    gpsFinSesion = null;
     window.lastProyectoSeleccionado = null;
     window.lastUbicacionSeleccionada = null;
     window.lastSubUbicacionSeleccionada = null;
@@ -2841,12 +2979,23 @@ async function generatePDFContent(doc, data, yPosRef) {
 
 async function generatePDF() {
     Swal.close();
-    showLoadingOverlay("Procesando...", "Generando documento PDF...");
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('p', 'pt', 'letter');
     let data;
     try { data = await getDataFromStoreSession(SESSION_KEY_DB); } catch (e) { data = null; }
     if (!data) { hideLoadingOverlay(); Swal.fire('Error', 'No se encontraron datos de sesión.', 'error'); return; }
+
+    // Si el administrador activó el GPS obligatorio, capturarlo antes de generar/guardar el reporte
+    const gpsFinalCapturado = await asegurarGpsObligatorio('envio');
+    if (gpsFinalCapturado === false) {
+        return;
+    }
+    if (gpsFinalCapturado && typeof gpsFinalCapturado === 'object') {
+        gpsFinSesion = gpsFinalCapturado;
+        if (!gpsInicioSesion) gpsInicioSesion = gpsFinalCapturado;
+    }
+
+    showLoadingOverlay("Procesando...", "Generando documento PDF...");
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('p', 'pt', 'letter');
     let fechaFormateada = 'dd-mm-aaaa';
     if (data.fecha) { const parts = data.fecha.split('-'); if (parts.length === 3) fechaFormateada = `${parts[2]}-${parts[1]}-${parts[0]}`; }
     const proyecto = data.proyecto || 'Proyecto';
@@ -2919,6 +3068,14 @@ async function generatePDF() {
             await saveSession();
         }
 
+        const inicioRealMs = inicioSupervisionMs || data.inicioSupervisionMs || data.timestamp || null;
+        const duracionMinCalc = inicioRealMs
+            ? Math.max(0.1, Math.min(1440, Number(((Date.now() - inicioRealMs) / 60000).toFixed(1))))
+            : null;
+        const horaInicioFinal = horaInicioSupervision || data.horaInicioSupervision || (inicioRealMs ? formatearHoraHHMMSS(new Date(inicioRealMs)) : '');
+        const gpsFinFinal = gpsFinSesion || data.gpsFinSesion || null;
+        const gpsIniFinal = gpsInicioSesion || data.gpsInicioSesion || null;
+
         const reporteParaGuardar = {
             reporteId: reporteIdSesion,
             programacionId: programacionIdActual || '',
@@ -2926,6 +3083,16 @@ async function generatePDF() {
             proyecto, ubicacion, subUbicacion,
             fecha: data.fecha || fechaFormateada,
             hora: horaActual,
+            horaInicio: horaInicioFinal,
+            duracionMinutos: duracionMinCalc,
+            gpsLat: gpsFinFinal ? gpsFinFinal.lat : null,
+            gpsLng: gpsFinFinal ? gpsFinFinal.lng : null,
+            gpsPrecisionM: gpsFinFinal ? gpsFinFinal.precisionM : null,
+            gpsCapturadoEn: gpsFinFinal ? (gpsFinFinal.hora || horaActual) : '',
+            gpsInicioLat: gpsIniFinal ? gpsIniFinal.lat : null,
+            gpsInicioLng: gpsIniFinal ? gpsIniFinal.lng : null,
+            gpsInicioPrecisionM: gpsIniFinal ? gpsIniFinal.precisionM : null,
+            gpsObligatorioActivo: Boolean(gpsObligatorioPolitica),
             nombreArchivo: nombreArchivoFinal,
             pdfBase64: pdfBase64.split(',')[1],
             resumenExtra: contenidoColumnaD,
@@ -3205,6 +3372,16 @@ async function procesarColaDeEnvio(listaDeReportes) {
                                 fecha: reporte.fecha,
                                 fechaIso: fechaIsoFb,
                                 hora: reporte.hora || '',
+                                horaInicio: reporte.horaInicio || '',
+                                duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
+                                gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
+                                gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
+                                gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
+                                gpsCapturadoEn: reporte.gpsCapturadoEn || '',
+                                gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
+                                gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
+                                gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
+                                gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
                                 puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
                                 seleccionMultiple: reporte.resumenExtra || ''
                             },

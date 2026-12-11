@@ -94,6 +94,22 @@ service cloud.firestore {
       return !(field in data) || data[field] == null || data[field] is int || data[field] is float;
     }
 
+    function isOptionalNumberRangeOrNull(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (
+        (data[field] is int || data[field] is float) &&
+        data[field] >= minVal &&
+        data[field] <= maxVal
+      );
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
     // ==================== ENTITY VALIDATION BLUEPRINTS ====================
 
     function isValidSupAdmin(data) {
@@ -151,6 +167,15 @@ service cloud.firestore {
         data.version is int &&
         data.version >= 1 &&
         data.version <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupGpsPolicy(data) {
+      return data.keys().hasAll(['gpsObligatorio', 'updatedBy', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['gpsObligatorio', 'updatedBy', 'updatedByUid', 'updatedAt']) &&
+        data.gpsObligatorio is bool &&
+        isValidString(data.updatedBy, 2, 100) &&
+        isValidId(data.updatedByUid) &&
         data.updatedAt is timestamp;
     }
 
@@ -240,6 +265,10 @@ service cloud.firestore {
           'subUbicacion', 'fecha', 'fechaIso', 'hora', 'dia', 'mes', 'anio',
           'puntaje', 'hallazgos', 'url', 'seleccionMultiple', 'programacionId',
           'eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor',
+          'horaInicio', 'duracionMinutos',
+          'gpsLat', 'gpsLng', 'gpsPrecisionM',
+          'gpsInicioLat', 'gpsInicioLng', 'gpsInicioPrecisionM',
+          'gpsCapturadoEn', 'gpsObligatorioActivo',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.reporteId) &&
@@ -264,6 +293,16 @@ service cloud.firestore {
         isValidString(data.fechaEliminacion, 0, 20) &&
         isValidString(data.horaEliminacion, 0, 20) &&
         isValidString(data.eliminadoPor, 0, 100) &&
+        isOptionalBoundedString(data, 'horaInicio', 20) &&
+        isOptionalNumberRangeOrNull(data, 'duracionMinutos', 0, 1440) &&
+        isOptionalNumberRangeOrNull(data, 'gpsLat', -90, 90) &&
+        isOptionalNumberRangeOrNull(data, 'gpsLng', -180, 180) &&
+        isOptionalNumberRangeOrNull(data, 'gpsPrecisionM', 0, 100000) &&
+        isOptionalNumberRangeOrNull(data, 'gpsInicioLat', -90, 90) &&
+        isOptionalNumberRangeOrNull(data, 'gpsInicioLng', -180, 180) &&
+        isOptionalNumberRangeOrNull(data, 'gpsInicioPrecisionM', 0, 100000) &&
+        isOptionalBoundedString(data, 'gpsCapturadoEn', 30) &&
+        isOptionalBool(data, 'gpsObligatorioActivo') &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -350,14 +389,25 @@ service cloud.firestore {
       allow delete: if isValidEmailId(email) && isAdmin();
     }
 
-    // 3. Admin-only Module Config & Seed Markers
+    // 3. Admin-only Module Config & Seed Markers (with gps_policy readable by active team)
     match /sup_config/{configId} {
-      allow get: if isValidId(configId) && isAdmin();
+      allow get: if isValidId(configId) && (
+        isAdmin() ||
+        (configId == 'gps_policy' && isAuthorizedSupervisor())
+      );
       allow list: if isAdmin();
-      allow create: if isVerifiedUser() && isValidId(configId) && isValidSupConfig(incoming()) &&
-        incoming().updatedAt == request.time && isAdmin();
-      allow update: if isVerifiedUser() && isValidId(configId) && isValidSupConfig(incoming()) &&
-        incoming().updatedAt == request.time && isAdmin();
+      allow create: if isVerifiedUser() && isValidId(configId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin() && (
+          (configId == 'gps_policy' && isValidSupGpsPolicy(incoming()) && incoming().updatedByUid == request.auth.uid) ||
+          (configId != 'gps_policy' && isValidSupConfig(incoming()))
+        );
+      allow update: if isVerifiedUser() && isValidId(configId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin() && (
+          (configId == 'gps_policy' && isValidSupGpsPolicy(incoming()) && incoming().updatedByUid == request.auth.uid) ||
+          (configId != 'gps_policy' && isValidSupConfig(incoming()))
+        );
       allow delete: if isValidId(configId) && isAdmin();
     }
 

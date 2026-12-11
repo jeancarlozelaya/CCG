@@ -20,17 +20,19 @@
     
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
-    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.3.3">
+    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.3.4">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.3.3"></script>
+    <script src="js/supervision-firebase.js?v=3.3.4"></script>
     <script src="js/supervision-auth.js?v=3.3.3"></script>
 </head>
 <body>
@@ -238,6 +240,9 @@
                     </button>
                     <button type="button" class="seg-tab" data-tab="ejecutivo" role="tab" aria-selected="false" onclick="cambiarTabDashboard('ejecutivo')">
                         <i class="fas fa-chart-pie me-2"></i>Indicadores Ejecutivos
+                    </button>
+                    <button type="button" class="seg-tab" id="tabBtnMapa" data-tab="mapa" role="tab" aria-selected="false" style="display: none;" onclick="cambiarTabDashboard('mapa')">
+                        <i class="fas fa-map-marked-alt me-2"></i>Mapa y Tiempos
                     </button>
                 </div>
             </div>
@@ -538,6 +543,140 @@
                 </div>
             </div>
 
+            <!-- ==================== TAB 4: MAPA Y TIEMPOS (SOLO ADMINISTRADOR) ==================== -->
+            <div id="panel-mapa" class="workspace-panel" style="display: none;">
+                <!-- KPIs de Tiempos y GPS -->
+                <div class="exec-kpi-grid mb-4">
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-stopwatch me-1"></i>Duración Promedio</div>
+                        <div class="exec-kpi-value" id="mapaKpiDuracionProm">—</div>
+                        <div class="exec-kpi-sub" id="mapaKpiDuracionRango">Sin tiempos registrados aún</div>
+                    </div>
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-map-marker-alt me-1"></i>Cobertura GPS</div>
+                        <div class="exec-kpi-value" id="mapaKpiGpsCobertura">0%</div>
+                        <div class="exec-kpi-sub" id="mapaKpiGpsDetalle">0 de 0 reportes con GPS</div>
+                    </div>
+                    <div class="exec-kpi-card">
+                        <div class="exec-kpi-label"><i class="fas fa-hourglass-half me-1"></i>Tiempo Total en Campo</div>
+                        <div class="exec-kpi-value" id="mapaKpiTiempoTotal">—</div>
+                        <div class="exec-kpi-sub" id="mapaKpiTiempoTotalSub">0 supervisiones cronometradas</div>
+                    </div>
+                    <div class="exec-kpi-card mapa-policy-card">
+                        <div class="exec-kpi-label"><i class="fas fa-shield-alt me-1"></i>GPS Obligatorio</div>
+                        <div class="d-flex align-items-center justify-content-between gap-2 mt-1">
+                            <div class="exec-kpi-value" id="mapaKpiPoliticaEstado" style="font-size: 1.15rem;">Desactivado</div>
+                            <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" id="btnTogglePoliticaGpsDash" onclick="togglePoliticaGpsDesdeDashboard()">
+                                Activar
+                            </button>
+                        </div>
+                        <div class="exec-kpi-sub mt-1" id="mapaKpiPoliticaSub">Configurable también desde tu perfil</div>
+                    </div>
+                </div>
+
+                <!-- Mapa Interactivo + Lista de Ubicaciones -->
+                <div class="row g-4 mb-4">
+                    <div class="col-lg-8">
+                        <div class="card-custom h-100">
+                            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center border-bottom pb-2 mb-3 gap-2">
+                                <div>
+                                    <h5 class="text-secondary mb-1">
+                                        <i class="fas fa-map-marked-alt me-2"></i>Mapa de Supervisiones
+                                    </h5>
+                                    <div class="small text-muted" id="mapaSubtitulo">Ubicación GPS registrada al enviar cada reporte (OpenStreetMap)</div>
+                                </div>
+                                <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <div class="btn-group btn-group-sm" role="group" aria-label="Color de marcadores">
+                                        <button type="button" class="btn btn-outline-primary active" id="btnMapaColorScore" onclick="cambiarModoColorMapa('score')">
+                                            Por puntaje
+                                        </button>
+                                        <button type="button" class="btn btn-outline-primary" id="btnMapaColorSup" onclick="cambiarModoColorMapa('supervisor')">
+                                            Por supervisor
+                                        </button>
+                                    </div>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="ajustarVistaMapa()" title="Centrar todos los puntos">
+                                        <i class="fas fa-compress-arrows-alt me-1"></i>Centrar
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="mapa-stage-wrap">
+                                <div id="mapaSupervisionesCanvas" class="mapa-canvas"></div>
+                                <div id="mapaEmptyState" class="mapa-empty-overlay" style="display: none;">
+                                    <div class="mapa-empty-box">
+                                        <i class="fas fa-map-pin fa-2x mb-2 text-primary opacity-75"></i>
+                                        <div class="fw-bold mb-1">Sin ubicaciones GPS en este periodo</div>
+                                        <div class="small text-muted" id="mapaEmptyStateDesc">
+                                            Los reportes enviados con el GPS obligatorio activado aparecerán aquí con su pin exacto y duración.
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="mapa-legend mt-2" id="mapaLegend">
+                                <span class="mapa-legend-item"><span class="mapa-dot" style="background:#16a34a;"></span>≥ 90%</span>
+                                <span class="mapa-legend-item"><span class="mapa-dot" style="background:#d97706;"></span>75% – 89%</span>
+                                <span class="mapa-legend-item"><span class="mapa-dot" style="background:#dc2626;"></span>&lt; 75%</span>
+                                <span class="mapa-legend-item"><span class="mapa-dot" style="background:#2563eb;"></span>Sin puntaje</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4">
+                        <div class="card-custom h-100 d-flex flex-column">
+                            <div class="border-bottom pb-2 mb-2">
+                                <h5 class="text-secondary mb-1">
+                                    <i class="fas fa-route me-2"></i>Reportes del Periodo
+                                </h5>
+                                <div class="small text-muted">Toca un reporte con GPS para ubicarlo en el mapa</div>
+                            </div>
+                            <div class="input-group input-group-sm mb-2">
+                                <span class="input-group-text bg-light border-end-0"><i class="fas fa-search text-muted"></i></span>
+                                <input type="text" id="buscarReporteMapa" class="form-control border-start-0" placeholder="Filtrar supervisor o proyecto..." oninput="renderizarListaReportesMapa()">
+                            </div>
+                            <div id="listaReportesMapa" class="mapa-sidebar-list flex-grow-1"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Estadísticas de Duración y GPS por Supervisor -->
+                <div class="card-custom">
+                    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center border-bottom pb-2 mb-3 gap-2">
+                        <div>
+                            <h5 class="text-secondary mb-1">
+                                <i class="fas fa-chart-bar me-2"></i>Estadísticas de Duración y GPS por Supervisor
+                            </h5>
+                            <div class="small text-muted">Tiempo invertido por supervisión, cobertura GPS y precisión promedio del equipo</div>
+                        </div>
+                        <span class="exec-period-chip" id="mapaPeriodoChip">—</span>
+                    </div>
+
+                    <div class="exec-chart-wrap mb-3" id="mapaChartDuracionWrap">
+                        <canvas id="chartDuracionSup"></canvas>
+                    </div>
+                    <div id="mapaChartEmpty" class="exec-empty-box mb-3" style="display: none;">
+                        <i class="far fa-clock me-2"></i>Aún no hay supervisiones con tiempo de duración registrado en este periodo.
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Supervisor</th>
+                                    <th class="text-center" style="width: 100px;">Reportes</th>
+                                    <th class="text-center" style="width: 130px;">Duración Prom.</th>
+                                    <th class="text-center" style="width: 150px;">Mín. / Máx.</th>
+                                    <th class="text-center" style="width: 130px;">Con GPS</th>
+                                    <th class="text-center" style="width: 120px;">Precisión Prom.</th>
+                                    <th class="text-center" style="width: 105px;">Filtrar</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tablaMapaSupervisores"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
         </div>
 
         <div id="alertNoData" class="alert alert-warning text-center mt-4 shadow-sm" style="display:none;">
@@ -588,6 +727,6 @@
         </div>
     </div>
 
-    <script src="js/datos-supervisiones.js?v=3.3.3" defer></script>
+    <script src="js/datos-supervisiones.js?v=3.3.4" defer></script>
 </body>
 </html>

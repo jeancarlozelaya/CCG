@@ -1436,34 +1436,67 @@ window.SUPERVISION_FB = (function () {
             targetSupervisorUid = user.uid;
         }
 
+        const numEnRango = (val, min, max, decimales = null) => {
+            if (val === null || val === undefined || val === '') return null;
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < min || n > max) return null;
+            return decimales !== null ? Number(n.toFixed(decimales)) : n;
+        };
+
+        const reporteDocData = {
+            reporteId: reporteId,
+            supervisorUid: targetSupervisorUid,
+            supervisor: supNombre,
+            proyecto: truncar(reporte.proyecto, 120),
+            ubicacion: truncar(reporte.ubicacion || '', 160),
+            subUbicacion: truncar(reporte.subUbicacion || '', 160),
+            fecha: truncar(fechaDisplay, 20),
+            fechaIso: fechaIso,
+            hora: truncar(reporte.hora || '', 20),
+            dia: dia,
+            mes: mes,
+            anio: anio,
+            puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
+            hallazgos: Array.isArray(hallazgos) ? hallazgos.length : 0,
+            url: truncar(reporte.url || '', 500),
+            seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
+            programacionId: truncar(programacionId || '', 128),
+            eliminado: false,
+            fechaEliminacion: '',
+            horaEliminacion: '',
+            eliminadoPor: '',
+            createdAt: sdk.serverTimestamp(),
+            updatedAt: sdk.serverTimestamp()
+        };
+
+        if (reporte.horaInicio) reporteDocData.horaInicio = truncar(reporte.horaInicio, 20);
+        const durMin = numEnRango(reporte.duracionMinutos, 0, 1440, 1);
+        if (durMin !== null) reporteDocData.duracionMinutos = durMin;
+        const gLat = numEnRango(reporte.gpsLat, -90, 90, 6);
+        const gLng = numEnRango(reporte.gpsLng, -180, 180, 6);
+        if (gLat !== null && gLng !== null) {
+            reporteDocData.gpsLat = gLat;
+            reporteDocData.gpsLng = gLng;
+            const gPrec = numEnRango(reporte.gpsPrecisionM, 0, 100000, 0);
+            if (gPrec !== null) reporteDocData.gpsPrecisionM = gPrec;
+            if (reporte.gpsCapturadoEn) reporteDocData.gpsCapturadoEn = truncar(reporte.gpsCapturadoEn, 30);
+        }
+        const gIniLat = numEnRango(reporte.gpsInicioLat, -90, 90, 6);
+        const gIniLng = numEnRango(reporte.gpsInicioLng, -180, 180, 6);
+        if (gIniLat !== null && gIniLng !== null) {
+            reporteDocData.gpsInicioLat = gIniLat;
+            reporteDocData.gpsInicioLng = gIniLng;
+            const gIniPrec = numEnRango(reporte.gpsInicioPrecisionM, 0, 100000, 0);
+            if (gIniPrec !== null) reporteDocData.gpsInicioPrecisionM = gIniPrec;
+        }
+        if (typeof reporte.gpsObligatorioActivo === 'boolean') {
+            reporteDocData.gpsObligatorioActivo = reporte.gpsObligatorioActivo;
+        }
+
         const path = `sup_reportes/${reporteId}`;
         try {
             const batch = sdk.writeBatch(db);
-            batch.set(sdk.doc(db, 'sup_reportes', reporteId), {
-                reporteId: reporteId,
-                supervisorUid: targetSupervisorUid,
-                supervisor: supNombre,
-                proyecto: truncar(reporte.proyecto, 120),
-                ubicacion: truncar(reporte.ubicacion || '', 160),
-                subUbicacion: truncar(reporte.subUbicacion || '', 160),
-                fecha: truncar(fechaDisplay, 20),
-                fechaIso: fechaIso,
-                hora: truncar(reporte.hora || '', 20),
-                dia: dia,
-                mes: mes,
-                anio: anio,
-                puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
-                hallazgos: Array.isArray(hallazgos) ? hallazgos.length : 0,
-                url: truncar(reporte.url || '', 500),
-                seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
-                programacionId: truncar(programacionId || '', 128),
-                eliminado: false,
-                fechaEliminacion: '',
-                horaEliminacion: '',
-                eliminadoPor: '',
-                createdAt: sdk.serverTimestamp(),
-                updatedAt: sdk.serverTimestamp()
-            });
+            batch.set(sdk.doc(db, 'sup_reportes', reporteId), reporteDocData);
 
             const hallazgoIds = [];
             (hallazgos || []).forEach((h, idx) => {
@@ -2369,6 +2402,93 @@ window.SUPERVISION_FB = (function () {
         return _configSyncPromise;
     }
 
+    // ==================== POLÍTICA DE GPS OBLIGATORIO (ADMIN) ====================
+    const GPS_POLICY_CACHE_KEY = 'pibrisa_sup_gps_policy_v1';
+
+    function leerCachePoliticaGps() {
+        try {
+            const raw = localStorage.getItem(GPS_POLICY_CACHE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.gpsObligatorio === 'boolean') return parsed;
+        } catch (e) {}
+        return null;
+    }
+
+    function guardarCachePoliticaGps(policy) {
+        try {
+            localStorage.setItem(GPS_POLICY_CACHE_KEY, JSON.stringify({
+                gpsObligatorio: Boolean(policy && policy.gpsObligatorio),
+                updatedBy: String((policy && policy.updatedBy) || ''),
+                updatedAtMs: Number((policy && policy.updatedAtMs) || 0),
+                cachedAt: Date.now()
+            }));
+        } catch (e) {}
+    }
+
+    async function obtenerPoliticaGps(forzarRed = false) {
+        const cached = leerCachePoliticaGps();
+        if (!forzarRed && cached && (Date.now() - (cached.cachedAt || 0)) < 15000) {
+            return cached;
+        }
+        try {
+            const user = await waitForAuthReady();
+            if (!user) {
+                return cached || { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+            }
+            const ref = sdk.doc(db, 'sup_config', 'gps_policy');
+            const snap = await sdk.getDoc(ref);
+            if (!snap.exists()) {
+                const def = { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+                guardarCachePoliticaGps(def);
+                return def;
+            }
+            const d = snap.data() || {};
+            const res = {
+                gpsObligatorio: d.gpsObligatorio === true,
+                updatedBy: String(d.updatedBy || ''),
+                updatedAtMs: _parsearTimestampMs(d.updatedAt) || 0
+            };
+            guardarCachePoliticaGps(res);
+            return res;
+        } catch (err) {
+            console.warn('No se pudo leer política GPS (usando caché/predeterminado):', err);
+            return cached || { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+        }
+    }
+
+    async function guardarPoliticaGps(gpsObligatorio, updatedByNombre = '') {
+        await ensureInit();
+        const user = auth && auth.currentUser ? auth.currentUser : await waitForAuthReady();
+        if (!user) {
+            throw new Error('Debes iniciar sesión como Administrador para cambiar esta configuración.');
+        }
+        const path = 'sup_config/gps_policy';
+        const rawActor = String(updatedByNombre || user.displayName || user.email || 'Administrador').trim();
+        const updatedBy = (rawActor.length >= 2 ? rawActor : 'Administrador').slice(0, 100);
+        const flag = Boolean(gpsObligatorio);
+        try {
+            await sdk.setDoc(sdk.doc(db, 'sup_config', 'gps_policy'), {
+                gpsObligatorio: flag,
+                updatedBy: updatedBy,
+                updatedByUid: user.uid,
+                updatedAt: sdk.serverTimestamp()
+            });
+            const res = {
+                gpsObligatorio: flag,
+                updatedBy: updatedBy,
+                updatedAtMs: Date.now()
+            };
+            guardarCachePoliticaGps(res);
+            try {
+                window.dispatchEvent(new CustomEvent('pibrisa:gps-policy-actualizada', { detail: res }));
+            } catch (e) {}
+            return res;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
     return {
         OperationType,
         ensureInit,
@@ -2424,6 +2544,9 @@ window.SUPERVISION_FB = (function () {
         listarHistorialEditor,
         eliminarVersionHistorialEditor,
         suscribirConfigEditor,
-        sincronizarConfigCatalogos
+        sincronizarConfigCatalogos,
+        obtenerPoliticaGps,
+        guardarPoliticaGps,
+        leerCachePoliticaGps
     };
 })();

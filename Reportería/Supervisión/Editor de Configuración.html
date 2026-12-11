@@ -25,7 +25,7 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 
-    <link rel="stylesheet" href="css/editor-supervision.css?v=3.2.0">
+    <link rel="stylesheet" href="css/editor-supervision.css?v=3.3.1">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
     <script src="js/supervision-firebase.js?v=3.2.0"></script>
@@ -52,13 +52,8 @@
 
         <!-- Contenido principal del Editor (solo Administrador) -->
         <section id="editorApp" style="display:none;">
-            <!-- Barra de sesión + búsqueda rápida global -->
+            <!-- Búsqueda rápida global -->
             <div class="session-bar">
-                <div class="session-info">
-                    <span class="role-badge"><i class="fas fa-user-shield"></i> Administrador</span>
-                    <strong id="lblAdminNombre">—</strong>
-                    <span class="text-muted small" id="lblAdminEmail"></span>
-                </div>
                 <div class="global-search-wrap">
                     <div class="global-search-input-box">
                         <i class="fas fa-search"></i>
@@ -105,18 +100,18 @@
                         <ul class="dropdown-menu dropdown-menu-end">
                             <li>
                                 <button type="button" class="dropdown-item" id="btnExportarJson">
-                                    <i class="fas fa-download me-2 text-primary"></i>Descargar respaldo JSON
+                                    <i class="fas fa-download me-2 text-primary"></i>Guardar copia en archivo
                                 </button>
                             </li>
                             <li>
                                 <button type="button" class="dropdown-item" id="btnImportarJson">
-                                    <i class="fas fa-upload me-2 text-success"></i>Importar respaldo JSON
+                                    <i class="fas fa-upload me-2 text-success"></i>Cargar copia desde archivo
                                 </button>
                             </li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <button type="button" class="dropdown-item text-danger" id="btnRestaurarBase">
-                                    <i class="fas fa-undo-alt me-2"></i>Restaurar valores de fábrica
+                                    <i class="fas fa-shield-halved me-2"></i>Restaurar configuración inicial
                                 </button>
                             </li>
                         </ul>
@@ -124,6 +119,9 @@
                     <input type="file" id="inputImportJson" accept=".json,application/json" style="display:none;">
                 </div>
             </div>
+
+            <!-- Escudo Verificador anti-errores -->
+            <div class="health-bar" id="editorHealthBar" style="display:none;"></div>
 
             <!-- Resumen numérico rápido -->
             <div class="stats-strip">
@@ -285,7 +283,7 @@
                         <div>
                             <h2 class="editor-card-title"><i class="fas fa-layer-group"></i>Páginas del Formulario</h2>
                             <div class="small text-muted mt-1">
-                                Arrastra <i class="fas fa-grip-vertical"></i> para cambiar el orden en que aparecen al supervisor. La portada y la página final son fijas.
+                                Ordena las áreas con las flechas <strong>↑ ↓</strong> o arrastrando <i class="fas fa-grip-vertical"></i>. La portada y el cierre siempre quedan fijos para evitar errores.
                             </div>
                         </div>
                         <button type="button" class="btn btn-primary btn-sm" id="btnNuevaPagina">
@@ -301,9 +299,14 @@
                 <div class="editor-card">
                     <div class="editor-card-head">
                         <h2 class="editor-card-title"><i class="fas fa-list-check"></i>Preguntas por Área</h2>
-                        <button type="button" class="btn btn-primary btn-sm" id="btnNuevaPregunta">
-                            <i class="fas fa-plus me-1"></i>Nueva pregunta
-                        </button>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <button type="button" class="btn btn-outline-primary btn-sm" id="btnAgregarVariasPreguntas" title="Pegar varias preguntas a la vez (una por línea)">
+                                <i class="fas fa-paste me-1"></i>Pegar varias
+                            </button>
+                            <button type="button" class="btn btn-primary btn-sm" id="btnNuevaPregunta">
+                                <i class="fas fa-plus me-1"></i>Nueva pregunta
+                            </button>
+                        </div>
                     </div>
                     <div class="row g-2 align-items-end mb-3">
                         <div class="col-md-6">
@@ -311,12 +314,18 @@
                             <select class="form-select" id="pregAreaSelect"></select>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label small fw-bold" for="buscarPreguntaInput">Filtrar preguntas</label>
+                            <label class="form-label small fw-bold" for="buscarPreguntaInput">Buscar en esta área</label>
                             <input type="search" class="form-control" id="buscarPreguntaInput" placeholder="Buscar texto de pregunta...">
                         </div>
                     </div>
+                    <form id="formQuickAddPregunta" class="quick-add-box mb-3">
+                        <input type="text" class="form-control" id="inputQuickPregunta" placeholder="Escribe una nueva pregunta aquí y presiona Enter para agregarla al instante..." maxlength="280">
+                        <button type="submit" class="btn btn-primary fw-semibold flex-shrink-0">
+                            <i class="fas fa-plus me-1"></i>Agregar rápido
+                        </button>
+                    </form>
                     <div class="small text-muted mb-2">
-                        <i class="fas fa-grip-vertical me-1"></i>Arrastra las preguntas para reordenarlas (cuando no haya texto en el buscador).
+                        Usa las flechas <strong>↑ ↓</strong> o arrastra <i class="fas fa-grip-vertical"></i> para cambiar el orden (cuando el buscador esté vacío).
                     </div>
                     <div class="item-list" id="listaPreguntas"></div>
                 </div>
@@ -327,17 +336,17 @@
                 <div class="editor-card">
                     <div class="editor-card-head">
                         <div>
-                            <h2 class="editor-card-title"><i class="fas fa-filter"></i>Filtros de Páginas por Proyecto / Ubicación</h2>
+                            <h2 class="editor-card-title"><i class="fas fa-filter"></i>Qué áreas se muestran en cada lugar</h2>
                             <div class="small text-muted mt-1">
-                                Si un proyecto o ubicación no tiene filtro, mostrará todas las páginas. Prioridad: <strong>Sub-Ubicación</strong> &gt; <strong>Ubicación</strong> &gt; <strong>Proyecto general (*)</strong>.
+                                Si un lugar no tiene filtro, el supervisor verá <strong>todas las páginas</strong>. Si agregas una regla más específica (Sub-Ubicación), esa tiene prioridad sobre la regla general.
                             </div>
                         </div>
                         <div class="d-flex gap-2 flex-wrap">
                             <button type="button" class="btn btn-outline-primary btn-sm" id="btnClonarFiltrosProyecto" title="Copiar filtros y listas de este proyecto a otro">
-                                <i class="fas fa-copy me-1"></i>Clonar a otro proyecto
+                                <i class="fas fa-copy me-1"></i>Copiar a otro proyecto
                             </button>
                             <button type="button" class="btn btn-primary btn-sm" id="btnNuevoFiltro">
-                                <i class="fas fa-plus me-1"></i>Nueva regla de filtro
+                                <i class="fas fa-plus me-1"></i>Elegir áreas para un lugar
                             </button>
                         </div>
                     </div>
@@ -409,12 +418,12 @@
                                 En modo <strong>campo abierto</strong>, el supervisor podrá agregar tantos elementos como necesite escribiendo su nombre libremente.
                             </div>
 
-                            <div class="d-flex gap-2 flex-wrap">
-                                <button type="button" class="btn btn-primary btn-sm" id="btnGuardarReglaLista">
-                                    <i class="fas fa-check me-1"></i>Aplicar regla
-                                </button>
+                            <div class="d-flex justify-content-between align-items-center gap-2 flex-wrap">
+                                <span class="lista-autosave-pill" id="listaAutoSaveBadge">
+                                    <i class="fas fa-check-circle"></i> Los cambios se aplican automáticamente en el borrador
+                                </span>
                                 <button type="button" class="btn btn-outline-danger btn-sm" id="btnEliminarReglaLista" style="display:none;">
-                                    <i class="fas fa-trash me-1"></i>Quitar regla
+                                    <i class="fas fa-trash me-1"></i>Quitar regla y usar modo estándar
                                 </button>
                             </div>
                         </div>
@@ -475,45 +484,34 @@
                 <form id="formModalPagina">
                     <div class="modal-body">
                         <input type="hidden" id="editPaginaIndex" value="-1">
+                        <input type="hidden" id="pagTipoSelect" value="simple">
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold small" for="pagTituloInput">Título visible de la página</label>
-                            <input type="text" class="form-control" id="pagTituloInput" placeholder="Ej. Comedor y Cafetería" maxlength="120" required>
+                            <label class="form-label fw-bold small" for="pagTituloInput">Nombre del área o página</label>
+                            <input type="text" class="form-control" id="pagTituloInput" placeholder="Ej. Comedor y Cafetería, Baños, Estacionamiento" maxlength="120" required>
+                            <div class="form-text">Es el título exacto que verá el supervisor en su celular.</div>
                         </div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold small" for="pagTipoSelect">Tipo de evaluación</label>
-                            <select class="form-select" id="pagTipoSelect">
-                                <option value="simple">Simple (una sola calificación del área)</option>
-                                <option value="multiple">Múltiple (permite agregar varios elementos como baños, pasillos, oficinas...)</option>
-                            </select>
+                            <label class="form-label fw-bold small d-block mb-2">¿Cómo evaluará el supervisor esta área?</label>
+                            <div class="mode-switch-cards mb-0">
+                                <div class="mode-card active" id="pagTipoCardSimple" data-pag-tipo="simple">
+                                    <div class="mode-card-title"><i class="fas fa-file-alt text-primary"></i>Área única (Simple)</div>
+                                    <div class="mode-card-desc">Se califica una sola vez por visita. Ej: <em>Recepción</em>, <em>Comedor</em>, <em>Bodega</em>.</div>
+                                </div>
+                                <div class="mode-card" id="pagTipoCardMultiple" data-pag-tipo="multiple">
+                                    <div class="mode-card-title"><i class="fas fa-cubes text-purple"></i>Varios elementos (Múltiple)</div>
+                                    <div class="mode-card-desc">Permite evaluar varios del mismo tipo. Ej: <em>Baño 1, Baño 2</em> o <em>Elevador A, B</em>.</div>
+                                </div>
+                            </div>
                         </div>
 
-                        <div class="mb-3" id="pagNombreItemWrap" style="display:none;">
-                            <label class="form-label fw-bold small" for="pagNombreItemInput">Nombre del elemento (singular)</label>
+                        <div class="mb-2" id="pagNombreItemWrap" style="display:none;">
+                            <label class="form-label fw-bold small" for="pagNombreItemInput">¿Cómo se llama cada elemento? (en singular)</label>
                             <input type="text" class="form-control" id="pagNombreItemInput" placeholder="Ej. Baño, Elevador, Pasillo, Oficina" maxlength="80">
-                            <div class="form-text">Se muestra en los botones como "Agregar Baño" o "Agregar Oficina".</div>
-                        </div>
-
-                        <div class="form-check form-switch mb-2">
-                            <input class="form-check-input" type="checkbox" id="pagManualIdSwitch">
-                            <label class="form-check-label small fw-semibold" for="pagManualIdSwitch">Personalizar identificadores técnicos (opcional)</label>
-                        </div>
-
-                        <div id="pagPreviewAuto" class="preview-id-box mb-2">
-                            ID: <code id="prevPagId">—</code> · Área: <code id="prevPagArea">—</code>
-                        </div>
-
-                        <div id="pagManualIdFields" style="display:none;">
-                            <div class="row g-2">
-                                <div class="col-sm-6">
-                                    <label class="form-label small fw-bold" for="pagIdInput">ID de página</label>
-                                    <input type="text" class="form-control form-control-sm" id="pagIdInput" placeholder="pagina-ejemplo">
-                                </div>
-                                <div class="col-sm-6">
-                                    <label class="form-label small fw-bold" for="pagAreaKeyInput">Clave de área (areaKey)</label>
-                                    <input type="text" class="form-control form-control-sm" id="pagAreaKeyInput" placeholder="ejemplo">
-                                </div>
+                            <div class="supervisor-preview-chip mt-2" id="pagBotonSupervisorPreview">
+                                <i class="fas fa-mobile-screen-button"></i>
+                                <span>El supervisor verá el botón: <strong>+ Agregar Elemento</strong></span>
                             </div>
                         </div>
                     </div>
@@ -533,7 +531,7 @@
         <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title fw-bold" id="modalFiltroTitle">Regla de filtro de páginas</h5>
+                    <h5 class="modal-title fw-bold" id="modalFiltroTitle">Elegir áreas visibles</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <form id="formModalFiltro">
@@ -541,20 +539,29 @@
                         <input type="hidden" id="editFiltroKeyOriginal" value="">
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold small">Alcance de esta regla</label>
-                            <div class="d-flex flex-wrap gap-3">
-                                <div class="form-check">
+                            <label class="form-label fw-bold small d-block mb-2">¿A dónde aplica esta regla?</label>
+                            <div class="scope-cards-grid">
+                                <label class="scope-card" for="alcanceProyecto">
                                     <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceProyecto" value="proyecto">
-                                    <label class="form-check-label small fw-semibold" for="alcanceProyecto">Todo el proyecto (*)</label>
-                                </div>
-                                <div class="form-check">
+                                    <div>
+                                        <div class="scope-card-title">Todo el proyecto</div>
+                                        <div class="scope-card-desc">Aplica a todas sus sucursales</div>
+                                    </div>
+                                </label>
+                                <label class="scope-card" for="alcanceUbicacion">
                                     <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceUbicacion" value="ubicacion" checked>
-                                    <label class="form-check-label small fw-semibold" for="alcanceUbicacion">Ubicación específica</label>
-                                </div>
-                                <div class="form-check">
+                                    <div>
+                                        <div class="scope-card-title">Solo una ubicación</div>
+                                        <div class="scope-card-desc">Ej. una sucursal específica</div>
+                                    </div>
+                                </label>
+                                <label class="scope-card" for="alcanceSubUbicacion">
                                     <input class="form-check-input" type="radio" name="filtroAlcance" id="alcanceSubUbicacion" value="sububicacion">
-                                    <label class="form-check-label small fw-semibold" for="alcanceSubUbicacion">Ubicación + Sub-Ubicación</label>
-                                </div>
+                                    <div>
+                                        <div class="scope-card-title">Una sub-ubicación</div>
+                                        <div class="scope-card-desc">Ej. un nivel o torre puntual</div>
+                                    </div>
+                                </label>
                             </div>
                         </div>
 
@@ -569,12 +576,18 @@
                             </div>
                         </div>
 
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <label class="form-label fw-bold small mb-0">Páginas habilitadas para este destino</label>
-                            <div class="d-flex gap-2">
-                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnFiltroMarcarTodas">Todas</button>
-                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFiltroDesmarcarTodas">Ninguna</button>
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                            <div>
+                                <label class="form-label fw-bold small mb-0">Marca las páginas que verá el supervisor</label>
+                                <span class="tag-chip tag-blue ms-1" id="lblContadorPaginasFiltro">0 seleccionadas</span>
                             </div>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btnFiltroMarcarTodas">Marcar todas</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnFiltroDesmarcarTodas">Desmarcar todas</button>
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <input type="search" class="form-control form-control-sm" id="buscarPaginaFiltroModal" placeholder="Buscar página por nombre...">
                         </div>
                         <div class="pages-check-grid" id="filtroPaginasCheckboxes"></div>
                     </div>
@@ -595,20 +608,27 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold">
-                        <i class="fas fa-cloud-upload-alt me-2 text-primary"></i>Resumen antes de publicar
+                        <i class="fas fa-cloud-upload-alt me-2 text-primary"></i>Revisión final antes de publicar
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body">
+                    <div id="diffHealthWarnings" class="mb-3" style="display:none;"></div>
                     <div id="diffResumenStats" class="diff-summary-strip mb-3"></div>
                     <div id="diffResumenLista" class="diff-list mb-3"></div>
+                    <div class="autosave-info-banner mb-3">
+                        <i class="fas fa-shield-halved text-primary"></i>
+                        <div class="small">
+                            <strong>Publicación segura:</strong> Se creará automáticamente un punto en el historial de la nube para que puedas volver atrás si algún día lo necesitas.
+                        </div>
+                    </div>
                     <div>
-                        <label class="form-label small fw-bold" for="inputNotaPublicacion">Nota de versión (se guarda en el historial de la nube)</label>
-                        <input type="text" class="form-control" id="inputNotaPublicacion" maxlength="200" placeholder="Ej. Se agregaron filtros para nueva sucursal...">
+                        <label class="form-label small fw-bold" for="inputNotaPublicacion">Nota de qué cambiaste (opcional)</label>
+                        <input type="text" class="form-control" id="inputNotaPublicacion" maxlength="200" placeholder="Ej. Se agregaron áreas para nueva sucursal...">
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Seguir editando</button>
                     <button type="button" class="btn btn-primary fw-bold" id="btnConfirmarPublicacion">
                         <i class="fas fa-cloud-upload-alt me-1"></i>Confirmar y publicar en Firebase
                     </button>
@@ -675,6 +695,6 @@
     </div>
 
     <!-- Script principal del Editor -->
-    <script src="js/editor-supervision.js?v=3.2.0" defer></script>
+    <script src="js/editor-supervision.js?v=3.3.1" defer></script>
 </body>
 </html>

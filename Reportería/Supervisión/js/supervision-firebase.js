@@ -192,7 +192,8 @@ window.SUPERVISION_FB = (function () {
 
     async function waitForAuthReady() {
         await ensureInit();
-        return authReadyPromise;
+        await authReadyPromise;
+        return auth ? (auth.currentUser || null) : null;
     }
 
     function onAuthChange(cb) {
@@ -1418,23 +1419,52 @@ window.SUPERVISION_FB = (function () {
         if (!user) throw new Error('Debes iniciar sesión para guardar el reporte.');
 
         const reporteId = truncar(reporte.reporteId || generarIdSeguro('SUP'), 128).replace(/[^a-zA-Z0-9_-]/g, '_');
-        const fechaIso = truncar(reporte.fechaIso, 10);
+
+        // Normalizar fechaIso (YYYY-MM-DD) y fechaDisplay (DD/MM/YYYY) de forma estricta
+        const rawIso = truncar(reporte.fechaIso || '', 20);
+        const rawFecha = truncar(reporte.fecha || '', 20);
+        let fechaIso = '';
+        if (/^\d{4}-\d{2}-\d{2}/.test(rawIso)) {
+            fechaIso = rawIso.slice(0, 10);
+        } else if (/^\d{4}-\d{2}-\d{2}/.test(rawFecha)) {
+            fechaIso = rawFecha.slice(0, 10);
+        } else {
+            const mSlash = rawFecha.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+            if (mSlash) {
+                fechaIso = `${mSlash[3]}-${mSlash[2].padStart(2, '0')}-${mSlash[1].padStart(2, '0')}`;
+            } else {
+                const hoyNow = new Date();
+                fechaIso = `${hoyNow.getFullYear()}-${String(hoyNow.getMonth() + 1).padStart(2, '0')}-${String(hoyNow.getDate()).padStart(2, '0')}`;
+            }
+        }
         const parts = fechaIso.split('-');
         const anio = parseInt(parts[0], 10) || new Date().getFullYear();
         const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
         const dia = parseInt(parts[2], 10) || new Date().getDate();
-        const fechaDisplay = reporte.fecha || `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`;
+        const fechaDisplay = `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`;
 
-        const supNombre = truncar(reporte.supervisor, 100);
+        let supNombre = truncar(reporte.supervisor || user.displayName || '', 100);
         let targetSupervisorUid = user.uid;
+        let esAdmin = false;
         try {
-            const esAdmin = await verificarEsAdmin(user);
+            esAdmin = await verificarEsAdmin(user);
             if (esAdmin && supNombre) {
                 targetSupervisorUid = truncar(await resolverUidSupervisorPorNombreAdmin(supNombre), 128);
+            } else if (!esAdmin) {
+                // Garantizar perfil activo en /sup_usuarios/{uid} antes de crear el reporte
+                const acceso = await obtenerAccesoPorEmail(user.email);
+                if (acceso && acceso.nombre && supNombre.length < 2) {
+                    supNombre = truncar(acceso.nombre, 100);
+                }
+                const perfilActual = await obtenerPerfilUsuario(user.uid).catch(() => null);
+                if (!perfilActual && acceso && acceso.estado === 'Activo') {
+                    await registrarPerfilSupervisor(user, acceso.nombre || supNombre || 'Supervisor');
+                }
             }
         } catch (e) {
             targetSupervisorUid = user.uid;
         }
+        if (supNombre.length < 2) supNombre = 'Supervisor';
 
         const numEnRango = (val, min, max, decimales = null) => {
             if (val === null || val === undefined || val === '') return null;
@@ -1764,30 +1794,120 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function obtenerResumenMenuRapido({ role, uid }) {
-        await ensureInit();
-        if (!auth || !auth.currentUser) {
+    async function obtenerResumenMenuRapido({ role, uid, supervisor } = {}) {
+        const user = await waitForAuthReady();
+        if (!user) {
             return { programaciones: [], hallazgos: [] };
         }
-        try {
-            const qProg = role === 'admin'
-                ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.limit(2500))
-                : sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', uid || auth.currentUser.uid), sdk.limit(1000));
-            const qHal = role === 'admin'
-                ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.limit(2500))
-                : sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', uid || auth.currentUser.uid), sdk.limit(1000));
+        const effectiveUid = uid || user.uid;
+        const supNombre = truncar(supervisor || user.displayName || '', 100);
 
-            const [snapProg, snapHal] = await Promise.all([
-                sdk.getDocs(qProg),
-                sdk.getDocs(qHal)
+        try {
+            if (role === 'admin') {
+                const qProg = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.limit(2500));
+                const qHal = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.limit(2500));
+                const [snapProg, snapHal] = await Promise.all([sdk.getDocs(qProg), sdk.getDocs(qHal)]);
+                return {
+                    programaciones: snapProg.docs.map(d => ({ id: d.id, ...d.data() })),
+                    hallazgos: snapHal.docs.map(d => ({ id: d.id, ...d.data() }))
+                };
+            }
+
+            // Para supervisores: unir registros por UID y por nombre autorizado (igual que Agenda y Hallazgos)
+            const qProgUid = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(1000));
+            const qHalUid = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(1000));
+            const qProgNom = supNombre ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null;
+            const qHalNom = supNombre ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null;
+
+            const safeDocs = async (q) => {
+                if (!q) return [];
+                try {
+                    const snap = await sdk.getDocs(q);
+                    return snap.docs;
+                } catch (e) {
+                    return [];
+                }
+            };
+
+            const [pUidDocs, pNomDocs, hUidDocs, hNomDocs] = await Promise.all([
+                safeDocs(qProgUid),
+                safeDocs(qProgNom),
+                safeDocs(qHalUid),
+                safeDocs(qHalNom)
             ]);
-            const programaciones = snapProg.docs.map(d => ({ id: d.id, ...d.data() }));
-            const hallazgos = snapHal.docs.map(d => ({ id: d.id, ...d.data() }));
-            return { programaciones, hallazgos };
+
+            const progMap = new Map();
+            pNomDocs.forEach(d => progMap.set(d.id, { id: d.id, ...d.data() }));
+            pUidDocs.forEach(d => progMap.set(d.id, { id: d.id, ...d.data() }));
+
+            const halMap = new Map();
+            hNomDocs.forEach(d => halMap.set(d.id, { id: d.id, ...d.data() }));
+            hUidDocs.forEach(d => halMap.set(d.id, { id: d.id, ...d.data() }));
+
+            return {
+                programaciones: Array.from(progMap.values()),
+                hallazgos: Array.from(halMap.values())
+            };
         } catch (err) {
             console.warn('No se pudo cargar resumen rápido del menú:', err);
             return { programaciones: [], hallazgos: [] };
         }
+    }
+
+    async function suscribirResumenMenuRapido(sesion, onUpdate, onError) {
+        const user = await waitForAuthReady();
+        if (!user || !sesion) return () => {};
+        const anioActual = new Date().getFullYear();
+        let progsActuales = [];
+        let halsActuales = [];
+        let progListo = false;
+        let halListo = false;
+        let activo = true;
+
+        const emitir = () => {
+            if (!activo) return;
+            if (!progListo && !halListo) return;
+            if (typeof onUpdate === 'function') {
+                onUpdate({
+                    programaciones: progsActuales,
+                    hallazgos: halsActuales,
+                    completo: progListo && halListo
+                });
+            }
+        };
+
+        const unsubProg = await suscribirProgramaciones(
+            anioActual,
+            sesion,
+            (lista) => {
+                progsActuales = Array.isArray(lista) ? lista : [];
+                progListo = true;
+                emitir();
+            },
+            (err) => {
+                progListo = true;
+                if (typeof onError === 'function') onError(err);
+            }
+        );
+
+        const unsubHal = await suscribirHallazgos(
+            sesion,
+            (lista) => {
+                halsActuales = Array.isArray(lista) ? lista : [];
+                halListo = true;
+                emitir();
+            },
+            (err) => {
+                halListo = true;
+                if (typeof onError === 'function') onError(err);
+            }
+        );
+
+        return () => {
+            activo = false;
+            try { unsubProg(); } catch (e) {}
+            try { unsubHal(); } catch (e) {}
+        };
     }
 
     function obtenerNombresAdministradores() {
@@ -2536,6 +2656,7 @@ window.SUPERVISION_FB = (function () {
         eliminarReporteDefinitivo,
         eliminarReportesDefinitivoLote,
         obtenerResumenMenuRapido,
+        suscribirResumenMenuRapido,
         obtenerNombresAdministradores,
         ADMIN_SUPERVISOR_NAMES,
         importarHistoricoDesdeSheets,

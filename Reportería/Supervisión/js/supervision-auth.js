@@ -138,15 +138,26 @@ window.SUPERVISION_AUTH = (function () {
             const keys = [];
             for (let i = 0; i < sessionStorage.length; i++) {
                 const k = sessionStorage.key(i);
-                if (k && k.startsWith(PAGE_SNAP_PREFIX)) keys.push(k);
+                if (k && (
+                    k.startsWith(PAGE_SNAP_PREFIX) ||
+                    k.startsWith('pibrisa_menu_summary_') ||
+                    k.startsWith('pibrisa_datos_ses_v1:')
+                )) {
+                    keys.push(k);
+                }
             }
             keys.forEach(k => sessionStorage.removeItem(k));
         } catch (e) {}
     }
 
+    function getSessionSignature(ses) {
+        if (!ses || !ses.uid) return '';
+        return `${ses.uid}|${ses.role || ''}`;
+    }
+
     function getSession() {
         try {
-            const raw = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY);
+            const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
             if (!parsed || !parsed.uid || !parsed.role || !parsed.supervisor) return null;
@@ -156,19 +167,33 @@ window.SUPERVISION_AUTH = (function () {
         }
     }
 
+    let _pageSessionSig = getSessionSignature(getSession());
+    let _reloadingPorCambioSesion = false;
+
+    function syncPageSessionSignature() {
+        _pageSessionSig = getSessionSignature(getSession());
+    }
+
     function saveSession(data) {
         try {
             if (!data || !data.uid) return;
-            const serialized = JSON.stringify({
+            const prevSig = getSessionSignature(getSession());
+            const nextObj = {
                 uid: data.uid,
                 token: data.token || `fb:${data.uid}`,
                 role: data.role,
                 supervisor: data.supervisor,
                 displayName: data.displayName || data.supervisor,
                 email: data.email || ''
-            });
+            };
+            const nextSig = getSessionSignature(nextObj);
+            if (prevSig && prevSig !== nextSig) {
+                clearPageSnapshotCaches();
+            }
+            const serialized = JSON.stringify(nextObj);
             localStorage.setItem(STORAGE_KEY, serialized);
-            sessionStorage.setItem(STORAGE_KEY, serialized);
+            try { sessionStorage.removeItem(STORAGE_KEY); } catch (e) {}
+            _pageSessionSig = nextSig;
         } catch (e) {}
     }
 
@@ -177,6 +202,7 @@ window.SUPERVISION_AUTH = (function () {
             localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
             clearPageSnapshotCaches();
+            _pageSessionSig = '';
         } catch (e) {}
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
             window.SUPERVISION_FB.cerrarSesionGoogle().catch(() => {});
@@ -188,6 +214,7 @@ window.SUPERVISION_AUTH = (function () {
             localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
             clearPageSnapshotCaches();
+            _pageSessionSig = '';
         } catch (e) {}
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
             try { await window.SUPERVISION_FB.cerrarSesionGoogle(); } catch (e) {}
@@ -207,12 +234,80 @@ window.SUPERVISION_AUTH = (function () {
             }
             localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
+            clearPageSnapshotCaches();
+            _pageSessionSig = '';
             return null;
         } catch (err) {
             console.warn('Error verificando sesión Firebase:', err);
             return null;
         }
     }
+
+    function esPaginaMenuSupervision() {
+        try {
+            const p = decodeURIComponent(window.location.pathname || '');
+            return /Pag\s*-\s*Reporte\s*de\s*Supervisi/i.test(p);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function manejarDesfaseSesion(actualSig) {
+        if (_reloadingPorCambioSesion) return;
+        clearPageSnapshotCaches();
+        if (esPaginaMenuSupervision()) {
+            _pageSessionSig = actualSig;
+            try {
+                window.dispatchEvent(new CustomEvent('pibrisa:sesion-cambiada', {
+                    detail: { session: getSession() }
+                }));
+            } catch (e) {}
+            return;
+        }
+        _reloadingPorCambioSesion = true;
+        if (!actualSig) {
+            window.location.replace('Pag - Reporte de Supervisión.html');
+        } else {
+            window.location.reload();
+        }
+    }
+
+    function verificarIntegridadSesionPagina(desdeBfcache) {
+        if (_reloadingPorCambioSesion) return;
+        const actualSig = getSessionSignature(getSession());
+        if (actualSig !== _pageSessionSig) {
+            manejarDesfaseSesion(actualSig);
+            return;
+        }
+        if (desdeBfcache && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.resolverSesionActualFirebase === 'function') {
+            window.SUPERVISION_FB.resolverSesionActualFirebase().then((fbSes) => {
+                if (_reloadingPorCambioSesion) return;
+                const fbSig = getSessionSignature(fbSes);
+                if (fbSig !== _pageSessionSig) {
+                    if (fbSes && fbSes.uid) {
+                        saveSession(fbSes);
+                    } else {
+                        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+                    }
+                    manejarDesfaseSesion(fbSig);
+                }
+            }).catch(() => {});
+        }
+    }
+
+    window.addEventListener('pageshow', (ev) => {
+        verificarIntegridadSesionPagina(Boolean(ev && ev.persisted));
+    });
+    window.addEventListener('storage', (ev) => {
+        if (ev && ev.key === STORAGE_KEY) {
+            verificarIntegridadSesionPagina(false);
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+            verificarIntegridadSesionPagina(false);
+        }
+    });
 
     async function iniciarSesionGoogle({ supervisorSeleccionado = '' } = {}) {
         if (!window.SUPERVISION_FB) {
@@ -1115,6 +1210,7 @@ window.SUPERVISION_AUTH = (function () {
     return {
         getSession,
         saveSession,
+        syncPageSessionSignature,
         clearSession,
         cerrarSesionCompleta,
         ensureFirebaseSession,

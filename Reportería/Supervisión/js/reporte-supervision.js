@@ -41,6 +41,11 @@ let horaInicioSupervision = '';
 let gpsInicioSesion = null;
 let gpsFinSesion = null;
 let gpsObligatorioPolitica = false;
+let gpsWatchId = null;
+let gpsUltimaPosicionValida = null;
+let gpsUltimaLecturaMs = 0;
+let gpsEstadoVivo = 'unknown'; // 'ok' | 'off' | 'denied' | 'unknown'
+let gpsPermisoMonitorIniciado = false;
 
 function formatearHoraHHMMSS(fecha = new Date()) {
     return `${String(fecha.getHours()).padStart(2, '0')}:${String(fecha.getMinutes()).padStart(2, '0')}:${String(fecha.getSeconds()).padStart(2, '0')}`;
@@ -54,11 +59,86 @@ function registrarInicioSupervisionSiFalta() {
     }
 }
 
+function normalizarLecturaGps(pos) {
+    const c = pos && pos.coords ? pos.coords : null;
+    if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return null;
+    return {
+        lat: Number(c.latitude.toFixed(6)),
+        lng: Number(c.longitude.toFixed(6)),
+        precisionM: Number.isFinite(c.accuracy) ? Math.round(c.accuracy) : null,
+        hora: formatearHoraHHMMSS(new Date())
+    };
+}
+
+function detenerMonitorGpsSilencioso() {
+    if (gpsWatchId !== null && navigator.geolocation && typeof navigator.geolocation.clearWatch === 'function') {
+        try { navigator.geolocation.clearWatch(gpsWatchId); } catch (e) {}
+    }
+    gpsWatchId = null;
+}
+
+function iniciarMonitorGpsSilencioso() {
+    if (!gpsObligatorioPolitica) {
+        detenerMonitorGpsSilencioso();
+        return;
+    }
+    if (!navigator.geolocation || typeof navigator.geolocation.watchPosition !== 'function') {
+        gpsEstadoVivo = 'off';
+        return;
+    }
+    if (!gpsPermisoMonitorIniciado && navigator.permissions && typeof navigator.permissions.query === 'function') {
+        gpsPermisoMonitorIniciado = true;
+        navigator.permissions.query({ name: 'geolocation' }).then((perm) => {
+            const evaluarPermiso = () => {
+                if (perm.state === 'denied') {
+                    gpsEstadoVivo = 'denied';
+                    gpsUltimaLecturaMs = 0;
+                    gpsUltimaPosicionValida = null;
+                }
+            };
+            evaluarPermiso();
+            perm.onchange = evaluarPermiso;
+        }).catch(() => {});
+    }
+    if (gpsWatchId !== null) return;
+    try {
+        gpsWatchId = navigator.geolocation.watchPosition(
+            (pos) => {
+                const lectura = normalizarLecturaGps(pos);
+                if (!lectura) return;
+                gpsUltimaPosicionValida = lectura;
+                gpsUltimaLecturaMs = Date.now();
+                gpsEstadoVivo = 'ok';
+                if (!gpsInicioSesion) gpsInicioSesion = lectura;
+                gpsFinSesion = lectura;
+            },
+            (err) => {
+                gpsEstadoVivo = (err && err.code === 1) ? 'denied' : 'off';
+                gpsUltimaLecturaMs = 0;
+            },
+            {
+                enableHighAccuracy: true,
+                timeout: 15000,
+                maximumAge: 15000
+            }
+        );
+    } catch (e) {
+        gpsWatchId = null;
+    }
+}
+
+window.addEventListener('pagehide', detenerMonitorGpsSilencioso);
+
 async function sincronizarPoliticaGpsSilenciosa(forzarRed = false) {
     try {
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
             const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
             gpsObligatorioPolitica = Boolean(pol && pol.gpsObligatorio === true);
+            if (gpsObligatorioPolitica) {
+                iniciarMonitorGpsSilencioso();
+            } else {
+                detenerMonitorGpsSilencioso();
+            }
             return gpsObligatorioPolitica;
         }
     } catch (e) {}
@@ -68,22 +148,17 @@ async function sincronizarPoliticaGpsSilenciosa(forzarRed = false) {
 function solicitarPosicionGeolocation(options) {
     return new Promise((resolve, reject) => {
         if (!navigator.geolocation || typeof navigator.geolocation.getCurrentPosition !== 'function') {
-            reject({ code: -1, message: 'Tu navegador no soporta geolocalización GPS.' });
+            reject({ code: -1, message: 'Tu navegador no soporta ubicación.' });
             return;
         }
         navigator.geolocation.getCurrentPosition(
             (pos) => {
-                const c = pos && pos.coords ? pos.coords : null;
-                if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) {
-                    reject({ code: -2, message: 'Coordenadas GPS inválidas.' });
+                const lectura = normalizarLecturaGps(pos);
+                if (!lectura) {
+                    reject({ code: -2, message: 'Lectura de ubicación inválida.' });
                     return;
                 }
-                resolve({
-                    lat: Number(c.latitude.toFixed(6)),
-                    lng: Number(c.longitude.toFixed(6)),
-                    precisionM: Number.isFinite(c.accuracy) ? Math.round(c.accuracy) : null,
-                    hora: formatearHoraHHMMSS(new Date())
-                });
+                resolve(lectura);
             },
             (err) => reject(err || { code: 2, message: 'No se pudo obtener ubicación.' }),
             options
@@ -91,19 +166,21 @@ function solicitarPosicionGeolocation(options) {
     });
 }
 
-async function obtenerPosicionGpsActual() {
+async function obtenerPosicionGpsActual(forzarFresca = true) {
+    const maxAgePrimaria = forzarFresca ? 0 : 12000;
+    const maxAgeSecundaria = forzarFresca ? 0 : 20000;
     try {
         return await solicitarPosicionGeolocation({
             enableHighAccuracy: true,
-            timeout: 14000,
-            maximumAge: 25000
+            timeout: 10000,
+            maximumAge: maxAgePrimaria
         });
     } catch (err) {
-        if (err && err.code === 1) throw err; // Permiso denegado explícitamente
+        if (err && err.code === 1) throw err;
         return await solicitarPosicionGeolocation({
             enableHighAccuracy: false,
-            timeout: 10000,
-            maximumAge: 45000
+            timeout: 8000,
+            maximumAge: maxAgeSecundaria
         });
     }
 }
@@ -112,34 +189,50 @@ async function asegurarGpsObligatorio(momento = 'inicio') {
     const requerido = await sincronizarPoliticaGpsSilenciosa(false);
     if (!requerido) return null;
 
+    iniciarMonitorGpsSilencioso();
+
+    // Si el monitor silencioso ya tiene una lectura reciente y activa, avanzar al instante sin mostrar ningún aviso
+    const maxEdadMs = momento === 'envio' ? 12000 : 25000;
+    if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= maxEdadMs) {
+        if (!gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
+        gpsFinSesion = gpsUltimaPosicionValida;
+        return gpsUltimaPosicionValida;
+    }
+
+    // Verificación silenciosa en segundo plano (sin pantallas ni avisos de "verificando")
     while (true) {
-        showLoadingOverlay(
-            'Por favor espera un momento...',
-            momento === 'envio' ? 'Verificando ubicación GPS antes de guardar...' : 'Verificando ubicación GPS...'
-        );
         try {
-            const pos = await obtenerPosicionGpsActual();
-            hideLoadingOverlay();
+            const pos = await obtenerPosicionGpsActual(true);
+            gpsUltimaPosicionValida = pos;
+            gpsUltimaLecturaMs = Date.now();
+            gpsEstadoVivo = 'ok';
+            if (!gpsInicioSesion) gpsInicioSesion = pos;
+            gpsFinSesion = pos;
+            iniciarMonitorGpsSilencioso();
             return pos;
         } catch (err) {
-            hideLoadingOverlay();
-            let detalle = 'Asegúrate de tener el GPS / Ubicación activado en tu dispositivo y buena señal.';
+            gpsEstadoVivo = (err && err.code === 1) ? 'denied' : 'off';
+            gpsUltimaLecturaMs = 0;
+            detenerMonitorGpsSilencioso();
+
+            let detalle = 'Enciende la ubicación en tu dispositivo e inténtalo nuevamente.';
             if (err && err.code === 1) {
-                detalle = 'El permiso de ubicación fue bloqueado. Activa el permiso de Ubicación en los ajustes del navegador para este sitio y vuelve a intentarlo.';
+                detalle = 'El permiso de ubicación está bloqueado en el navegador. Actívalo en los ajustes del sitio y vuelve a intentarlo.';
             } else if (err && err.code === 3) {
-                detalle = 'El GPS tardó demasiado en responder. Verifica que la ubicación esté encendida e inténtalo nuevamente.';
+                detalle = 'No se recibió respuesta de ubicación. Verifica que esté activada en tu dispositivo e inténtalo otra vez.';
             } else if (err && err.code === -1) {
-                detalle = 'Este navegador no soporta ubicación GPS. Abre el sistema desde un dispositivo con GPS activo.';
+                detalle = 'Este dispositivo o navegador no tiene servicio de ubicación disponible.';
             }
+
             const res = await Swal.fire({
                 icon: 'warning',
-                title: 'Ubicación GPS obligatoria',
+                title: 'Activa la ubicación del dispositivo',
                 html: `<div style="font-size:0.92rem; line-height:1.5;">
-                    <p class="mb-2">Para ${momento === 'envio' ? 'guardar y enviar este reporte' : 'iniciar la supervisión'} es obligatorio tener el <strong>GPS activo</strong>.</p>
+                    <p class="mb-2">Para ${momento === 'envio' ? 'guardar este reporte' : 'continuar con el registro de la visita'} necesitas tener la <strong>ubicación activada</strong>.</p>
                     <p class="small text-muted mb-0">${detalle}</p>
                 </div>`,
                 showCancelButton: true,
-                confirmButtonText: '<i class="fas fa-location-crosshairs me-1"></i> Reintentar GPS',
+                confirmButtonText: 'Reintentar',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#2563eb',
                 allowOutsideClick: false
@@ -2043,12 +2136,18 @@ document.addEventListener('DOMContentLoaded', async function() {
             const tieneFiltroUbicacion = filtro && filtro.ubicaciones && filtro.ubicaciones.length > 0 && filtro.ubicaciones.includes(ubicacion);
             if (tieneFiltroUbicacion) { Swal.fire('Sin páginas disponibles', `No hay páginas de calificación disponibles para la ubicación "${ubicacion}" del proyecto "${proyecto}".`, 'warning'); return; }
         }
-        if (!gpsInicioSesion) {
-            const posIni = await asegurarGpsObligatorio('inicio');
-            if (posIni === false) return;
-            if (posIni && typeof posIni === 'object') {
-                gpsInicioSesion = posIni;
-            }
+        const $btnPag1 = $(this);
+        $btnPag1.prop('disabled', true);
+        let posIni = null;
+        try {
+            posIni = await asegurarGpsObligatorio('inicio');
+        } finally {
+            $btnPag1.prop('disabled', false);
+        }
+        if (posIni === false) return;
+        if (posIni && typeof posIni === 'object') {
+            if (!gpsInicioSesion) gpsInicioSesion = posIni;
+            gpsFinSesion = posIni;
         }
         registrarInicioSupervisionSiFalta();
         if (huboCambios || !window.paginasYaGeneradas) {
@@ -2075,9 +2174,10 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
     });
 
-    $form.on('click', '.btn-navegacion:not(#btn-pag1-siguiente)', function() {
+    $form.on('click', '.btn-navegacion:not(#btn-pag1-siguiente)', async function() {
         if (window.isReconstruyendoPaginas) return;
         const $btn = $(this);
+        if ($btn.prop('disabled')) return;
         const paginaActualId = $btn.data('pagina-actual');
         const direccion = $btn.data('direccion');
         const pageOrder = getPageOrder();
@@ -2085,6 +2185,18 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (currentIndex === -1) return;
         if (direccion === 'siguiente') {
             if (!validarPagina(paginaActualId)) return;
+            $btn.prop('disabled', true);
+            let posPaso = null;
+            try {
+                posPaso = await asegurarGpsObligatorio('avance');
+            } finally {
+                $btn.prop('disabled', false);
+            }
+            if (posPaso === false) return;
+            if (posPaso && typeof posPaso === 'object') {
+                if (!gpsInicioSesion) gpsInicioSesion = posPaso;
+                gpsFinSesion = posPaso;
+            }
             const nextPageId = pageOrder[currentIndex + 1];
             if (nextPageId) navegarPagina(nextPageId);
         } else if (direccion === 'retroceder') {
@@ -3345,10 +3457,10 @@ async function procesarColaDeEnvio(listaDeReportes) {
             $status.html('<span class="badge bg-info text-dark"><i class="fas fa-spinner fa-spin"></i> Subiendo...</span>').fadeIn();
             if ($row.length) $row[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
             try {
-                // Normalizar fechaIso (YYYY-MM-DD) para Firestore
+                // Normalizar fechaIso (YYYY-MM-DD) para guardar en la nube
                 const rawF = String(reporte.fecha || '').trim();
                 let fechaIsoFb = '';
-                const mDm = rawF.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                const mDm = rawF.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
                 if (mDm) {
                     fechaIsoFb = `${mDm[3]}-${mDm[2].padStart(2, '0')}-${mDm[1].padStart(2, '0')}`;
                 } else if (/^\d{4}-\d{2}-\d{2}/.test(rawF)) {
@@ -3358,38 +3470,44 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     fechaIsoFb = `${hoyNow.getFullYear()}-${String(hoyNow.getMonth() + 1).padStart(2, '0')}-${String(hoyNow.getDate()).padStart(2, '0')}`;
                 }
 
-                // 1) Guardar inmediatamente en Firebase Firestore (tiempo real <100ms)
+                // 1) Guardar primero en la base de datos en tiempo real (obligatorio para que aparezca en Revisión)
                 let fbRes = null;
                 if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.guardarReporteYHallazgos === 'function') {
+                    const payloadGuardar = {
+                        reporte: {
+                            reporteId: reporte.reporteId || '',
+                            supervisor: reporte.supervisor || '',
+                            proyecto: reporte.proyecto,
+                            ubicacion: reporte.ubicacion || '',
+                            subUbicacion: reporte.subUbicacion || '',
+                            fecha: reporte.fecha,
+                            fechaIso: fechaIsoFb,
+                            hora: reporte.hora || '',
+                            horaInicio: reporte.horaInicio || '',
+                            duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
+                            gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
+                            gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
+                            gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
+                            gpsCapturadoEn: reporte.gpsCapturadoEn || '',
+                            gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
+                            gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
+                            gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
+                            gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
+                            puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
+                            seleccionMultiple: reporte.resumenExtra || ''
+                        },
+                        hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
+                        programacionId: reporte.programacionId || ''
+                    };
                     try {
-                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos({
-                            reporte: {
-                                reporteId: reporte.reporteId || '',
-                                supervisor: reporte.supervisor || '',
-                                proyecto: reporte.proyecto,
-                                ubicacion: reporte.ubicacion || '',
-                                subUbicacion: reporte.subUbicacion || '',
-                                fecha: reporte.fecha,
-                                fechaIso: fechaIsoFb,
-                                hora: reporte.hora || '',
-                                horaInicio: reporte.horaInicio || '',
-                                duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
-                                gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
-                                gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
-                                gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
-                                gpsCapturadoEn: reporte.gpsCapturadoEn || '',
-                                gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
-                                gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
-                                gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
-                                gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
-                                puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
-                                seleccionMultiple: reporte.resumenExtra || ''
-                            },
-                            hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
-                            programacionId: reporte.programacionId || ''
-                        });
+                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
                     } catch (fbErr) {
-                        console.warn('No se pudo guardar en Firestore (continuando con Drive):', fbErr);
+                        // Reintentar una vez tras refrescar la sesión activa antes de reportar error
+                        console.warn('Reintentando registro en nube tras refrescar sesión:', fbErr);
+                        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                            await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
+                        }
+                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
                     }
                 }
 

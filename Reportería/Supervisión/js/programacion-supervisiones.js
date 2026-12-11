@@ -259,49 +259,7 @@ function detenerSuscripcionesAgenda() {
     primerSnapshotRecibido = false;
 }
 
-function abrirConfig() {
-    actualizarModalConfig();
-    document.getElementById('cfgModalBackdrop').classList.add('open');
-    document.getElementById('cfgModalWrapper').classList.add('open');
-}
-
-function cerrarConfig() {
-    document.getElementById('cfgModalBackdrop').classList.remove('open');
-    document.getElementById('cfgModalWrapper').classList.remove('open');
-}
-
-function actualizarModalConfig() {
-    const nombreEl = document.getElementById('cfgSessionNombre');
-    const descEl = document.getElementById('cfgSessionDesc');
-    const iconEl = document.getElementById('cfgSessionIcon');
-    const btnGestSup = document.getElementById('btnCfgGestionSupervisores');
-    const btnPwd = document.getElementById('btnCfgCambiarPwd');
-    const btnOut = document.getElementById('btnCfgCerrarSesion');
-
-    if (sesionActual) {
-        const esAdmin = sesionActual.role === 'admin';
-        if (nombreEl) nombreEl.textContent = esAdmin ? 'Administrador' : sesionActual.supervisor;
-        if (descEl) {
-            descEl.textContent = esAdmin
-                ? 'Acceso en tiempo real al equipo, cumplimiento, hallazgos, supervisores y programación conjunta.'
-                : 'Sincronización en tiempo real. Solo tú y el administrador ven tu programación.';
-        }
-        if (iconEl) iconEl.className = esAdmin ? 'fas fa-user-shield text-warning' : 'fas fa-user-check text-success';
-        if (btnGestSup) btnGestSup.style.display = esAdmin ? 'block' : 'none';
-        if (btnPwd) btnPwd.style.display = 'block';
-        if (btnOut) btnOut.style.display = 'block';
-    } else {
-        if (nombreEl) nombreEl.textContent = 'Sin sesión iniciada';
-        if (descEl) descEl.textContent = 'Inicia sesión con tu correo y contraseña para gestionar la programación.';
-        if (iconEl) iconEl.className = 'fas fa-user-circle text-muted';
-        if (btnGestSup) btnGestSup.style.display = 'none';
-        if (btnPwd) btnPwd.style.display = 'none';
-        if (btnOut) btnOut.style.display = 'none';
-    }
-}
-
 async function abrirGestionSupervisoresDesdeAgenda() {
-    cerrarConfig();
     if (!sesionActual || sesionActual.role !== 'admin') return;
     if (!window.SUPERVISION_AUTH || typeof window.SUPERVISION_AUTH.abrirModalGestionSupervisores !== 'function') return;
     const huboCambios = await window.SUPERVISION_AUTH.abrirModalGestionSupervisores({
@@ -315,53 +273,10 @@ async function abrirGestionSupervisoresDesdeAgenda() {
     }
 }
 
-async function abrirCambioPasswordDesdeConfig() {
-    cerrarConfig();
-    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalCambiarPassword === 'function') {
-        await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
-    }
-}
-
-async function cambiarUsuarioDesdeConfig() {
-    cerrarConfig();
-    detenerSuscripcionesAgenda();
-    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cerrarSesionCompleta === 'function') {
-        await window.SUPERVISION_AUTH.cerrarSesionCompleta();
-    }
-    const nueva = await window.SUPERVISION_AUTH.abrirModalLogin();
-    if (nueva) {
-        sesionActual = nueva;
-        await activarWorkspaceConSesion();
-    } else {
-        sesionActual = null;
-        mostrarVistaLogin();
-    }
-}
-
-async function cerrarSesionDesdeConfig() {
-    cerrarConfig();
-    detenerSuscripcionesAgenda();
-    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cerrarSesionCompleta === 'function') {
-        await window.SUPERVISION_AUTH.cerrarSesionCompleta();
-    } else if (window.SUPERVISION_AUTH) {
-        window.SUPERVISION_AUTH.clearSession();
-    }
-    sesionActual = null;
-    programacionMes = [];
-    borradoresAgenda = [];
-    resumenEquipoMes = [];
-    hallazgosMes = [];
-    rawProgramacionesAnio = [];
-    rawReportesAnio = [];
-    rawHallazgosTodos = [];
-    mostrarVistaLogin();
-}
-
 function mostrarVistaLogin() {
     detenerSuscripcionesAgenda();
     document.getElementById('vistaWorkspace').style.display = 'none';
     document.getElementById('vistaLogin').style.display = 'flex';
-    actualizarModalConfig();
 }
 
 async function activarWorkspaceConSesion() {
@@ -386,7 +301,6 @@ async function activarWorkspaceConSesion() {
         vistaActual = 'calendario';
     }
 
-    actualizarModalConfig();
     sincronizarBotonesVista();
     renderizarBarraBorradores();
     await cargarAgendaMes();
@@ -2101,7 +2015,6 @@ window.addEventListener('DOMContentLoaded', async () => {
     modalProgramacion = new bootstrap.Modal(document.getElementById('modalProgramacion'));
     inicializarCatalogosYFiltros();
 
-    document.getElementById('cfgModalBackdrop')?.addEventListener('click', cerrarConfig);
     document.getElementById('filtroSupervisor')?.addEventListener('change', renderizarTodo);
     document.getElementById('buscarHallazgoProg')?.addEventListener('input', renderizarHallazgosProg);
     document.getElementById('filtroMes')?.addEventListener('change', () => cargarAgendaMes());

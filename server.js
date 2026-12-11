@@ -48,7 +48,7 @@ app.use((req, res, next) => {
   // Basic HTTP security headers (keep X-Frame-Options unset for AI Studio iframe preview)
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(), payment=()');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), payment=()');
   res.removeHeader('X-Frame-Options');
   next();
 });

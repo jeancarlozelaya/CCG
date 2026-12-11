@@ -429,74 +429,77 @@ window.SUPERVISION_AUTH = (function () {
         return data;
     }
 
+    function obtenerInicialesSup(nombre) {
+        const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+        if (!partes.length) return 'US';
+        if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+        return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+    }
+
     async function abrirModalCambiarPassword() {
         const sesion = getSession();
         if (!sesion) return false;
 
-        const isDark = document.documentElement.classList.contains('modo-oscuro');
-        const cText = isDark ? '#f1f5f9' : '#0f172a';
-        const cMuted = isDark ? '#94a3b8' : '#64748b';
-        const cBorder = isDark ? '#334155' : '#cbd5e1';
-        const cInputBg = isDark ? '#0f172a' : '#ffffff';
-
         let cambiado = false;
 
         await Swal.fire({
-            title: 'Cambiar mi contraseña',
-            width: '430px',
+            title: '',
+            width: '440px',
+            customClass: { popup: 'pb-swal-sheet' },
             html: `
-                <div style="text-align:left; font-size:0.9rem; color:${cText};">
-                    <p style="margin:0 0 12px; color:${cMuted}; font-size:0.84rem; line-height:1.45;">
-                        Cuenta: <strong>${escapeHtml(sesion.email || sesion.supervisor)}</strong>
-                    </p>
-
-                    <div style="margin-bottom:10px;">
-                        <label for="pbPwdActual" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Contraseña actual</label>
-                        <div style="position:relative; display:flex; align-items:center;">
-                            <input id="pbPwdActual" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña actual"
-                                style="width:100%; padding:10px 40px 10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
-                            <button type="button" data-eye="pbPwdActual" aria-label="Mostrar contraseña"
-                                style="position:absolute; right:8px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:6px;">
+                <div class="pb-modal-header">
+                    <div class="pb-modal-head-left">
+                        <span class="pb-modal-head-icon"><i class="fas fa-key"></i></span>
+                        <div>
+                            <h3 class="pb-modal-head-title">Cambiar mi contraseña</h3>
+                            <p class="pb-modal-head-sub">${escapeHtml(sesion.email || sesion.supervisor)}</p>
+                        </div>
+                    </div>
+                    <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="pb-modal-body">
+                    <div class="pb-sup-field">
+                        <label for="pbPwdActual">Contraseña actual</label>
+                        <div class="pb-sup-pwd-box">
+                            <input id="pbPwdActual" class="pb-sup-input" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña actual">
+                            <button type="button" class="pb-sup-eye-btn" data-eye="pbPwdActual" aria-label="Mostrar contraseña">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
                     </div>
 
-                    <div style="margin-bottom:10px;">
-                        <label for="pbPwdNueva" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Nueva contraseña</label>
-                        <div style="position:relative; display:flex; align-items:center;">
-                            <input id="pbPwdNueva" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"
-                                style="width:100%; padding:10px 40px 10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
-                            <button type="button" data-eye="pbPwdNueva" aria-label="Mostrar contraseña"
-                                style="position:absolute; right:8px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:6px;">
+                    <div class="pb-sup-field">
+                        <label for="pbPwdNueva">Nueva contraseña</label>
+                        <div class="pb-sup-pwd-box">
+                            <input id="pbPwdNueva" class="pb-sup-input" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres">
+                            <button type="button" class="pb-sup-eye-btn" data-eye="pbPwdNueva" aria-label="Mostrar contraseña">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
                     </div>
 
-                    <div style="margin-bottom:12px;">
-                        <label for="pbPwdConfirm" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Confirmar nueva contraseña</label>
-                        <div style="position:relative; display:flex; align-items:center;">
-                            <input id="pbPwdConfirm" type="password" autocomplete="new-password" placeholder="Repite la nueva contraseña"
-                                style="width:100%; padding:10px 40px 10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
-                            <button type="button" data-eye="pbPwdConfirm" aria-label="Mostrar contraseña"
-                                style="position:absolute; right:8px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:6px;">
+                    <div class="pb-sup-field">
+                        <label for="pbPwdConfirm">Confirmar nueva contraseña</label>
+                        <div class="pb-sup-pwd-box">
+                            <input id="pbPwdConfirm" class="pb-sup-input" type="password" autocomplete="new-password" placeholder="Repite la nueva contraseña">
+                            <button type="button" class="pb-sup-eye-btn" data-eye="pbPwdConfirm" aria-label="Mostrar contraseña">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
                     </div>
 
-                    <div id="pbPwdMsg" style="display:none; margin-bottom:10px; padding:8px 10px; border-radius:8px; font-size:0.83rem; line-height:1.4;"></div>
+                    <div id="pbPwdMsg" class="pb-sup-alert" role="alert"></div>
 
-                    <button type="button" id="pbBtnGuardarPwd"
-                        style="width:100%; padding:11px 16px; border-radius:10px; border:none; background:#2563eb; color:#ffffff; font-weight:700; font-size:0.94rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
+                    <button type="button" id="pbBtnGuardarPwd" class="pb-sup-btn-primary pb-sup-btn-full">
                         <i class="fas fa-key"></i>
                         <span>Actualizar contraseña</span>
                     </button>
 
                     ${sesion.email ? `
-                    <div style="text-align:center; margin-top:10px;">
-                        <button type="button" id="pbBtnResetPwdLink" style="background:none; border:none; color:#2563eb; font-size:0.8rem; font-weight:600; cursor:pointer;">
+                    <div style="text-align:center; margin-top:12px;">
+                        <button type="button" id="pbBtnResetPwdLink" class="pb-sup-link-btn">
                             ¿No recuerdas tu contraseña actual? Enviar enlace a mi correo
                         </button>
                     </div>` : ''}
@@ -510,17 +513,14 @@ window.SUPERVISION_AUTH = (function () {
                 const btnSave = document.getElementById('pbBtnGuardarPwd');
                 const btnReset = document.getElementById('pbBtnResetPwdLink');
 
+                document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
+
                 function showMsg(texto, tipo = 'err') {
                     if (!msgEl) return;
                     msgEl.textContent = texto;
                     msgEl.style.display = 'block';
-                    if (tipo === 'ok') {
-                        msgEl.style.background = isDark ? 'rgba(16,185,129,0.18)' : '#ecfdf5';
-                        msgEl.style.color = isDark ? '#6ee7b7' : '#047857';
-                    } else {
-                        msgEl.style.background = isDark ? 'rgba(239,68,68,0.18)' : '#fef2f2';
-                        msgEl.style.color = isDark ? '#fca5a5' : '#b91c1c';
-                    }
+                    msgEl.classList.remove('is-ok', 'is-err');
+                    msgEl.classList.add(tipo === 'ok' ? 'is-ok' : 'is-err');
                 }
 
                 document.querySelectorAll('button[data-eye]').forEach(btn => {
@@ -588,7 +588,7 @@ window.SUPERVISION_AUTH = (function () {
                 icon: 'success',
                 title: 'Contraseña actualizada',
                 text: 'Tu nueva contraseña ya está activa.',
-                confirmButtonColor: '#2563eb',
+                confirmButtonColor: '#1d4ed8',
                 timer: 2200,
                 showConfirmButton: false
             });
@@ -600,56 +600,54 @@ window.SUPERVISION_AUTH = (function () {
         let sesionResultado = null;
         let avisoVerificacionEmail = '';
 
-        const isDark = document.documentElement.classList.contains('modo-oscuro');
-        const cText = isDark ? '#f1f5f9' : '#0f172a';
-        const cMuted = isDark ? '#94a3b8' : '#64748b';
-        const cBorder = isDark ? '#334155' : '#cbd5e1';
-        const cInputBg = isDark ? '#0f172a' : '#ffffff';
-        const cLogoBg = isDark ? '#0f172a' : '#f8fafc';
-
         await Swal.fire({
-            title: 'Iniciar sesión',
-            width: '430px',
+            title: '',
+            width: '440px',
+            customClass: { popup: 'pb-swal-sheet' },
             html: `
-                <div style="text-align:left; font-size:0.9rem; color:${cText};">
-                    <div style="width:68px; height:68px; border-radius:16px; margin:0 auto 10px; background:${cLogoBg}; border:1px solid ${cBorder}; display:flex; align-items:center; justify-content:center; padding:7px;">
-                        <img src="../../Imágenes/Icono.png" alt="Pisos Brillantes" style="width:100%; height:100%; object-fit:contain; display:block;">
+                <div class="pb-modal-header">
+                    <div class="pb-modal-head-left">
+                        <span class="pb-modal-head-icon">
+                            <img src="../../Imágenes/Icono.png" alt="Pisos Brillantes">
+                        </span>
+                        <div>
+                            <h3 class="pb-modal-head-title">Iniciar sesión</h3>
+                            <p class="pb-modal-head-sub">Accede con tu correo y contraseña autorizados</p>
+                        </div>
                     </div>
-                    <p style="margin:0 0 14px; color:${cMuted}; font-size:0.85rem; text-align:center; line-height:1.45;">
-                        Ingresa con tu correo y contraseña.
-                    </p>
-
-                    <div style="margin-bottom:10px;">
-                        <label for="pbModalEmail" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Correo electrónico</label>
-                        <input id="pbModalEmail" type="email" autocomplete="username" placeholder="usuario@grupomacdel.com"
-                            style="width:100%; padding:10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
+                    ${allowCancel ? `
+                    <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>` : ''}
+                </div>
+                <div class="pb-modal-body">
+                    <div class="pb-sup-field">
+                        <label for="pbModalEmail">Correo electrónico</label>
+                        <input id="pbModalEmail" class="pb-sup-input" type="email" autocomplete="username" placeholder="usuario@grupomacdel.com">
                     </div>
 
-                    <div style="margin-bottom:8px;">
-                        <label for="pbModalPass" style="display:block; font-weight:600; font-size:0.82rem; margin-bottom:4px;">Contraseña</label>
-                        <div style="position:relative; display:flex; align-items:center;">
-                            <input id="pbModalPass" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña"
-                                style="width:100%; padding:10px 40px 10px 12px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.92rem; box-sizing:border-box;">
-                            <button type="button" id="pbModalTogglePass" aria-label="Mostrar u ocultar contraseña"
-                                style="position:absolute; right:8px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:6px; font-size:0.95rem;">
+                    <div class="pb-sup-field" style="margin-bottom:8px;">
+                        <label for="pbModalPass">Contraseña</label>
+                        <div class="pb-sup-pwd-box">
+                            <input id="pbModalPass" class="pb-sup-input" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña">
+                            <button type="button" id="pbModalTogglePass" class="pb-sup-eye-btn" aria-label="Mostrar u ocultar contraseña">
                                 <i class="fas fa-eye"></i>
                             </button>
                         </div>
                     </div>
 
-                    <div id="pbModalForgotWrap" style="text-align:right; margin-bottom:12px;">
-                        <button type="button" id="pbBtnForgotPass" style="background:none; border:none; color:#2563eb; font-size:0.8rem; font-weight:600; cursor:pointer; padding:2px 0;">
+                    <div id="pbModalForgotWrap" style="text-align:right; margin-bottom:14px;">
+                        <button type="button" id="pbBtnForgotPass" class="pb-sup-link-btn">
                             ¿Olvidaste tu contraseña?
                         </button>
                     </div>
 
-                    <button type="button" id="pbBtnEmailSubmitModal"
-                        style="width:100%; padding:11px 16px; border-radius:10px; border:none; background:#2563eb; color:#ffffff; font-weight:700; font-size:0.95rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px;">
+                    <div id="pbModalAuthMsg" class="pb-sup-alert" role="alert"></div>
+
+                    <button type="button" id="pbBtnEmailSubmitModal" class="pb-sup-btn-primary pb-sup-btn-full">
                         <i class="fas fa-sign-in-alt"></i>
                         <span>Ingresar</span>
                     </button>
-
-                    <div id="pbModalAuthMsg" style="display:none; margin-top:10px; padding:8px 10px; border-radius:8px; font-size:0.83rem; line-height:1.4;"></div>
                 </div>
             `,
             showConfirmButton: false,
@@ -664,20 +662,21 @@ window.SUPERVISION_AUTH = (function () {
                 const btnSubmit = document.getElementById('pbBtnEmailSubmitModal');
                 const msgEl = document.getElementById('pbModalAuthMsg');
 
+                document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
+
                 function showMsg(texto, tipo = 'err') {
                     if (!msgEl) return;
                     msgEl.textContent = texto;
                     msgEl.style.display = 'block';
-                    if (tipo === 'ok') {
-                        msgEl.style.background = isDark ? 'rgba(16,185,129,0.18)' : '#ecfdf5';
-                        msgEl.style.color = isDark ? '#6ee7b7' : '#047857';
-                    } else {
-                        msgEl.style.background = isDark ? 'rgba(239,68,68,0.18)' : '#fef2f2';
-                        msgEl.style.color = isDark ? '#fca5a5' : '#b91c1c';
-                    }
+                    msgEl.classList.remove('is-ok', 'is-err');
+                    msgEl.classList.add(tipo === 'ok' ? 'is-ok' : 'is-err');
                 }
                 function hideMsg() {
-                    if (msgEl) { msgEl.style.display = 'none'; msgEl.textContent = ''; }
+                    if (msgEl) {
+                        msgEl.style.display = 'none';
+                        msgEl.textContent = '';
+                        msgEl.classList.remove('is-ok', 'is-err');
+                    }
                 }
 
                 btnTogglePass?.addEventListener('click', () => {
@@ -775,13 +774,6 @@ window.SUPERVISION_AUTH = (function () {
         const sesion = getSession();
         if (!sesion || sesion.role !== 'admin') return false;
 
-        const isDark = document.documentElement.classList.contains('modo-oscuro');
-        const cBgCard = isDark ? '#1e293b' : '#f8fafc';
-        const cBorder = isDark ? '#334155' : '#e2e8f0';
-        const cText = isDark ? '#f1f5f9' : '#0f172a';
-        const cMuted = isDark ? '#94a3b8' : '#64748b';
-        const cInputBg = isDark ? '#0f172a' : '#ffffff';
-
         let rosterActual = [];
         let huboCambios = false;
         let confirmarDeleteId = '';
@@ -789,50 +781,56 @@ window.SUPERVISION_AUTH = (function () {
         let editingId = '';
 
         await Swal.fire({
-            title: 'Gestionar Supervisores',
-            width: '680px',
+            title: '',
+            width: '720px',
+            customClass: { popup: 'pb-swal-sheet' },
             html: `
-                <div style="text-align:left; font-size:0.9rem; color:${cText};">
-                    <div style="background:${cBgCard}; border:1px solid ${cBorder}; border-radius:12px; padding:12px; margin-bottom:12px;">
-                        <div style="font-weight:700; font-size:0.8rem; margin-bottom:8px; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
-                            Agregar supervisor autorizado
+                <div class="pb-modal-header">
+                    <div class="pb-modal-head-left">
+                        <span class="pb-modal-head-icon"><i class="fas fa-users-cog"></i></span>
+                        <div>
+                            <h3 class="pb-modal-head-title">Gestionar Supervisores</h3>
+                            <p class="pb-modal-head-sub">Controla quién tiene acceso autorizado al módulo de supervisión</p>
                         </div>
-                        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
-                            <input id="pbNewSupNombre" type="text" maxlength="80" placeholder="Nombre completo"
-                                style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.88rem; box-sizing:border-box;">
-                            <input id="pbNewSupEmail" type="email" maxlength="120" placeholder="Correo (ej. usuario@grupomacdel.com)"
-                                style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.88rem; box-sizing:border-box;">
+                    </div>
+                    <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+
+                <div class="pb-modal-body">
+                    <div class="pb-sup-section-card">
+                        <div class="pb-sup-kicker">Agregar supervisor autorizado</div>
+                        <div class="pb-sup-grid-2">
+                            <input id="pbNewSupNombre" class="pb-sup-input" type="text" maxlength="80" placeholder="Nombre completo">
+                            <input id="pbNewSupEmail" class="pb-sup-input" type="email" maxlength="120" placeholder="Correo (ej. usuario@grupomacdel.com)">
                         </div>
-                        <div style="display:grid; grid-template-columns:1fr auto; gap:8px; align-items:center;">
-                            <div style="position:relative; display:flex; align-items:center;">
-                                <input id="pbNewSupPass" type="password" maxlength="64" placeholder="Contraseña inicial (opcional, mín. 6 car.)"
-                                    style="width:100%; padding:8px 36px 8px 10px; border-radius:8px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.88rem; box-sizing:border-box;">
-                                <button type="button" id="pbToggleNewSupPass" aria-label="Mostrar contraseña"
-                                    style="position:absolute; right:6px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:4px;">
+                        <div class="pb-sup-grid-pass">
+                            <div class="pb-sup-pwd-box">
+                                <input id="pbNewSupPass" class="pb-sup-input" type="password" maxlength="64" placeholder="Contraseña inicial (opcional, mín. 6 car.)">
+                                <button type="button" id="pbToggleNewSupPass" class="pb-sup-eye-btn" aria-label="Mostrar contraseña">
                                     <i class="fas fa-eye"></i>
                                 </button>
                             </div>
-                            <button type="button" id="pbBtnAddSup"
-                                style="padding:8px 14px; border:none; border-radius:8px; background:#2563eb; color:#ffffff; font-weight:600; font-size:0.86rem; cursor:pointer; white-space:nowrap;">
-                                <i class="fas fa-user-plus" style="margin-right:5px;"></i>Agregar
+                            <button type="button" id="pbBtnAddSup" class="pb-sup-btn-primary">
+                                <i class="fas fa-user-plus"></i>
+                                <span>Agregar</span>
                             </button>
                         </div>
-                        <div style="font-size:0.76rem; color:${cMuted}; margin-top:6px;">
+                        <div class="pb-sup-hint">
                             Solo los correos registrados aquí pueden entrar. Si defines una contraseña inicial, el supervisor entra directo y luego puede cambiarla.
                         </div>
                     </div>
 
-                    <div id="pbGestSupMsg" style="display:none; padding:8px 12px; border-radius:8px; font-size:0.84rem; font-weight:600; margin-bottom:10px;"></div>
+                    <div id="pbGestSupMsg" class="pb-sup-alert" role="status"></div>
 
-                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-                        <span style="font-weight:700; font-size:0.8rem; color:${cMuted}; text-transform:uppercase; letter-spacing:0.03em;">
-                            Supervisores y correos autorizados
-                        </span>
-                        <span id="pbGestSupCount" style="font-size:0.8rem; color:${cMuted};">Cargando...</span>
+                    <div class="pb-sup-list-head">
+                        <span class="pb-sup-kicker" style="margin:0;">Supervisores y correos autorizados</span>
+                        <span id="pbGestSupCount" class="pb-sup-list-count">Cargando...</span>
                     </div>
 
-                    <div id="pbGestSupLista" style="max-height:340px; overflow-y:auto; border:1px solid ${cBorder}; border-radius:12px; background:${cInputBg};">
-                        <div style="padding:26px; text-align:center; color:${cMuted};">
+                    <div id="pbGestSupLista" class="pb-sup-list">
+                        <div class="pb-sup-state-msg">
                             <i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Por favor espera un momento...
                         </div>
                     </div>
@@ -840,7 +838,7 @@ window.SUPERVISION_AUTH = (function () {
             `,
             showConfirmButton: true,
             confirmButtonText: 'Listo',
-            confirmButtonColor: '#2563eb',
+            confirmButtonColor: '#1d4ed8',
             showCancelButton: false,
             didOpen: () => {
                 const msgEl = document.getElementById('pbGestSupMsg');
@@ -851,6 +849,8 @@ window.SUPERVISION_AUTH = (function () {
                 const inputPass = document.getElementById('pbNewSupPass');
                 const btnToggleNewPass = document.getElementById('pbToggleNewSupPass');
                 const btnAdd = document.getElementById('pbBtnAddSup');
+
+                document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
 
                 btnToggleNewPass?.addEventListener('click', () => {
                     if (!inputPass) return;
@@ -863,19 +863,15 @@ window.SUPERVISION_AUTH = (function () {
                     if (!msgEl) return;
                     msgEl.textContent = texto;
                     msgEl.style.display = 'block';
-                    if (tipo === 'err') {
-                        msgEl.style.background = isDark ? 'rgba(239,68,68,0.18)' : '#fef2f2';
-                        msgEl.style.color = isDark ? '#fca5a5' : '#b91c1c';
-                        msgEl.style.border = `1px solid ${isDark ? 'rgba(239,68,68,0.35)' : '#fecaca'}`;
-                    } else {
-                        msgEl.style.background = isDark ? 'rgba(16,185,129,0.18)' : '#ecfdf5';
-                        msgEl.style.color = isDark ? '#6ee7b7' : '#047857';
-                        msgEl.style.border = `1px solid ${isDark ? 'rgba(16,185,129,0.35)' : '#a7f3d0'}`;
-                    }
+                    msgEl.classList.remove('is-ok', 'is-err');
+                    msgEl.classList.add(tipo === 'err' ? 'is-err' : 'is-ok');
                 }
 
                 function ocultarMsg() {
-                    if (msgEl) msgEl.style.display = 'none';
+                    if (msgEl) {
+                        msgEl.style.display = 'none';
+                        msgEl.classList.remove('is-ok', 'is-err');
+                    }
                 }
 
                 function notificarCambio(activos) {
@@ -897,88 +893,79 @@ window.SUPERVISION_AUTH = (function () {
                             (sinCorreoCnt > 0 ? ` · ${sinCorreoCnt} pendiente correo` : '');
                     }
                     if (!rosterActual.length) {
-                        listaEl.innerHTML = `<div style="padding:24px; text-align:center; color:${cMuted};">No hay supervisores registrados.</div>`;
+                        listaEl.innerHTML = `<div class="pb-sup-state-msg">No hay supervisores registrados.</div>`;
                         return;
                     }
-                    listaEl.innerHTML = rosterActual.map((sup, idx) => {
+                    listaEl.innerHTML = rosterActual.map((sup) => {
                         const activo = sup.estado === 'Activo';
                         const nomEsc = escapeHtml(sup.nombre);
                         const idEsc = escapeHtml(sup.id);
                         const uidEsc = escapeHtml(sup.linkedUid || '');
                         const emailEsc = escapeHtml(sup.email || '');
-                        const badgeBg = activo ? (isDark ? 'rgba(16,185,129,0.2)' : '#dcfce7') : (isDark ? 'rgba(245,158,11,0.2)' : '#fef3c7');
-                        const badgeCol = activo ? (isDark ? '#6ee7b7' : '#15803d') : (isDark ? '#fcd34d' : '#b45309');
+                        const iniciales = escapeHtml(obtenerInicialesSup(sup.nombre));
                         const isConfirmDel = confirmarDeleteId === sup.id;
                         const isEditing = editingId === sup.id;
 
                         const emailHtml = sup.email
-                            ? `<div style="font-size:0.78rem; color:${cMuted}; margin-top:2px; word-break:break-all;"><i class="fas fa-envelope" style="margin-right:5px; font-size:0.72rem;"></i>${emailEsc}</div>`
-                            : `<div style="font-size:0.76rem; color:${isDark ? '#fcd34d' : '#b45309'}; margin-top:2px; font-weight:600;"><i class="fas fa-clock" style="margin-right:4px;"></i>Correo pendiente (aún no puede iniciar sesión)</div>`;
+                            ? `<div class="pb-sup-person-email">${emailEsc}</div>`
+                            : `<div class="pb-sup-person-email is-pending"><i class="fas fa-clock" style="margin-right:4px;"></i>Correo pendiente (aún no puede iniciar sesión)</div>`;
 
                         const editPanel = isEditing ? `
-                            <div style="margin-top:10px; padding:10px; border-radius:9px; background:${cBgCard}; border:1px solid ${cBorder};">
-                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
-                                    <div>
-                                        <label style="display:block; font-size:0.74rem; font-weight:600; color:${cMuted}; margin-bottom:3px;">Correo autorizado</label>
-                                        <input type="email" id="pbEditEmail_${idEsc}" value="${emailEsc}" placeholder="usuario@grupomacdel.com"
-                                            style="width:100%; padding:7px 9px; border-radius:7px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.84rem; box-sizing:border-box;">
+                            <div class="pb-sup-edit-box">
+                                <div class="pb-sup-grid-2" style="margin-bottom:0;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label for="pbEditEmail_${idEsc}">Correo autorizado</label>
+                                        <input type="email" id="pbEditEmail_${idEsc}" class="pb-sup-input" value="${emailEsc}" placeholder="usuario@grupomacdel.com">
                                     </div>
-                                    <div>
-                                        <label style="display:block; font-size:0.74rem; font-weight:600; color:${cMuted}; margin-bottom:3px;">Contraseña inicial (opcional)</label>
-                                        <div style="position:relative; display:flex; align-items:center;">
-                                            <input type="password" id="pbEditPass_${idEsc}" placeholder="Mín. 6 caracteres"
-                                                style="width:100%; padding:7px 32px 7px 9px; border-radius:7px; border:1px solid ${cBorder}; background:${cInputBg}; color:${cText}; font-size:0.84rem; box-sizing:border-box;">
-                                            <button type="button" data-action="toggle-edit-eye" data-id="${idEsc}" aria-label="Mostrar"
-                                                style="position:absolute; right:4px; background:none; border:none; color:${cMuted}; cursor:pointer; padding:4px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label for="pbEditPass_${idEsc}">Contraseña inicial (opcional)</label>
+                                        <div class="pb-sup-pwd-box">
+                                            <input type="password" id="pbEditPass_${idEsc}" class="pb-sup-input" placeholder="Mín. 6 caracteres">
+                                            <button type="button" class="pb-sup-eye-btn" data-action="toggle-edit-eye" data-id="${idEsc}" aria-label="Mostrar">
                                                 <i class="fas fa-eye"></i>
                                             </button>
                                         </div>
                                     </div>
                                 </div>
-                                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
-                                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                                        <button type="button" data-action="save-edit" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-estado="${activo ? 'Activo' : 'Deshabilitado'}"
-                                            style="padding:6px 12px; border:none; border-radius:7px; background:#2563eb; color:#ffffff; font-size:0.78rem; font-weight:600; cursor:pointer;">
-                                            <i class="fas fa-save" style="margin-right:4px;"></i>Guardar acceso
+                                <div class="pb-sup-edit-footer">
+                                    <div class="pb-sup-edit-footer-left">
+                                        <button type="button" class="pb-sup-btn-primary" style="padding:6px 12px; font-size:0.78rem;" data-action="save-edit" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-estado="${activo ? 'Activo' : 'Deshabilitado'}">
+                                            <i class="fas fa-save"></i><span>Guardar acceso</span>
                                         </button>
-                                        <button type="button" data-action="cancel-edit"
-                                            style="padding:6px 10px; border:1px solid ${cBorder}; border-radius:7px; background:${cInputBg}; color:${cMuted}; font-size:0.78rem; font-weight:600; cursor:pointer;">
+                                        <button type="button" class="pb-sup-act-btn" data-action="cancel-edit">
                                             Cancelar
                                         </button>
                                     </div>
                                     ${sup.email ? `
-                                    <button type="button" data-action="reset-pwd" data-email="${emailEsc}" data-nombre="${nomEsc}"
-                                        style="padding:6px 10px; border:1px solid ${cBorder}; border-radius:7px; background:${cInputBg}; color:#2563eb; font-size:0.76rem; font-weight:600; cursor:pointer;">
-                                        <i class="fas fa-paper-plane" style="margin-right:4px;"></i>Enviar enlace de clave
+                                    <button type="button" class="pb-sup-act-btn is-brand" data-action="reset-pwd" data-email="${emailEsc}" data-nombre="${nomEsc}">
+                                        <i class="fas fa-paper-plane"></i><span>Enviar enlace de clave</span>
                                     </button>` : ''}
                                 </div>
                             </div>
                         ` : '';
 
                         return `
-                            <div style="padding:10px 12px; ${idx > 0 ? `border-top:1px solid ${cBorder};` : ''}">
-                                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
-                                    <div style="min-width:190px; flex:1;">
-                                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                            <span style="font-weight:600; color:${activo ? cText : cMuted}; ${activo ? '' : 'text-decoration:line-through;'}">${nomEsc}</span>
-                                            <span style="font-size:0.72rem; font-weight:700; padding:2px 8px; border-radius:6px; background:${badgeBg}; color:${badgeCol};">
-                                                ${activo ? 'Activo' : 'Deshabilitado'}
-                                            </span>
+                            <div class="pb-sup-row">
+                                <div class="pb-sup-row-main">
+                                    <div class="pb-sup-person">
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}">${iniciales}</span>
+                                        <div class="pb-sup-person-info">
+                                            <div class="pb-sup-person-top">
+                                                <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nomEsc}</span>
+                                                <span class="pb-sup-status-txt ${activo ? 'is-active' : 'is-disabled'}">· ${activo ? 'Activo' : 'Deshabilitado'}</span>
+                                            </div>
+                                            ${emailHtml}
                                         </div>
-                                        ${emailHtml}
                                     </div>
-                                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                                        <button type="button" data-action="edit" data-id="${idEsc}"
-                                            style="padding:5px 9px; border-radius:7px; border:1px solid ${isEditing ? '#2563eb' : cBorder}; background:${isEditing ? '#2563eb' : cBgCard}; color:${isEditing ? '#ffffff' : '#2563eb'}; font-size:0.77rem; font-weight:600; cursor:pointer;">
-                                            <i class="fas fa-key" style="margin-right:4px;"></i>${sup.email ? 'Correo / Clave' : 'Asignar correo'}
+                                    <div class="pb-sup-row-actions">
+                                        <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-action="edit" data-id="${idEsc}">
+                                            <i class="fas fa-key"></i><span>${sup.email ? 'Correo / Clave' : 'Asignar correo'}</span>
                                         </button>
-                                        <button type="button" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}"
-                                            style="padding:5px 9px; border-radius:7px; border:1px solid ${cBorder}; background:${cBgCard}; color:${activo ? '#d97706' : '#059669'}; font-size:0.77rem; font-weight:600; cursor:pointer;">
-                                            <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}" style="margin-right:4px;"></i>${activo ? 'Deshabilitar' : 'Habilitar'}
+                                        <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}">
+                                            <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
                                         </button>
-                                        <button type="button" data-action="delete" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}"
-                                            style="padding:5px 9px; border-radius:7px; border:1px solid ${isConfirmDel ? '#dc2626' : cBorder}; background:${isConfirmDel ? '#dc2626' : cBgCard}; color:${isConfirmDel ? '#ffffff' : '#dc2626'}; font-size:0.77rem; font-weight:600; cursor:pointer;">
-                                            <i class="fas fa-trash-alt" style="margin-right:4px;"></i>${isConfirmDel ? 'Confirmar' : 'Eliminar'}
+                                        <button type="button" class="pb-sup-act-btn is-danger ${isConfirmDel ? 'is-confirm' : ''}" data-action="delete" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}">
+                                            <i class="fas fa-trash-alt"></i><span>${isConfirmDel ? 'Confirmar' : 'Eliminar'}</span>
                                         </button>
                                     </div>
                                 </div>
@@ -994,7 +981,7 @@ window.SUPERVISION_AUTH = (function () {
                         renderLista();
                     } catch (err) {
                         if (countEl) countEl.textContent = 'Error';
-                        if (listaEl) listaEl.innerHTML = `<div style="padding:20px; text-align:center; color:#dc2626;">${escapeHtml(err.message || 'No se pudo cargar.')}</div>`;
+                        if (listaEl) listaEl.innerHTML = `<div class="pb-sup-state-msg is-err">${escapeHtml(err.message || 'No se pudo cargar.')}</div>`;
                     }
                 }
 

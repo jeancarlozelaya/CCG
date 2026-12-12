@@ -680,7 +680,7 @@ async function asegurarHallazgosCerradosProg() {
     }
 }
 
-async function cargarAgendaMes({ forzarRefresco = false, silencioso = false } = {}) {
+async function cargarAgendaMes({ forzarRefresco = false, silencioso = false, recargarCache = false } = {}) {
     if (!sesionActual || !window.SUPERVISION_FB) {
         mostrarVistaLogin();
         return;
@@ -690,7 +690,7 @@ async function cargarAgendaMes({ forzarRefresco = false, silencioso = false } = 
     mesActivo = mesSolicitado;
     anioActivo = anioSolicitado;
 
-    if (!forzarRefresco && primerSnapshotRecibido && anioSuscrito === anioSolicitado && mesCargadoAgenda === mesSolicitado && uidSuscrito === sesionActual.uid) {
+    if (!forzarRefresco && !recargarCache && primerSnapshotRecibido && anioSuscrito === anioSolicitado && mesCargadoAgenda === mesSolicitado && uidSuscrito === sesionActual.uid) {
         reconstruirVistaDesdeSnapshots();
         return;
     }
@@ -700,7 +700,7 @@ async function cargarAgendaMes({ forzarRefresco = false, silencioso = false } = 
         cerradosCargadosProg = (sesionActual.role !== 'admin');
     }
 
-    const cachedSnap = (!forzarRefresco && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+    const cachedSnap = (!forzarRefresco && !recargarCache && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
         ? window.SUPERVISION_AUTH.getPageSnapshotCache(getProgSnapshotCacheKey(sesionActual.uid, anioSolicitado, mesSolicitado))
         : null;
 
@@ -1799,7 +1799,7 @@ async function guardarProgramacion(ev) {
             document.getElementById('filtroMes').value = String(mesActivo);
             document.getElementById('filtroAnio').value = String(anioActivo);
         }
-        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
+        await cargarAgendaMes({ forzarRefresco: false, silencioso: true, recargarCache: true });
 
         Swal.fire({
             icon: 'success',
@@ -1871,7 +1871,7 @@ async function enviarBorradoresAgenda() {
         const cantidad = (res && res.cantidad) || borradoresAgenda.length;
         borradoresAgenda = [];
         guardarBorradoresEnStorage();
-        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
+        await cargarAgendaMes({ forzarRefresco: false, silencioso: true, recargarCache: true });
 
         Swal.fire({
             icon: 'success',
@@ -1924,7 +1924,7 @@ async function cancelarProgramacionConfirm(id) {
     marcarRefrescoAgenda(true);
     try {
         await window.SUPERVISION_FB.cancelarProgramacion(id, String(motivo).trim(), sesionActual);
-        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
+        await cargarAgendaMes({ forzarRefresco: false, silencioso: true, recargarCache: true });
 
         Swal.fire({
             icon: 'success',
@@ -1963,7 +1963,7 @@ async function eliminarProgramacionConfirm(id) {
     marcarRefrescoAgenda(true);
     try {
         await window.SUPERVISION_FB.eliminarProgramacionAdmin(id);
-        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
+        await cargarAgendaMes({ forzarRefresco: false, silencioso: true, recargarCache: true });
 
         Swal.fire({
             icon: 'success',

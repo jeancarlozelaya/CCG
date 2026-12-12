@@ -155,7 +155,8 @@ window.SUPERVISION_FB = (function () {
                 where: fsMod.where,
                 limit: fsMod.limit,
                 onSnapshot: fsMod.onSnapshot,
-                serverTimestamp: fsMod.serverTimestamp
+                serverTimestamp: fsMod.serverTimestamp,
+                Timestamp: fsMod.Timestamp
             };
 
             app = sdk.getApps().length ? sdk.getApp() : sdk.initializeApp(fbConfig);
@@ -791,52 +792,288 @@ window.SUPERVISION_FB = (function () {
     }
 
     const SUP_ACTIVOS_CACHE_KEY = 'pibrisa_sup_activos_cache_v1';
-    const SUP_ACTIVOS_TTL_MS = 5 * 60 * 1000;
-    const QCACHE_PREFIX = 'pibrisa_sup_qcache_v1_';
-    const QCACHE_TTL_MES_MS = 5 * 60 * 1000;
-    const QCACHE_TTL_LARGO_MS = 10 * 60 * 1000;
-    const _qCacheMem = new Map();
+    const SUP_ACTIVOS_TTL_MS = 10 * 60 * 1000;
+    const IDB_NAME = 'pibrisa_sup_delta_cache_v1';
+    const IDB_STORE = 'buckets';
+    const DELTA_COOLDOWN_MS = 60 * 1000;
+    const DELTA_OVERLAP_MS = 30 * 1000;
+    const INITIAL_CURSOR_BUFFER_MS = 5 * 60 * 1000;
+    const SUP_CACHE_TTL_MS = 15 * 60 * 1000;
+    const FULL_RECONCILE_MS = 7 * 24 * 60 * 60 * 1000;
+
+    let _idbPromise = null;
+    const _bucketMemFallback = new Map();
+    const _inflightSync = new Map();
     let _adminRosterCache = null;
     let _adminRosterCacheAt = 0;
 
-    function leerQCache(key, ttlMs = QCACHE_TTL_MES_MS) {
-        const now = Date.now();
-        const mem = _qCacheMem.get(key);
-        if (mem && (now - mem.ts) < ttlMs) {
-            return Array.isArray(mem.data) ? mem.data.map(x => ({ ...x })) : mem.data;
-        }
-        try {
-            const raw = sessionStorage.getItem(QCACHE_PREFIX + key);
-            if (!raw) return null;
-            const parsed = JSON.parse(raw);
-            if (parsed && (now - (parsed.ts || 0)) < ttlMs && parsed.data !== undefined) {
-                _qCacheMem.set(key, { ts: parsed.ts, data: parsed.data });
-                return Array.isArray(parsed.data) ? parsed.data.map(x => ({ ...x })) : parsed.data;
+    function extraerUpdatedAtMs(ts) {
+        if (!ts) return 0;
+        if (typeof ts.toMillis === 'function') return ts.toMillis();
+        if (typeof ts.seconds === 'number') return ts.seconds * 1000 + Math.floor((ts.nanoseconds || 0) / 1e6);
+        if (typeof ts === 'number' && Number.isFinite(ts)) return ts;
+        return 0;
+    }
+
+    function abrirIdb() {
+        if (_idbPromise) return _idbPromise;
+        _idbPromise = new Promise((resolve) => {
+            if (typeof indexedDB === 'undefined') {
+                resolve(null);
+                return;
             }
-        } catch (e) {}
-        return null;
+            try {
+                const req = indexedDB.open(IDB_NAME, 1);
+                req.onupgradeneeded = () => {
+                    const idb = req.result;
+                    if (!idb.objectStoreNames.contains(IDB_STORE)) {
+                        idb.createObjectStore(IDB_STORE, { keyPath: 'key' });
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+                req.onblocked = () => resolve(null);
+            } catch (e) {
+                resolve(null);
+            }
+        });
+        return _idbPromise;
     }
 
-    function guardarQCache(key, data) {
-        const entry = { ts: Date.now(), data };
-        _qCacheMem.set(key, entry);
-        try {
-            sessionStorage.setItem(QCACHE_PREFIX + key, JSON.stringify(entry));
-        } catch (e) {}
+    async function leerBucket(key) {
+        const idb = await abrirIdb();
+        if (idb) {
+            try {
+                const val = await new Promise((resolve, reject) => {
+                    const tx = idb.transaction(IDB_STORE, 'readonly');
+                    const store = tx.objectStore(IDB_STORE);
+                    const req = store.get(key);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => reject(req.error);
+                });
+                if (val) {
+                    _bucketMemFallback.set(key, val);
+                    return val;
+                }
+                return null;
+            } catch (e) {}
+        }
+        return _bucketMemFallback.get(key) || null;
     }
 
-    function invalidarCacheConsultas() {
-        _qCacheMem.clear();
+    async function guardarBucket(bucket) {
+        if (!bucket || !bucket.key) return;
+        _bucketMemFallback.set(bucket.key, bucket);
+        const idb = await abrirIdb();
+        if (idb) {
+            try {
+                await new Promise((resolve, reject) => {
+                    const tx = idb.transaction(IDB_STORE, 'readwrite');
+                    tx.objectStore(IDB_STORE).put(bucket);
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => reject(tx.error);
+                });
+            } catch (e) {}
+        }
+    }
+
+    function limpiarResumenMenuSession() {
         try {
             const keysToRemove = [];
             for (let i = 0; i < sessionStorage.length; i++) {
                 const k = sessionStorage.key(i);
-                if (k && (k.startsWith(QCACHE_PREFIX) || k.startsWith('pibrisa_menu_summary_ts_') || k.startsWith('pibrisa_menu_summary_data_'))) {
+                if (k && (k.startsWith('pibrisa_sup_qcache_v1_') || k.startsWith('pibrisa_menu_summary_ts_') || k.startsWith('pibrisa_menu_summary_data_'))) {
                     keysToRemove.push(k);
                 }
             }
             keysToRemove.forEach(k => sessionStorage.removeItem(k));
         } catch (e) {}
+    }
+
+    async function limpiarTodosBuckets() {
+        _bucketMemFallback.clear();
+        limpiarResumenMenuSession();
+        const idb = await abrirIdb();
+        if (idb) {
+            try {
+                await new Promise((resolve) => {
+                    const tx = idb.transaction(IDB_STORE, 'readwrite');
+                    tx.objectStore(IDB_STORE).clear();
+                    tx.oncomplete = () => resolve();
+                    tx.onerror = () => resolve();
+                });
+            } catch (e) {}
+        }
+    }
+
+    function crearBucketAdminVacio(colName) {
+        return {
+            key: `admin_${colName}`,
+            docs: {},
+            hydrated: {},
+            deltaCursorMs: 0,
+            lastDeltaSyncAt: 0,
+            lastFullReconcileAt: Date.now()
+        };
+    }
+
+    async function asegurarBucketAdmin(colName) {
+        const key = `admin_${colName}`;
+        const existing = await leerBucket(key);
+        const now = Date.now();
+        if (!existing || !existing.docs || !existing.hydrated || (now - (existing.lastFullReconcileAt || 0)) > FULL_RECONCILE_MS) {
+            return crearBucketAdminVacio(colName);
+        }
+        return existing;
+    }
+
+    async function sincronizarDeltaAdmin(colName, mapDocFn, { forzarRed = false } = {}) {
+        const inflightKey = `delta_${colName}`;
+        if (_inflightSync.has(inflightKey)) {
+            return _inflightSync.get(inflightKey);
+        }
+        const tarea = (async () => {
+            const bucket = await asegurarBucketAdmin(colName);
+            const now = Date.now();
+            if (!bucket.deltaCursorMs) {
+                return { bucket, applied: 0, reset: false };
+            }
+            if (!forzarRed && (now - (bucket.lastDeltaSyncAt || 0)) < DELTA_COOLDOWN_MS) {
+                return { bucket, applied: 0, reset: false };
+            }
+            const desdeMs = Math.max(0, bucket.deltaCursorMs - DELTA_OVERLAP_MS);
+            try {
+                const q = sdk.query(
+                    sdk.collection(db, colName),
+                    sdk.where('updatedAt', '>', sdk.Timestamp.fromMillis(desdeMs)),
+                    sdk.limit(500)
+                );
+                const snap = await sdk.getDocs(q);
+                if (snap.docs.length >= 500) {
+                    const fresh = crearBucketAdminVacio(colName);
+                    await guardarBucket(fresh);
+                    limpiarResumenMenuSession();
+                    return { bucket: fresh, applied: 0, reset: true };
+                }
+                let maxCursor = bucket.deltaCursorMs;
+                snap.docs.forEach((d) => {
+                    const raw = d.data() || {};
+                    const uMs = extraerUpdatedAtMs(raw.updatedAt) || extraerUpdatedAtMs(raw.createdAt) || 0;
+                    if (uMs > maxCursor) maxCursor = uMs;
+                    if (raw.eliminado === true) {
+                        delete bucket.docs[d.id];
+                    } else {
+                        bucket.docs[d.id] = mapDocFn(d);
+                    }
+                });
+                bucket.deltaCursorMs = maxCursor;
+                bucket.lastDeltaSyncAt = Date.now();
+                await guardarBucket(bucket);
+                if (snap.docs.length > 0) {
+                    limpiarResumenMenuSession();
+                }
+                return { bucket, applied: snap.docs.length, reset: false };
+            } catch (err) {
+                handleFirestoreError(err, OperationType.LIST, colName);
+            }
+        })();
+        _inflightSync.set(inflightKey, tarea);
+        try {
+            return await tarea;
+        } finally {
+            _inflightSync.delete(inflightKey);
+        }
+    }
+
+    function obtenerClavesBucketActivas(colName) {
+        const keys = [`admin_${colName}`];
+        const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+        if (uid) keys.push(`sup_${uid}_${colName}`);
+        return keys;
+    }
+
+    async function parchearUpsertCache(colName, mappedDocs = []) {
+        if (!Array.isArray(mappedDocs) || !mappedDocs.length) return;
+        const keys = obtenerClavesBucketActivas(colName);
+        for (const key of keys) {
+            const bucket = await leerBucket(key);
+            if (!bucket || !bucket.docs) continue;
+            mappedDocs.forEach((docObj) => {
+                if (!docObj || !docObj.id) return;
+                if (docObj.eliminado === true) {
+                    delete bucket.docs[docObj.id];
+                } else {
+                    bucket.docs[docObj.id] = { ...docObj };
+                }
+            });
+            await guardarBucket(bucket);
+        }
+        limpiarResumenMenuSession();
+    }
+
+    async function parchearCamposCache(colName, docId, patchObj = {}) {
+        if (!docId || !patchObj) return;
+        const keys = obtenerClavesBucketActivas(colName);
+        const now = Date.now();
+        for (const key of keys) {
+            const bucket = await leerBucket(key);
+            if (!bucket || !bucket.docs || !bucket.docs[docId]) continue;
+            bucket.docs[docId] = {
+                ...bucket.docs[docId],
+                ...patchObj,
+                updatedAtMs: now
+            };
+            await guardarBucket(bucket);
+        }
+        limpiarResumenMenuSession();
+    }
+
+    async function parchearEliminarCache(colName, ids = []) {
+        const lista = Array.isArray(ids) ? ids.filter(Boolean) : [];
+        if (!lista.length) return;
+        const keys = obtenerClavesBucketActivas(colName);
+        for (const key of keys) {
+            const bucket = await leerBucket(key);
+            if (!bucket || !bucket.docs) continue;
+            let cambio = false;
+            lista.forEach((id) => {
+                if (Object.prototype.hasOwnProperty.call(bucket.docs, id)) {
+                    delete bucket.docs[id];
+                    cambio = true;
+                }
+            });
+            if (cambio) await guardarBucket(bucket);
+        }
+        limpiarResumenMenuSession();
+    }
+
+    async function marcarDeltaPendiente(colName, { limpiarHidratados = false } = {}) {
+        const adminKey = `admin_${colName}`;
+        const adminBucket = await leerBucket(adminKey);
+        if (adminBucket) {
+            if (limpiarHidratados) {
+                await guardarBucket(crearBucketAdminVacio(colName));
+            } else {
+                adminBucket.lastDeltaSyncAt = 0;
+                await guardarBucket(adminBucket);
+            }
+        }
+        const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+        if (uid) {
+            const supKey = `sup_${uid}_${colName}`;
+            const supBucket = await leerBucket(supKey);
+            if (supBucket) {
+                supBucket.lastFullSyncAt = 0;
+                await guardarBucket(supBucket);
+            }
+        }
+        limpiarResumenMenuSession();
+    }
+
+    function invalidarCacheConsultas() {
+        _bucketMemFallback.clear();
+        limpiarResumenMenuSession();
+        limpiarTodosBuckets().catch(() => {});
     }
 
     function invalidarCacheSupervisores() {
@@ -848,7 +1085,7 @@ window.SUPERVISION_FB = (function () {
     async function cerrarSesionGoogle() {
         await ensureInit();
         invalidarCacheSupervisores();
-        invalidarCacheConsultas();
+        await limpiarTodosBuckets();
         if (auth) await sdk.signOut(auth);
     }
 
@@ -1286,7 +1523,8 @@ window.SUPERVISION_FB = (function () {
     }
 
     function mapDocProgramacion(d, anioFallback) {
-        const x = d.data();
+        const x = typeof d.data === 'function' ? (d.data() || {}) : (d || {});
+        const docId = d.id || '';
         const horaIni = x.horaProgramada || '08:00';
         let horaFin = x.horaFin || '';
         if (!horaFin && /^[0-9]{2}:[0-9]{2}$/.test(horaIni)) {
@@ -1296,7 +1534,7 @@ window.SUPERVISION_FB = (function () {
         }
         const est = x.estado || 'Programada';
         return {
-            id: d.id,
+            id: docId,
             supervisorUid: x.supervisorUid || '',
             supervisor: x.supervisor || '',
             colaborador: x.supervisor || '',
@@ -1317,8 +1555,20 @@ window.SUPERVISION_FB = (function () {
             fechaRealizacion: x.fechaRealizada || '',
             motivoCancelacion: x.motivoCancelacion || '',
             canceladoPor: x.canceladoPor || '',
-            fechaCancelacion: x.fechaCancelacion || ''
+            fechaCancelacion: x.fechaCancelacion || '',
+            eliminado: Boolean(x.eliminado),
+            updatedAtMs: extraerUpdatedAtMs(x.updatedAt) || extraerUpdatedAtMs(x.createdAt) || 0
         };
+    }
+
+    function mapDocReporte(d) {
+        const raw = typeof d.data === 'function' ? (d.data() || {}) : (d || {});
+        const out = { id: d.id || raw.id || '', ...raw };
+        out.eliminado = Boolean(raw.eliminado);
+        out.updatedAtMs = extraerUpdatedAtMs(raw.updatedAt) || extraerUpdatedAtMs(raw.createdAt) || 0;
+        delete out.createdAt;
+        delete out.updatedAt;
+        return out;
     }
 
     function rangoMesIso(anio, mes) {
@@ -1377,39 +1627,65 @@ window.SUPERVISION_FB = (function () {
         const supNombre = truncar(sesion.supervisor || '', 100);
 
         if (sesion.role === 'admin') {
-            const cacheKey = `prog_admin_${y}_${m}`;
-            if (!forzarRed) {
-                const cached = leerQCache(cacheKey, QCACHE_TTL_MES_MS);
-                if (cached) return cached;
+            const scopeKey = `m_${y}_${m}`;
+            let bucket = await asegurarBucketAdmin(path);
+            if (!bucket.hydrated[scopeKey]) {
+                const lista = await consultarConUnionSupervisor({
+                    path,
+                    sesion,
+                    adminQuery: sdk.query(
+                        sdk.collection(db, path),
+                        sdk.where('fechaProgramada', '>=', inicio),
+                        sdk.where('fechaProgramada', '<=', fin),
+                        sdk.limit(1000)
+                    ),
+                    mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y))
+                });
+                bucket = await asegurarBucketAdmin(path);
+                let maxMs = bucket.deltaCursorMs || 0;
+                lista.forEach((item) => {
+                    if (item.updatedAtMs > maxMs) maxMs = item.updatedAtMs;
+                    if (item.eliminado === true) {
+                        delete bucket.docs[item.id];
+                    } else {
+                        bucket.docs[item.id] = item;
+                    }
+                });
+                bucket.hydrated[scopeKey] = true;
+                bucket.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                bucket.lastDeltaSyncAt = Date.now();
+                await guardarBucket(bucket);
+            } else {
+                const deltaRes = await sincronizarDeltaAdmin(path, (d) => mapDocProgramacion(d, y), { forzarRed });
+                if (deltaRes.reset) {
+                    return consultarProgramacionesMes(anio, mes, sesion, { forzarRed: false });
+                }
+                bucket = deltaRes.bucket;
             }
-            const lista = await consultarConUnionSupervisor({
-                path,
-                sesion,
-                adminQuery: sdk.query(
-                    sdk.collection(db, path),
-                    sdk.where('fechaProgramada', '>=', inicio),
-                    sdk.where('fechaProgramada', '<=', fin),
-                    sdk.limit(1000)
-                ),
-                mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y))
-            });
-            guardarQCache(cacheKey, lista);
-            return lista;
+            return Object.values(bucket.docs)
+                .filter(p => p && p.eliminado !== true && Number(p.anio) === y && Number(p.mes) === m)
+                .map(p => ({ ...p }));
         }
 
-        const supCacheKey = `prog_sup_all_${user.uid}`;
-        let todas = !forzarRed ? leerQCache(supCacheKey, QCACHE_TTL_MES_MS) : null;
-        if (!todas) {
-            todas = await consultarConUnionSupervisor({
+        const supKey = `sup_${user.uid}_${path}`;
+        let bucket = await leerBucket(supKey);
+        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
+        if (forzarRed || expiro) {
+            const todas = await consultarConUnionSupervisor({
                 path,
                 sesion,
                 uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1000)),
                 nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null,
-                mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y))
+                mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y)).filter(p => p.eliminado !== true)
             });
-            guardarQCache(supCacheKey, todas);
+            const docsMap = {};
+            todas.forEach(p => { docsMap[p.id] = p; });
+            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            await guardarBucket(bucket);
         }
-        return todas.filter(p => Number(p.anio) === y && Number(p.mes) === m);
+        return Object.values(bucket.docs)
+            .filter(p => p && p.eliminado !== true && Number(p.anio) === y && Number(p.mes) === m)
+            .map(p => ({ ...p }));
     }
 
     async function suscribirProgramaciones(anio, sesion, onData, onError) {
@@ -1424,7 +1700,9 @@ window.SUPERVISION_FB = (function () {
             adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', Number(anio)), sdk.limit(5000)),
             uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2000)),
             nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2000)) : null,
-            mapSnap: (docs) => docs.map(d => mapDocProgramacion(d, anio)).filter(p => !anio || Number(p.anio) === Number(anio)),
+            mapSnap: (docs) => docs
+                .map(d => mapDocProgramacion(d, anio))
+                .filter(p => p.eliminado !== true && (!anio || Number(p.anio) === Number(anio))),
             onData,
             onError
         });
@@ -1435,7 +1713,6 @@ window.SUPERVISION_FB = (function () {
         if (!Array.isArray(items) || !items.length) throw new Error('No hay programaciones para enviar.');
         const path = 'sup_programaciones';
         try {
-            // Si es Admin, intentar resolver linkedUid de cada supervisor
             const mapaUids = {};
             if (sesion.role === 'admin') {
                 const roster = await listarSupervisoresAdmin(false);
@@ -1445,6 +1722,8 @@ window.SUPERVISION_FB = (function () {
             }
             const batch = sdk.writeBatch(db);
             const ids = [];
+            const creadosParaCache = [];
+            const nowMs = Date.now();
             items.forEach((it) => {
                 const progId = generarIdSeguro('prg');
                 const supKey = String(it.supervisor || '').trim().toLowerCase();
@@ -1454,11 +1733,17 @@ window.SUPERVISION_FB = (function () {
                         ? (mapaUids[supKey] || slugId(it.supervisor || 'supervisor', 'sup'))
                         : sesion.uid
                 };
-                batch.set(sdk.doc(db, path, progId), construirDocProgramacion(enriched, sesion));
+                const docData = construirDocProgramacion(enriched, sesion);
+                batch.set(sdk.doc(db, path, progId), docData);
                 ids.push(progId);
+                creadosParaCache.push({
+                    ...mapDocProgramacion({ id: progId, data: () => docData }, docData.anio),
+                    eliminado: false,
+                    updatedAtMs: nowMs
+                });
             });
             await batch.commit();
-            invalidarCacheConsultas();
+            await parchearUpsertCache(path, creadosParaCache);
             return { cantidad: ids.length, ids };
         } catch (err) {
             handleFirestoreError(err, OperationType.CREATE, path);
@@ -1494,7 +1779,22 @@ window.SUPERVISION_FB = (function () {
                 updatePayload.horaFin = horaFin;
             }
             await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), updatePayload);
-            invalidarCacheConsultas();
+            const cachePatch = {
+                supervisorUid: updatePayload.supervisorUid,
+                supervisor: supNombre,
+                colaborador: supNombre,
+                proyecto: updatePayload.proyecto,
+                ubicacion: updatePayload.ubicacion,
+                subUbicacion: updatePayload.subUbicacion,
+                fechaProgramada: fecha,
+                horaProgramada: horaIni,
+                horaInicio: horaIni,
+                mes: mes,
+                anio: anio,
+                notas: updatePayload.notas
+            };
+            if (updatePayload.horaFin) cachePatch.horaFin = updatePayload.horaFin;
+            await parchearCamposCache('sup_programaciones', progId, cachePatch);
             return { id: progId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1508,15 +1808,23 @@ window.SUPERVISION_FB = (function () {
         const path = `sup_programaciones/${progId}`;
         const ahora = new Date();
         const fechaCanc = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')} ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
+        const canceladoPor = truncar(sesion.role === 'admin' ? 'ADMINISTRADOR' : sesion.supervisor, 100);
         try {
             await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
                 estado: 'Cancelada',
                 motivoCancelacion: motivoLimpio,
-                canceladoPor: truncar(sesion.role === 'admin' ? 'ADMINISTRADOR' : sesion.supervisor, 100),
+                canceladoPor: canceladoPor,
                 fechaCancelacion: fechaCanc,
                 updatedAt: sdk.serverTimestamp()
             });
-            invalidarCacheConsultas();
+            await parchearCamposCache('sup_programaciones', progId, {
+                estado: 'Cancelada',
+                cancelada: true,
+                realizada: false,
+                motivoCancelacion: motivoLimpio,
+                canceladoPor: canceladoPor,
+                fechaCancelacion: fechaCanc
+            });
             return { id: progId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1535,7 +1843,13 @@ window.SUPERVISION_FB = (function () {
                 fechaRealizada: fechaHoy,
                 updatedAt: sdk.serverTimestamp()
             });
-            invalidarCacheConsultas();
+            await parchearCamposCache('sup_programaciones', progId, {
+                estado: 'Realizada',
+                realizada: true,
+                cancelada: false,
+                fechaRealizada: fechaHoy,
+                fechaRealizacion: fechaHoy
+            });
         } catch (err) {
             console.warn('No se pudo actualizar estado de programación en Firestore:', err);
         }
@@ -1545,16 +1859,19 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_programaciones/${progId}`;
         try {
-            await sdk.deleteDoc(sdk.doc(db, 'sup_programaciones', progId));
-            invalidarCacheConsultas();
+            await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
+                eliminado: true,
+                updatedAt: sdk.serverTimestamp()
+            });
+            await parchearEliminarCache('sup_programaciones', [progId]);
             return { id: progId };
         } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, path);
+            handleFirestoreError(err, OperationType.UPDATE, path);
         }
     }
 
     // =========================================================================
-    // REPORTES Y HALLAZGOS (TIEMPO REAL + PAPELERA GENERAL)
+    // REPORTES Y HALLAZGOS (CACHÉ PERSISTENTE + DELTA SYNC + PAPELERA GENERAL)
     // =========================================================================
 
     function calcularFechaVencida(fechaLimite, estado) {
@@ -1571,10 +1888,11 @@ window.SUPERVISION_FB = (function () {
     }
 
     function mapDocHallazgo(d) {
-        const h = d.data();
+        const h = typeof d.data === 'function' ? (d.data() || {}) : (d || {});
+        const docId = d.id || h.id || h.idHallazgo || '';
         return {
-            id: d.id,
-            idHallazgo: h.idHallazgo || d.id,
+            id: docId,
+            idHallazgo: h.idHallazgo || docId,
             reporteId: h.reporteId || '',
             supervisorUid: h.supervisorUid || '',
             supervisor: h.supervisor || '',
@@ -1597,6 +1915,15 @@ window.SUPERVISION_FB = (function () {
             cerradoPor: h.cerradoPor || '',
             fotoAntesUrl: h.fotoAntesUrl || '',
             fotoDespuesUrl: h.fotoDespuesUrl || '',
+            vencido: calcularFechaVencida(h.fechaLimite, h.estado),
+            eliminado: Boolean(h.eliminado),
+            updatedAtMs: extraerUpdatedAtMs(h.updatedAt) || extraerUpdatedAtMs(h.createdAt) || 0
+        };
+    }
+
+    function refrescarVencidoHallazgo(h) {
+        return {
+            ...h,
             vencido: calcularFechaVencida(h.fechaLimite, h.estado)
         };
     }
@@ -1620,43 +1947,66 @@ window.SUPERVISION_FB = (function () {
         const supNombre = truncar(sesion.supervisor || '', 100);
 
         if (sesion.role === 'admin') {
-            const cacheKey = `rep_admin_${y}_${m}`;
-            if (!forzarRed) {
-                const cached = leerQCache(cacheKey, QCACHE_TTL_MES_MS);
-                if (cached) return cached;
+            const scopeKey = `m_${y}_${m}`;
+            const yearKey = `y_${y}`;
+            let bucket = await asegurarBucketAdmin(path);
+            if (!bucket.hydrated[scopeKey] && !bucket.hydrated[yearKey]) {
+                const lista = await consultarConUnionSupervisor({
+                    path,
+                    sesion,
+                    adminQuery: sdk.query(
+                        sdk.collection(db, path),
+                        sdk.where('fechaIso', '>=', inicio),
+                        sdk.where('fechaIso', '<=', fin),
+                        sdk.limit(1000)
+                    ),
+                    mapDocs: (docs) => docs.map(mapDocReporte)
+                });
+                bucket = await asegurarBucketAdmin(path);
+                let maxMs = bucket.deltaCursorMs || 0;
+                lista.forEach((r) => {
+                    if (r.updatedAtMs > maxMs) maxMs = r.updatedAtMs;
+                    if (r.eliminado === true) {
+                        delete bucket.docs[r.id];
+                    } else {
+                        bucket.docs[r.id] = r;
+                    }
+                });
+                bucket.hydrated[scopeKey] = true;
+                bucket.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                bucket.lastDeltaSyncAt = Date.now();
+                await guardarBucket(bucket);
+            } else {
+                const deltaRes = await sincronizarDeltaAdmin(path, mapDocReporte, { forzarRed });
+                if (deltaRes.reset) {
+                    return consultarReportesMes(anio, mes, sesion, { forzarRed: false });
+                }
+                bucket = deltaRes.bucket;
             }
-            const lista = await consultarConUnionSupervisor({
-                path,
-                sesion,
-                adminQuery: sdk.query(
-                    sdk.collection(db, path),
-                    sdk.where('fechaIso', '>=', inicio),
-                    sdk.where('fechaIso', '<=', fin),
-                    sdk.limit(1000)
-                ),
-                mapDocs: (docs) => docs
-                    .map(d => ({ id: d.id, ...d.data() }))
-                    .filter(r => r.eliminado !== true)
-            });
-            guardarQCache(cacheKey, lista);
-            return lista;
+            return Object.values(bucket.docs)
+                .filter(r => r && r.eliminado !== true && perteneceAMesReporte(r, y, m))
+                .map(r => ({ ...r }));
         }
 
-        const supCacheKey = `rep_sup_all_${user.uid}`;
-        let todos = !forzarRed ? leerQCache(supCacheKey, QCACHE_TTL_MES_MS) : null;
-        if (!todos) {
-            todos = await consultarConUnionSupervisor({
+        const supKey = `sup_${user.uid}_${path}`;
+        let bucket = await leerBucket(supKey);
+        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
+        if (forzarRed || expiro) {
+            const todos = await consultarConUnionSupervisor({
                 path,
                 sesion,
                 uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
                 nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => docs
-                    .map(d => ({ id: d.id, ...d.data() }))
-                    .filter(r => r.eliminado !== true)
+                mapDocs: (docs) => docs.map(mapDocReporte).filter(r => r.eliminado !== true)
             });
-            guardarQCache(supCacheKey, todos);
+            const docsMap = {};
+            todos.forEach(r => { docsMap[r.id] = r; });
+            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            await guardarBucket(bucket);
         }
-        return todos.filter(r => perteneceAMesReporte(r, y, m));
+        return Object.values(bucket.docs)
+            .filter(r => r && r.eliminado !== true && perteneceAMesReporte(r, y, m))
+            .map(r => ({ ...r }));
     }
 
     async function consultarReportesAnio(anio, sesion, { forzarRed = false } = {}) {
@@ -1667,38 +2017,60 @@ window.SUPERVISION_FB = (function () {
         const supNombre = truncar(sesion.supervisor || '', 100);
 
         if (sesion.role === 'admin') {
-            const cacheKey = `rep_admin_anio_${y}`;
-            if (!forzarRed) {
-                const cached = leerQCache(cacheKey, QCACHE_TTL_LARGO_MS);
-                if (cached) return cached;
+            const yearKey = `y_${y}`;
+            let bucket = await asegurarBucketAdmin(path);
+            if (!bucket.hydrated[yearKey]) {
+                const lista = await consultarConUnionSupervisor({
+                    path,
+                    sesion,
+                    adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', y), sdk.limit(3000)),
+                    mapDocs: (docs) => docs.map(mapDocReporte)
+                });
+                bucket = await asegurarBucketAdmin(path);
+                let maxMs = bucket.deltaCursorMs || 0;
+                lista.forEach((r) => {
+                    if (r.updatedAtMs > maxMs) maxMs = r.updatedAtMs;
+                    if (r.eliminado === true) {
+                        delete bucket.docs[r.id];
+                    } else {
+                        bucket.docs[r.id] = r;
+                    }
+                });
+                bucket.hydrated[yearKey] = true;
+                bucket.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                bucket.lastDeltaSyncAt = Date.now();
+                await guardarBucket(bucket);
+            } else {
+                const deltaRes = await sincronizarDeltaAdmin(path, mapDocReporte, { forzarRed });
+                if (deltaRes.reset) {
+                    return consultarReportesAnio(anio, sesion, { forzarRed: false });
+                }
+                bucket = deltaRes.bucket;
             }
-            const lista = await consultarConUnionSupervisor({
-                path,
-                sesion,
-                adminQuery: sdk.query(sdk.collection(db, path), sdk.where('anio', '==', y), sdk.limit(3000)),
-                mapDocs: (docs) => docs
-                    .map(d => ({ id: d.id, ...d.data() }))
-                    .filter(r => r.eliminado !== true)
-            });
-            guardarQCache(cacheKey, lista);
-            return lista;
+            return Object.values(bucket.docs)
+                .filter(r => r && r.eliminado !== true && (Number(r.anio) || parseInt(String(r.fechaIso || '').slice(0, 4), 10)) === y)
+                .map(r => ({ ...r }));
         }
 
-        const supCacheKey = `rep_sup_all_${user.uid}`;
-        let todos = !forzarRed ? leerQCache(supCacheKey, QCACHE_TTL_MES_MS) : null;
-        if (!todos) {
-            todos = await consultarConUnionSupervisor({
+        const supKey = `sup_${user.uid}_${path}`;
+        let bucket = await leerBucket(supKey);
+        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
+        if (forzarRed || expiro) {
+            const todos = await consultarConUnionSupervisor({
                 path,
                 sesion,
                 uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
                 nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => docs
-                    .map(d => ({ id: d.id, ...d.data() }))
-                    .filter(r => r.eliminado !== true)
+                mapDocs: (docs) => docs.map(mapDocReporte).filter(r => r.eliminado !== true)
             });
-            guardarQCache(supCacheKey, todos);
+            const docsMap = {};
+            todos.forEach(r => { docsMap[r.id] = r; });
+            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            await guardarBucket(bucket);
         }
-        return todos.filter(r => (Number(r.anio) || parseInt(String(r.fechaIso || '').slice(0, 4), 10)) === y);
+        return Object.values(bucket.docs)
+            .filter(r => r && r.eliminado !== true && (Number(r.anio) || parseInt(String(r.fechaIso || '').slice(0, 4), 10)) === y)
+            .map(r => ({ ...r }));
     }
 
     async function consultarHallazgos(sesion, { incluirCerrados = false, forzarRed = false } = {}) {
@@ -1708,75 +2080,97 @@ window.SUPERVISION_FB = (function () {
         const supNombre = truncar(sesion.supervisor || '', 100);
 
         if (sesion.role === 'admin') {
-            const keyActivos = 'hal_admin_activos';
-            const keyTodos = 'hal_admin_todos';
-            if (!incluirCerrados) {
-                if (!forzarRed) {
-                    const cachedTodos = leerQCache(keyTodos, QCACHE_TTL_MES_MS);
-                    if (cachedTodos) return cachedTodos.filter(h => h.estado !== 'Cerrado');
-                    const cachedAct = leerQCache(keyActivos, QCACHE_TTL_MES_MS);
-                    if (cachedAct) return cachedAct;
+            let bucket = await asegurarBucketAdmin(path);
+            const necesitaActivos = !bucket.hydrated.activos;
+            const necesitaCerrados = Boolean(incluirCerrados) && !bucket.hydrated.cerrados;
+
+            if (necesitaActivos || necesitaCerrados) {
+                const tareas = [];
+                let activosRes = null;
+                let cerradosRes = null;
+                if (necesitaActivos) {
+                    tareas.push(
+                        consultarConUnionSupervisor({
+                            path,
+                            sesion,
+                            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000)),
+                            mapDocs: (docs) => docs.map(mapDocHallazgo)
+                        }).then(res => { activosRes = res; })
+                    );
                 }
-                const activos = await consultarConUnionSupervisor({
-                    path,
-                    sesion,
-                    adminQuery: sdk.query(sdk.collection(db, path), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000)),
-                    mapDocs: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo))
+                if (necesitaCerrados) {
+                    tareas.push(
+                        consultarConUnionSupervisor({
+                            path,
+                            sesion,
+                            adminQuery: sdk.query(sdk.collection(db, path), sdk.where('estado', '==', 'Cerrado'), sdk.limit(1500)),
+                            mapDocs: (docs) => docs.map(mapDocHallazgo)
+                        }).then(res => { cerradosRes = res; })
+                    );
+                }
+                await Promise.all(tareas);
+
+                const yaTeniaActivos = !necesitaActivos && bucket.hydrated.activos;
+                bucket = await asegurarBucketAdmin(path);
+                let maxMs = bucket.deltaCursorMs || 0;
+                const combinar = [...(cerradosRes || []), ...(activosRes || [])];
+                combinar.forEach((h) => {
+                    if (h.updatedAtMs > maxMs) maxMs = h.updatedAtMs;
+                    if (h.eliminado === true) {
+                        delete bucket.docs[h.id];
+                    } else {
+                        bucket.docs[h.id] = h;
+                    }
                 });
-                guardarQCache(keyActivos, activos);
-                return activos;
+                if (necesitaActivos) bucket.hydrated.activos = true;
+                if (necesitaCerrados) bucket.hydrated.cerrados = true;
+                bucket.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                if (!yaTeniaActivos) {
+                    bucket.lastDeltaSyncAt = Date.now();
+                }
+                await guardarBucket(bucket);
+
+                if (yaTeniaActivos) {
+                    const deltaRes = await sincronizarDeltaAdmin(path, mapDocHallazgo, { forzarRed });
+                    if (deltaRes.reset) {
+                        return consultarHallazgos(sesion, { incluirCerrados, forzarRed: false });
+                    }
+                    bucket = deltaRes.bucket;
+                }
+            } else {
+                const deltaRes = await sincronizarDeltaAdmin(path, mapDocHallazgo, { forzarRed });
+                if (deltaRes.reset) {
+                    return consultarHallazgos(sesion, { incluirCerrados, forzarRed: false });
+                }
+                bucket = deltaRes.bucket;
             }
 
-            if (!forzarRed) {
-                const cachedTodos = leerQCache(keyTodos, QCACHE_TTL_LARGO_MS);
-                if (cachedTodos) return cachedTodos;
-            }
-            let activos = !forzarRed ? leerQCache(keyActivos, QCACHE_TTL_MES_MS) : null;
-            const tareas = [];
-            if (!activos) {
-                tareas.push(
-                    consultarConUnionSupervisor({
-                        path,
-                        sesion,
-                        adminQuery: sdk.query(sdk.collection(db, path), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000)),
-                        mapDocs: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo))
-                    }).then(res => {
-                        activos = res;
-                        guardarQCache(keyActivos, res);
-                    })
-                );
-            }
-            let cerrados = [];
-            tareas.push(
-                consultarConUnionSupervisor({
-                    path,
-                    sesion,
-                    adminQuery: sdk.query(sdk.collection(db, path), sdk.where('estado', '==', 'Cerrado'), sdk.limit(1500)),
-                    mapDocs: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo))
-                }).then(res => { cerrados = res; })
-            );
-            await Promise.all(tareas);
-            const map = new Map();
-            (cerrados || []).forEach(h => map.set(h.id, h));
-            (activos || []).forEach(h => map.set(h.id, h));
-            const todos = ordenarHallazgosDesc(Array.from(map.values()));
-            guardarQCache(keyTodos, todos);
-            return todos;
+            const lista = Object.values(bucket.docs)
+                .filter(h => h && h.eliminado !== true && (incluirCerrados || h.estado !== 'Cerrado'))
+                .map(refrescarVencidoHallazgo);
+            return ordenarHallazgosDesc(lista);
         }
 
-        const supCacheKey = `hal_sup_all_${user.uid}`;
-        let todosSup = !forzarRed ? leerQCache(supCacheKey, QCACHE_TTL_MES_MS) : null;
-        if (!todosSup) {
-            todosSup = await consultarConUnionSupervisor({
+        const supKey = `sup_${user.uid}_${path}`;
+        let bucket = await leerBucket(supKey);
+        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
+        if (forzarRed || expiro) {
+            const todosSup = await consultarConUnionSupervisor({
                 path,
                 sesion,
                 uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
                 nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo))
+                mapDocs: (docs) => docs.map(mapDocHallazgo).filter(h => h.eliminado !== true)
             });
-            guardarQCache(supCacheKey, todosSup);
+            const docsMap = {};
+            todosSup.forEach(h => { docsMap[h.id] = h; });
+            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            await guardarBucket(bucket);
         }
-        return todosSup;
+        const listaSup = Object.values(bucket.docs)
+            .filter(h => h && h.eliminado !== true && (incluirCerrados || h.estado !== 'Cerrado'))
+            .map(refrescarVencidoHallazgo);
+        return ordenarHallazgosDesc(listaSup);
     }
 
     async function suscribirReportes(anio, sesion, onData, onError) {
@@ -1792,7 +2186,7 @@ window.SUPERVISION_FB = (function () {
             uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2500)),
             nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2500)) : null,
             mapSnap: (docs) => docs
-                .map(d => ({ id: d.id, ...d.data() }))
+                .map(mapDocReporte)
                 .filter(r => {
                     if (r.eliminado === true) return false;
                     if (!anio) return true;
@@ -1816,7 +2210,7 @@ window.SUPERVISION_FB = (function () {
             adminQuery: sdk.query(sdk.collection(db, path), sdk.limit(3000)),
             uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
             nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-            mapSnap: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo)),
+            mapSnap: (docs) => ordenarHallazgosDesc(docs.map(mapDocHallazgo).filter(h => h.eliminado !== true)),
             onData,
             onError
         });
@@ -2037,20 +2431,34 @@ window.SUPERVISION_FB = (function () {
                 console.warn('No se pudo actualizar estado de programación:', eProg);
             }
         }
-        invalidarCacheConsultas();
+        const nowMs = Date.now();
+        const reporteCacheObj = {
+            ...mapDocReporte({ id: reporteId, data: () => reporteDocData }),
+            eliminado: false,
+            updatedAtMs: nowMs
+        };
+        await parchearUpsertCache('sup_reportes', [reporteCacheObj]);
+        if (hallazgosDocs.length > 0) {
+            const hallazgosCacheArr = hallazgosDocs.map(item => ({
+                ...mapDocHallazgo({ id: item.hid, data: () => item.data }),
+                eliminado: false,
+                updatedAtMs: nowMs
+            }));
+            await parchearUpsertCache('sup_hallazgos', hallazgosCacheArr);
+        }
         return { reporteId, hallazgoIds, alreadyExisted };
     }
 
     async function actualizarUrlReporte(reporteId, url) {
         if (!reporteId || !url) return;
         await ensureInit();
-        const path = `sup_reportes/${reporteId}`;
+        const urlLimpia = truncar(url, 500);
         try {
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
-                url: truncar(url, 500),
+                url: urlLimpia,
                 updatedAt: sdk.serverTimestamp()
             });
-            invalidarCacheConsultas();
+            await parchearCamposCache('sup_reportes', reporteId, { url: urlLimpia });
         } catch (err) {
             console.warn('No se pudo sincronizar URL del PDF en Firestore:', err);
         }
@@ -2061,20 +2469,23 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         try {
             const batch = sdk.writeBatch(db);
-            let cambios = 0;
+            const patches = [];
             hallazgosCreadosDrive.forEach((hd, idx) => {
                 const targetId = hallazgoIdsLocal[idx];
                 if (targetId && hd && hd.fotoAntesUrl) {
+                    const fotoLimpia = truncar(hd.fotoAntesUrl, 500);
                     batch.update(sdk.doc(db, 'sup_hallazgos', targetId), {
-                        fotoAntesUrl: truncar(hd.fotoAntesUrl, 500),
+                        fotoAntesUrl: fotoLimpia,
                         updatedAt: sdk.serverTimestamp()
                     });
-                    cambios++;
+                    patches.push({ id: targetId, fotoAntesUrl: fotoLimpia });
                 }
             });
-            if (cambios > 0) {
+            if (patches.length > 0) {
                 await batch.commit();
-                invalidarCacheConsultas();
+                for (const p of patches) {
+                    await parchearCamposCache('sup_hallazgos', p.id, { fotoAntesUrl: p.fotoAntesUrl });
+                }
             }
         } catch (err) {
             console.warn('No se pudieron sincronizar URLs de fotos Antes en Firestore:', err);
@@ -2098,7 +2509,15 @@ window.SUPERVISION_FB = (function () {
                 updatedAt: sdk.serverTimestamp()
             };
             await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), payload);
-            invalidarCacheConsultas();
+            await parchearCamposCache('sup_hallazgos', hallazgoId, {
+                estado: payload.estado,
+                responsable: payload.responsable,
+                accionCorrectiva: payload.accionCorrectiva,
+                cerradoPor: payload.cerradoPor,
+                fotoDespuesUrl: payload.fotoDespuesUrl,
+                fechaCierre: payload.fechaCierre,
+                horasResolucion: payload.horasResolucion
+            });
             return payload;
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2109,11 +2528,14 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_hallazgos/${hallazgoId}`;
         try {
-            await sdk.deleteDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId));
-            invalidarCacheConsultas();
+            await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), {
+                eliminado: true,
+                updatedAt: sdk.serverTimestamp()
+            });
+            await parchearEliminarCache('sup_hallazgos', [hallazgoId]);
             return { id: hallazgoId };
         } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, path);
+            handleFirestoreError(err, OperationType.UPDATE, path);
         }
     }
 
@@ -2131,7 +2553,7 @@ window.SUPERVISION_FB = (function () {
                 eliminadoPor: truncar(eliminadoPor, 100),
                 updatedAt: sdk.serverTimestamp()
             });
-            invalidarCacheConsultas();
+            await parchearEliminarCache('sup_reportes', [reporteId]);
             return { id: reporteId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2178,7 +2600,7 @@ window.SUPERVISION_FB = (function () {
                 eliminadoPor: '',
                 updatedAt: sdk.serverTimestamp()
             });
-            invalidarCacheConsultas();
+            await marcarDeltaPendiente('sup_reportes');
             return { id: reporteId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2190,7 +2612,7 @@ window.SUPERVISION_FB = (function () {
         const path = `sup_reportes/${reporteId}`;
         try {
             await sdk.deleteDoc(sdk.doc(db, 'sup_reportes', reporteId));
-            invalidarCacheConsultas();
+            await parchearEliminarCache('sup_reportes', [reporteId]);
             return { id: reporteId };
         } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, path);
@@ -2221,7 +2643,7 @@ window.SUPERVISION_FB = (function () {
                 });
                 await batch.commit();
             }
-            invalidarCacheConsultas();
+            await parchearEliminarCache('sup_reportes', ids);
             return { count: ids.length };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2248,7 +2670,7 @@ window.SUPERVISION_FB = (function () {
                 });
                 await batch.commit();
             }
-            invalidarCacheConsultas();
+            await marcarDeltaPendiente('sup_reportes');
             return { count: ids.length };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2269,7 +2691,7 @@ window.SUPERVISION_FB = (function () {
                 });
                 await batch.commit();
             }
-            invalidarCacheConsultas();
+            await parchearEliminarCache('sup_reportes', ids);
             return { count: ids.length };
         } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, path);
@@ -2281,61 +2703,26 @@ window.SUPERVISION_FB = (function () {
         return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
-    async function obtenerResumenMenuRapido({ role, uid, supervisor } = {}) {
+    async function obtenerResumenMenuRapido(sesion = {}, { forzarRed = false } = {}) {
         const user = await waitForAuthReady();
-        if (!user) {
+        if (!user || !sesion) {
             return { programaciones: [], hallazgos: [] };
         }
-        const effectiveUid = uid || user.uid;
-        const supNombre = truncar(supervisor || user.displayName || '', 100);
-        const hoyIso = obtenerFechaHoyIsoLocal();
-
+        const hoy = new Date();
+        const sesionNorm = {
+            role: sesion.role || 'supervisor',
+            uid: sesion.uid || user.uid,
+            supervisor: truncar(sesion.supervisor || user.displayName || '', 100)
+        };
         try {
-            if (role === 'admin') {
-                // Solo cargar visitas de hoy y hallazgos activos (ahorra miles de lecturas diarias)
-                const qProg = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('fechaProgramada', '==', hoyIso), sdk.limit(500));
-                const qHal = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000));
-                const [snapProg, snapHal] = await Promise.all([sdk.getDocs(qProg), sdk.getDocs(qHal)]);
-                return {
-                    programaciones: snapProg.docs.map(d => ({ id: d.id, ...d.data() })),
-                    hallazgos: snapHal.docs.map(d => ({ id: d.id, ...d.data() }))
-                };
-            }
-
-            // Para supervisores: unir registros por UID y por nombre autorizado (igual que Agenda y Hallazgos)
-            const qProgUid = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(500));
-            const qHalUid = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(500));
-            const qProgNom = supNombre ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisor', '==', supNombre), sdk.limit(500)) : null;
-            const qHalNom = supNombre ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisor', '==', supNombre), sdk.limit(500)) : null;
-
-            const safeDocs = async (q) => {
-                if (!q) return [];
-                try {
-                    const snap = await sdk.getDocs(q);
-                    return snap.docs;
-                } catch (e) {
-                    return [];
-                }
-            };
-
-            const [pUidDocs, pNomDocs, hUidDocs, hNomDocs] = await Promise.all([
-                safeDocs(qProgUid),
-                safeDocs(qProgNom),
-                safeDocs(qHalUid),
-                safeDocs(qHalNom)
+            // Reutiliza la misma caché persistente IndexedDB + Delta Sync que Agenda y Hallazgos (0 lecturas duplicadas)
+            const [programaciones, hallazgos] = await Promise.all([
+                consultarProgramacionesMes(hoy.getFullYear(), hoy.getMonth() + 1, sesionNorm, { forzarRed }),
+                consultarHallazgos(sesionNorm, { incluirCerrados: false, forzarRed })
             ]);
-
-            const progMap = new Map();
-            pNomDocs.forEach(d => progMap.set(d.id, { id: d.id, ...d.data() }));
-            pUidDocs.forEach(d => progMap.set(d.id, { id: d.id, ...d.data() }));
-
-            const halMap = new Map();
-            hNomDocs.forEach(d => halMap.set(d.id, { id: d.id, ...d.data() }));
-            hUidDocs.forEach(d => halMap.set(d.id, { id: d.id, ...d.data() }));
-
             return {
-                programaciones: Array.from(progMap.values()),
-                hallazgos: Array.from(halMap.values())
+                programaciones: Array.isArray(programaciones) ? programaciones : [],
+                hallazgos: Array.isArray(hallazgos) ? hallazgos : []
             };
         } catch (err) {
             console.warn('No se pudo cargar resumen rápido del menú:', err);
@@ -2367,12 +2754,11 @@ window.SUPERVISION_FB = (function () {
         };
 
         if (sesion.role === 'admin') {
-            // Para Administrador, suscribir únicamente visitas de hoy y hallazgos activos (reduce drásticamente cuota de lecturas)
             const qProgHoy = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('fechaProgramada', '==', hoyIso), sdk.limit(500));
             const qHalActivos = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000));
 
             const unsubProg = sdk.onSnapshot(qProgHoy, (snap) => {
-                progsActuales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                progsActuales = snap.docs.map(d => mapDocProgramacion(d, anioActual)).filter(p => p.eliminado !== true);
                 progListo = true;
                 emitir();
             }, (err) => {
@@ -2381,7 +2767,7 @@ window.SUPERVISION_FB = (function () {
             });
 
             const unsubHal = sdk.onSnapshot(qHalActivos, (snap) => {
-                halsActuales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                halsActuales = snap.docs.map(mapDocHallazgo).filter(h => h.eliminado !== true);
                 halListo = true;
                 emitir();
             }, (err) => {
@@ -2749,7 +3135,12 @@ window.SUPERVISION_FB = (function () {
             }
         }
 
-        invalidarCacheConsultas();
+        const limpiarTodo = importados > 400;
+        await Promise.all([
+            marcarDeltaPendiente('sup_reportes', { limpiarHidratados: limpiarTodo }),
+            marcarDeltaPendiente('sup_programaciones', { limpiarHidratados: limpiarTodo }),
+            marcarDeltaPendiente('sup_hallazgos', { limpiarHidratados: limpiarTodo })
+        ]);
         return {
             reportes: totalReportes,
             hallazgos: totalHallazgos,

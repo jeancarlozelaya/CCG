@@ -216,7 +216,7 @@ service cloud.firestore {
           'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
           'fechaProgramada', 'horaProgramada', 'horaFin', 'mes', 'anio', 'notas', 'estado',
           'fechaRealizada', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion',
-          'createdAt', 'updatedAt'
+          'eliminado', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.supervisorUid) &&
         isValidString(data.supervisor, 2, 100) &&
@@ -236,6 +236,7 @@ service cloud.firestore {
         isValidString(data.motivoCancelacion, 0, 500) &&
         isValidString(data.canceladoPor, 0, 100) &&
         isValidString(data.fechaCancelacion, 0, 30) &&
+        (!('eliminado' in data) || data.eliminado is bool) &&
         (data.estado != 'Cancelada' || data.motivoCancelacion.size() >= 3) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -308,7 +309,7 @@ service cloud.firestore {
           'ubicacion', 'subUbicacion', 'area', 'hallazgo', 'observacion',
           'prioridad', 'estado', 'responsable', 'fechaCreacion', 'fechaCreacionIso',
           'hora', 'fechaLimite', 'fechaCierre', 'horasResolucion', 'accionCorrectiva',
-          'cerradoPor', 'fotoAntesUrl', 'fotoDespuesUrl', 'createdAt', 'updatedAt'
+          'cerradoPor', 'fotoAntesUrl', 'fotoDespuesUrl', 'eliminado', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.idHallazgo) &&
         isValidString(data.reporteId, 0, 128) &&
@@ -333,6 +334,7 @@ service cloud.firestore {
         isValidString(data.cerradoPor, 0, 120) &&
         isValidString(data.fotoAntesUrl, 0, 500) &&
         isValidString(data.fotoDespuesUrl, 0, 500) &&
+        (!('eliminado' in data) || data.eliminado is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -505,7 +507,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Programada')
+          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Programada' && (!('eliminado' in incoming()) || incoming().eliminado == false))
         );
       allow update: if isValidId(progId) && isValidSupProgramacion(incoming()) &&
         incoming().createdAt == existing().createdAt &&
@@ -584,13 +586,14 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
-          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto')
+          (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto' && (!('eliminado' in incoming()) || incoming().eliminado == false))
         );
       allow update: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().idHallazgo == existing().idHallazgo &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
+          (isAdmin() && 'eliminado' in incoming() && incoming().eliminado == true) ||
           incoming().estado != 'Cerrado' ||
           (
             incoming().fotoDespuesUrl.size() >= 10 &&

@@ -3459,6 +3459,8 @@
         // =========================================================
         let mapaLeaflet = null;
         let mapaMarkersLayer = null;
+        let mapaBaseLayers = null;
+        let mapaTipoVista = 'calles'; // 'calles' | 'satelite'
         let mapaMarkersById = new Map();
         let mapaColorModo = 'score'; // 'score' | 'supervisor'
         let chartDuracionSup = null;
@@ -3601,32 +3603,91 @@
             renderizarMarcadoresMapa();
         }
 
+        function cambiarTipoMapa(tipo) {
+            const nuevoTipo = tipo === 'satelite' ? 'satelite' : 'calles';
+            mapaTipoVista = nuevoTipo;
+            document.getElementById('btnMapaCapaCalles')?.classList.toggle('active', nuevoTipo === 'calles');
+            document.getElementById('btnMapaCapaSatelite')?.classList.toggle('active', nuevoTipo === 'satelite');
+            document.getElementById('mapaStageWrap')?.classList.toggle('is-satellite', nuevoTipo === 'satelite');
+
+            if (!mapaLeaflet || !mapaBaseLayers) return;
+            Object.entries(mapaBaseLayers).forEach(([key, layer]) => {
+                if (key === nuevoTipo) {
+                    if (!mapaLeaflet.hasLayer(layer)) layer.addTo(mapaLeaflet);
+                } else if (mapaLeaflet.hasLayer(layer)) {
+                    mapaLeaflet.removeLayer(layer);
+                }
+            });
+        }
+
+        function alternarExpandirMapa() {
+            const wrap = document.getElementById('mapaStageWrap');
+            const icon = document.getElementById('iconMapaExpandir');
+            const btn = document.getElementById('btnMapaExpandir');
+            if (!wrap) return;
+            const expanded = wrap.classList.toggle('is-expanded');
+            if (icon) {
+                icon.className = expanded ? 'fas fa-compress' : 'fas fa-expand';
+            }
+            if (btn) {
+                const txt = expanded ? 'Restaurar tamaño del mapa' : 'Ampliar vista del mapa';
+                btn.title = txt;
+                btn.setAttribute('aria-label', txt);
+            }
+            if (mapaLeaflet) {
+                setTimeout(() => mapaLeaflet.invalidateSize({ animate: false }), 180);
+            }
+        }
+
         function inicializarMapaLeafletSiFalta() {
             if (mapaLeaflet || typeof L === 'undefined') return;
             const el = document.getElementById('mapaSupervisionesCanvas');
             if (!el) return;
-            // Centro inicial en Honduras
+            // Centro inicial en Honduras, sin barra de texto inferior y con zoom estilo Google Maps
             mapaLeaflet = L.map(el, {
                 center: [14.514168, -87.652372],
                 zoom: 7,
-                zoomControl: true,
+                zoomControl: false,
+                attributionControl: false,
                 scrollWheelZoom: true
             });
-            const capaGeoapify = L.tileLayer('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=8583cb8c813242e8b1c1832272d20839', {
+            L.control.zoom({ position: 'bottomright' }).addTo(mapaLeaflet);
+
+            const capaCalles = L.tileLayer('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=8583cb8c813242e8b1c1832272d20839', {
                 maxZoom: 20,
-                attribution: 'Powered by Geoapify | &copy; OpenStreetMap contributors'
+                detectRetina: true
             });
+            const capaCallesGrupo = L.layerGroup([capaCalles]);
             let fallbackActivado = false;
-            capaGeoapify.on('tileerror', function () {
+            capaCalles.on('tileerror', function () {
                 if (fallbackActivado || !mapaLeaflet) return;
                 fallbackActivado = true;
-                try { mapaLeaflet.removeLayer(capaGeoapify); } catch (e) {}
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    maxZoom: 19,
-                    attribution: '&copy; OpenStreetMap contributors'
-                }).addTo(mapaLeaflet);
+                try { capaCallesGrupo.removeLayer(capaCalles); } catch (e) {}
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                    subdomains: 'abcd',
+                    maxZoom: 20
+                }).addTo(capaCallesGrupo);
             });
-            capaGeoapify.addTo(mapaLeaflet);
+
+            // Vista Satélite Híbrida (imágenes aéreas + etiquetas de calles y lugares)
+            const capaSateliteGrupo = L.layerGroup([
+                L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                    maxZoom: 19
+                }),
+                L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', {
+                    maxZoom: 19,
+                    opacity: 0.9
+                }),
+                L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+                    maxZoom: 19
+                })
+            ]);
+
+            mapaBaseLayers = {
+                calles: capaCallesGrupo,
+                satelite: capaSateliteGrupo
+            };
+            cambiarTipoMapa(mapaTipoVista);
             mapaMarkersLayer = L.layerGroup().addTo(mapaLeaflet);
         }
 
@@ -3769,12 +3830,21 @@
                 const rid = String(rep.id || rep.reporteId || `${rep.gpsLat}_${rep.gpsLng}`);
                 const color = obtenerColorPinReporte(rep);
                 const iniciales = String(rep.supervisor || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || 'S';
+                const pinHtml = `
+                    <div class="mapa-pin-teardrop">
+                        <svg viewBox="0 0 32 42" width="32" height="42" aria-hidden="true">
+                            <ellipse cx="16" cy="39.5" rx="6.5" ry="2.2" fill="rgba(15, 23, 42, 0.28)"/>
+                            <path d="M16 1.5C8.54 1.5 2.5 7.54 2.5 15c0 9.65 11.44 21.17 12.75 22.46a1.08 1.08 0 0 0 1.5 0C18.06 36.17 29.5 24.65 29.5 15 29.5 7.54 23.46 1.5 16 1.5z" fill="${color}" stroke="#ffffff" stroke-width="2.4"/>
+                        </svg>
+                        <span class="mapa-pin-initials">${escapeHtml(iniciales)}</span>
+                    </div>
+                `;
                 const icon = L.divIcon({
                     className: 'mapa-pin-marker',
-                    html: `<div class="mapa-pin-circle" style="background:${color};">${escapeHtml(iniciales)}</div>`,
-                    iconSize: [22, 22],
-                    iconAnchor: [11, 11],
-                    popupAnchor: [0, -12]
+                    html: pinHtml,
+                    iconSize: [32, 42],
+                    iconAnchor: [16, 40],
+                    popupAnchor: [0, -36]
                 });
                 const marker = L.marker([Number(rep.gpsLat), Number(rep.gpsLng)], { icon });
                 marker.bindPopup(construirPopupHtmlMapa(rep), { maxWidth: 290 });

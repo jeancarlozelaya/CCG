@@ -159,14 +159,29 @@ window.SUPERVISION_FB = (function () {
             };
 
             app = sdk.getApps().length ? sdk.getApp() : sdk.initializeApp(fbConfig);
+            const fsSettings = {
+                experimentalAutoDetectLongPolling: true,
+                useFetchStreams: false
+            };
+            if (typeof fsMod.persistentLocalCache === 'function') {
+                try {
+                    fsSettings.localCache = typeof fsMod.persistentMultipleTabManager === 'function'
+                        ? fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
+                        : fsMod.persistentLocalCache();
+                } catch (cacheErr) {}
+            }
             try {
-                db = sdk.initializeFirestore(
-                    app,
-                    { experimentalAutoDetectLongPolling: true, useFetchStreams: false },
-                    fbConfig.firestoreDatabaseId
-                );
+                db = sdk.initializeFirestore(app, fsSettings, fbConfig.firestoreDatabaseId);
             } catch (fsInitErr) {
-                db = sdk.getFirestore(app, fbConfig.firestoreDatabaseId);
+                try {
+                    db = sdk.initializeFirestore(
+                        app,
+                        { experimentalAutoDetectLongPolling: true, useFetchStreams: false },
+                        fbConfig.firestoreDatabaseId
+                    );
+                } catch (fsInitErr2) {
+                    db = sdk.getFirestore(app, fbConfig.firestoreDatabaseId);
+                }
             }
             auth = sdk.getAuth(app);
             googleProvider = new sdk.GoogleAuthProvider();
@@ -233,14 +248,21 @@ window.SUPERVISION_FB = (function () {
 
     async function guardarPerfilPrivado(uid, email) {
         if (!uid || !email) return;
+        const emailLimpio = truncar(email, 160);
+        const privCacheKey = `pibrisa_sup_priv_ok_${uid}`;
+        try {
+            if (sessionStorage.getItem(privCacheKey) === emailLimpio) return;
+        } catch (e) {}
         const path = `sup_usuarios/${uid}/private/info`;
         try {
             const ref = sdk.doc(db, 'sup_usuarios', uid, 'private', 'info');
             const snap = await sdk.getDoc(ref);
-            const emailLimpio = truncar(email, 160);
             if (snap.exists()) {
                 // Evitar escrituras redundantes en cada recarga si el correo no ha cambiado
-                if (String(snap.data()?.email || '').trim() === emailLimpio) return;
+                if (String(snap.data()?.email || '').trim() === emailLimpio) {
+                    try { sessionStorage.setItem(privCacheKey, emailLimpio); } catch (e) {}
+                    return;
+                }
                 await sdk.updateDoc(ref, { email: emailLimpio, updatedAt: sdk.serverTimestamp() });
             } else {
                 await sdk.setDoc(ref, {
@@ -249,6 +271,7 @@ window.SUPERVISION_FB = (function () {
                     updatedAt: sdk.serverTimestamp()
                 });
             }
+            try { sessionStorage.setItem(privCacheKey, emailLimpio); } catch (e) {}
         } catch (err) {
             handleFirestoreError(err, OperationType.WRITE, path);
         }
@@ -395,10 +418,17 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function sembrarSupervisoresBaseSiVacio() {
+        const SEED_FLAG_KEY = 'pibrisa_sup_allowlist_seeded_v1';
+        try {
+            if (localStorage.getItem(SEED_FLAG_KEY) === '1') return;
+        } catch (e) {}
         try {
             const markerRef = sdk.doc(db, 'sup_config', 'allowlist_v1');
             const markerSnap = await sdk.getDoc(markerRef);
-            if (markerSnap.exists()) return;
+            if (markerSnap.exists()) {
+                try { localStorage.setItem(SEED_FLAG_KEY, '1'); } catch (e) {}
+                return;
+            }
 
             const baseCatalog = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES_AUTORIZADOS_BASE))
                 ? window.SUPERVISION_CATALOGOS.SUPERVISORES_AUTORIZADOS_BASE
@@ -460,6 +490,7 @@ window.SUPERVISION_FB = (function () {
                 updatedAt: sdk.serverTimestamp()
             });
             await batch.commit();
+            try { localStorage.setItem(SEED_FLAG_KEY, '1'); } catch (e) {}
         } catch (err) {
             console.warn('No se pudo inicializar la lista de correos autorizados:', err);
         }
@@ -759,8 +790,20 @@ window.SUPERVISION_FB = (function () {
         };
     }
 
+    const SUP_ACTIVOS_CACHE_KEY = 'pibrisa_sup_activos_cache_v1';
+    const SUP_ACTIVOS_TTL_MS = 5 * 60 * 1000;
+    let _adminRosterCache = null;
+    let _adminRosterCacheAt = 0;
+
+    function invalidarCacheSupervisores() {
+        _adminRosterCache = null;
+        _adminRosterCacheAt = 0;
+        try { sessionStorage.removeItem(SUP_ACTIVOS_CACHE_KEY); } catch (e) {}
+    }
+
     async function cerrarSesionGoogle() {
         await ensureInit();
+        invalidarCacheSupervisores();
         if (auth) await sdk.signOut(auth);
     }
 
@@ -768,13 +811,24 @@ window.SUPERVISION_FB = (function () {
     // SUPERVISORES (ADMIN + LISTA ACTIVA + ALLOWLIST /sup_accesos)
     // =========================================================================
 
-    async function listarSupervisoresActivos() {
+    async function listarSupervisoresActivos(forzarRed = false) {
         await ensureInit();
         const path = 'sup_supervisores';
         if (!auth || !auth.currentUser) {
             return (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
                 ? [...window.SUPERVISION_CATALOGOS.SUPERVISORES]
                 : [];
+        }
+        if (!forzarRed) {
+            try {
+                const raw = sessionStorage.getItem(SUP_ACTIVOS_CACHE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && Array.isArray(parsed.nombres) && (Date.now() - (parsed.ts || 0)) < SUP_ACTIVOS_TTL_MS) {
+                        return [...parsed.nombres];
+                    }
+                }
+            } catch (e) {}
         }
         try {
             const q = sdk.query(sdk.collection(db, path), sdk.where('estado', '==', 'Activo'), sdk.limit(100));
@@ -783,15 +837,22 @@ window.SUPERVISION_FB = (function () {
             const fallback = (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
                 ? window.SUPERVISION_CATALOGOS.SUPERVISORES
                 : [];
-            return Array.from(new Set(nombres.length ? nombres : fallback))
+            const resultado = Array.from(new Set(nombres.length ? nombres : fallback))
                 .sort((a, b) => a.localeCompare(b, 'es'));
+            try {
+                sessionStorage.setItem(SUP_ACTIVOS_CACHE_KEY, JSON.stringify({ ts: Date.now(), nombres: resultado }));
+            } catch (e) {}
+            return resultado;
         } catch (err) {
             handleFirestoreError(err, OperationType.LIST, path);
         }
     }
 
-    async function listarSupervisoresAdmin() {
+    async function listarSupervisoresAdmin(forzarRed = true) {
         await ensureInit();
+        if (!forzarRed && Array.isArray(_adminRosterCache) && (Date.now() - _adminRosterCacheAt) < 60000) {
+            return [..._adminRosterCache];
+        }
         const path = 'sup_supervisores';
         try {
             const [supSnap, accSnap, usrSnap] = await Promise.all([
@@ -835,6 +896,14 @@ window.SUPERVISION_FB = (function () {
                     linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : '')
                 };
             }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+            _adminRosterCache = lista;
+            _adminRosterCacheAt = Date.now();
+            try {
+                const activos = lista.filter(s => s.estado === 'Activo').map(s => s.nombre).filter(Boolean);
+                if (activos.length) {
+                    sessionStorage.setItem(SUP_ACTIVOS_CACHE_KEY, JSON.stringify({ ts: Date.now(), nombres: activos }));
+                }
+            } catch (e) {}
             return lista;
         } catch (err) {
             handleFirestoreError(err, OperationType.LIST, path);
@@ -1164,7 +1233,7 @@ window.SUPERVISION_FB = (function () {
         const limpio = truncar(nombreSupervisor || '', 100);
         if (!limpio) return slugId('supervisor', 'sup');
         try {
-            const roster = await listarSupervisoresAdmin();
+            const roster = await listarSupervisoresAdmin(false);
             const match = roster.find(r => String(r.nombre || '').trim().toLowerCase() === limpio.toLowerCase());
             if (match && match.linkedUid) return match.linkedUid;
         } catch (e) {}
@@ -1231,7 +1300,7 @@ window.SUPERVISION_FB = (function () {
             // Si es Admin, intentar resolver linkedUid de cada supervisor
             const mapaUids = {};
             if (sesion.role === 'admin') {
-                const roster = await listarSupervisoresAdmin();
+                const roster = await listarSupervisoresAdmin(false);
                 roster.forEach(r => {
                     if (r.nombre && r.linkedUid) mapaUids[r.nombre.toLowerCase()] = r.linkedUid;
                 });
@@ -1509,7 +1578,7 @@ window.SUPERVISION_FB = (function () {
             dia: Math.trunc(dia),
             mes: Math.trunc(mes),
             anio: Math.trunc(anio),
-            puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && !isNaN(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
+            puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && reporte.puntaje !== '' && Number.isFinite(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
             hallazgos: Array.isArray(hallazgos) ? Math.trunc(Math.min(500, hallazgos.length)) : 0,
             url: truncar(reporte.url || '', 500),
             seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
@@ -1569,12 +1638,8 @@ window.SUPERVISION_FB = (function () {
                 console.warn('Diagnóstico escritura sup_reportes:', {
                     reporteId,
                     esAdmin,
-                    keys: Object.keys(reporteDocData),
-                    gpsLat: reporteDocData.gpsLat,
-                    gpsLng: reporteDocData.gpsLng,
-                    gpsPrecisionM: reporteDocData.gpsPrecisionM,
-                    duracionMinutos: reporteDocData.duracionMinutos,
-                    gpsObligatorioActivo: reporteDocData.gpsObligatorioActivo
+                    uidMatch: reporteDocData.supervisorUid === user.uid,
+                    keysCount: Object.keys(reporteDocData).length
                 });
                 handleFirestoreError(errRep, OperationType.CREATE, path);
             }
@@ -1879,6 +1944,11 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    function obtenerFechaHoyIsoLocal() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
     async function obtenerResumenMenuRapido({ role, uid, supervisor } = {}) {
         const user = await waitForAuthReady();
         if (!user) {
@@ -1886,11 +1956,13 @@ window.SUPERVISION_FB = (function () {
         }
         const effectiveUid = uid || user.uid;
         const supNombre = truncar(supervisor || user.displayName || '', 100);
+        const hoyIso = obtenerFechaHoyIsoLocal();
 
         try {
             if (role === 'admin') {
-                const qProg = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.limit(2500));
-                const qHal = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.limit(2500));
+                // Solo cargar visitas de hoy y hallazgos activos (ahorra miles de lecturas diarias)
+                const qProg = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('fechaProgramada', '==', hoyIso), sdk.limit(500));
+                const qHal = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000));
                 const [snapProg, snapHal] = await Promise.all([sdk.getDocs(qProg), sdk.getDocs(qHal)]);
                 return {
                     programaciones: snapProg.docs.map(d => ({ id: d.id, ...d.data() })),
@@ -1899,10 +1971,10 @@ window.SUPERVISION_FB = (function () {
             }
 
             // Para supervisores: unir registros por UID y por nombre autorizado (igual que Agenda y Hallazgos)
-            const qProgUid = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(1000));
-            const qHalUid = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(1000));
-            const qProgNom = supNombre ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null;
-            const qHalNom = supNombre ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null;
+            const qProgUid = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(500));
+            const qHalUid = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisorUid', '==', effectiveUid), sdk.limit(500));
+            const qProgNom = supNombre ? sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('supervisor', '==', supNombre), sdk.limit(500)) : null;
+            const qHalNom = supNombre ? sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('supervisor', '==', supNombre), sdk.limit(500)) : null;
 
             const safeDocs = async (q) => {
                 if (!q) return [];
@@ -1943,6 +2015,7 @@ window.SUPERVISION_FB = (function () {
         const user = await waitForAuthReady();
         if (!user || !sesion) return () => {};
         const anioActual = new Date().getFullYear();
+        const hoyIso = obtenerFechaHoyIsoLocal();
         let progsActuales = [];
         let halsActuales = [];
         let progListo = false;
@@ -1960,6 +2033,36 @@ window.SUPERVISION_FB = (function () {
                 });
             }
         };
+
+        if (sesion.role === 'admin') {
+            // Para Administrador, suscribir únicamente visitas de hoy y hallazgos activos (reduce drásticamente cuota de lecturas)
+            const qProgHoy = sdk.query(sdk.collection(db, 'sup_programaciones'), sdk.where('fechaProgramada', '==', hoyIso), sdk.limit(500));
+            const qHalActivos = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('estado', 'in', ['Abierto', 'En Proceso']), sdk.limit(1000));
+
+            const unsubProg = sdk.onSnapshot(qProgHoy, (snap) => {
+                progsActuales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                progListo = true;
+                emitir();
+            }, (err) => {
+                progListo = true;
+                if (typeof onError === 'function') onError(err);
+            });
+
+            const unsubHal = sdk.onSnapshot(qHalActivos, (snap) => {
+                halsActuales = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                halListo = true;
+                emitir();
+            }, (err) => {
+                halListo = true;
+                if (typeof onError === 'function') onError(err);
+            });
+
+            return () => {
+                activo = false;
+                try { unsubProg(); } catch (e) {}
+                try { unsubHal(); } catch (e) {}
+            };
+        }
 
         const unsubProg = await suscribirProgramaciones(
             anioActual,
@@ -2588,8 +2691,20 @@ window.SUPERVISION_FB = (function () {
         };
     }
 
+    const EDITOR_SYNC_TS_KEY = 'pibrisa_sup_editor_sync_ts_v1';
+    const EDITOR_SYNC_TTL_MS = 10 * 60 * 1000;
+
     async function sincronizarConfigCatalogos(forzar = false) {
         if (_configSyncDone && !forzar) return true;
+        if (!forzar) {
+            try {
+                const lastSync = Number(localStorage.getItem(EDITOR_SYNC_TS_KEY) || 0);
+                if (lastSync > 0 && (Date.now() - lastSync) < EDITOR_SYNC_TTL_MS) {
+                    _configSyncDone = true;
+                    return true;
+                }
+            } catch (e) {}
+        }
         if (_configSyncPromise && !forzar) return _configSyncPromise;
         _configSyncPromise = (async () => {
             try {
@@ -2597,6 +2712,7 @@ window.SUPERVISION_FB = (function () {
                 if (!auth || !auth.currentUser) return false;
                 const res = await obtenerConfigEditor();
                 _configSyncDone = true;
+                try { localStorage.setItem(EDITOR_SYNC_TS_KEY, String(Date.now())); } catch (e) {}
                 return !!(res && res.exists);
             } catch (e) {
                 return false;
@@ -2609,6 +2725,7 @@ window.SUPERVISION_FB = (function () {
 
     // ==================== POLÍTICA DE GPS OBLIGATORIO (ADMIN) ====================
     const GPS_POLICY_CACHE_KEY = 'pibrisa_sup_gps_policy_v1';
+    const GPS_POLICY_TTL_MS = 5 * 60 * 1000;
 
     function leerCachePoliticaGps() {
         try {
@@ -2633,7 +2750,7 @@ window.SUPERVISION_FB = (function () {
 
     async function obtenerPoliticaGps(forzarRed = false) {
         const cached = leerCachePoliticaGps();
-        if (!forzarRed && cached && (Date.now() - (cached.cachedAt || 0)) < 15000) {
+        if (!forzarRed && cached && (Date.now() - (cached.cachedAt || 0)) < GPS_POLICY_TTL_MS) {
             return cached;
         }
         try {

@@ -287,16 +287,6 @@ async function activarWorkspaceConSesion() {
 
     document.getElementById('wrapFiltroSupervisor').style.display = esAdmin ? 'block' : 'none';
     document.getElementById('btnVistaEquipo').style.display = esAdmin ? 'inline-flex' : 'none';
-    const btnGestTop = document.getElementById('btnGestionSupervisoresTop');
-    if (btnGestTop) btnGestTop.style.display = esAdmin ? 'inline-flex' : 'none';
-    const topRow = document.getElementById('workspaceTopRow');
-    if (topRow) topRow.style.display = esAdmin ? 'flex' : 'none';
-    const filtersGrid = document.getElementById('agendaFiltersGrid');
-    if (filtersGrid) {
-        filtersGrid.classList.toggle('mt-3', Boolean(esAdmin));
-        filtersGrid.classList.toggle('pt-3', Boolean(esAdmin));
-        filtersGrid.classList.toggle('border-top', Boolean(esAdmin));
-    }
 
     const tituloEl = document.getElementById('tituloAgenda');
     if (tituloEl) {

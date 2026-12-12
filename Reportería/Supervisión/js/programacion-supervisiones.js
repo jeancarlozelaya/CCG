@@ -23,7 +23,7 @@ let fechaSeleccionada = obtenerFechaHoyISO();
 let lunesSemanaActiva = obtenerLunesDeFecha(obtenerFechaHoyISO());
 let modalProgramacion = null;
 
-// Estado en tiempo real (Firestore onSnapshot)
+// Estado en Modo Ultra-Ahorro (consultas mensuales bajo demanda con caché)
 let rawProgramacionesAnio = [];
 let rawReportesAnio = [];
 let rawHallazgosTodos = [];
@@ -31,7 +31,10 @@ let unsubProgramaciones = null;
 let unsubReportes = null;
 let unsubHallazgos = null;
 let anioSuscrito = null;
+let mesCargadoAgenda = null;
 let uidSuscrito = null;
+let cerradosCargadosProg = false;
+let cargandoCerradosProg = false;
 let primerSnapshotRecibido = false;
 
 function getDraftStorageKey() {
@@ -255,7 +258,10 @@ function detenerSuscripcionesAgenda() {
     unsubReportes = null;
     unsubHallazgos = null;
     anioSuscrito = null;
+    mesCargadoAgenda = null;
     uidSuscrito = null;
+    cerradosCargadosProg = false;
+    cargandoCerradosProg = false;
     primerSnapshotRecibido = false;
 }
 
@@ -641,20 +647,40 @@ function reconstruirVistaDesdeSnapshots() {
     });
 }
 
-function getProgSnapshotCacheKey(uid, anio) {
-    return `prog_${uid || 'anon'}_${anio || anioActivo}`;
+function getProgSnapshotCacheKey(uid, anio, mes) {
+    return `prog_m_${uid || 'anon'}_${anio || anioActivo}_${mes || mesActivo}`;
 }
 
-function guardarProgSnapshotCache(uid, anio) {
+function guardarProgSnapshotCache(uid, anio, mes) {
     if (!window.SUPERVISION_AUTH || typeof window.SUPERVISION_AUTH.setPageSnapshotCache !== 'function') return;
-    window.SUPERVISION_AUTH.setPageSnapshotCache(getProgSnapshotCacheKey(uid, anio), {
+    window.SUPERVISION_AUTH.setPageSnapshotCache(getProgSnapshotCacheKey(uid, anio, mes), {
         programaciones: rawProgramacionesAnio,
         reportes: rawReportesAnio,
         hallazgos: rawHallazgosTodos
     });
 }
 
-async function cargarAgendaMes({ forzarRefresco = false } = {}) {
+async function asegurarHallazgosCerradosProg() {
+    if (!sesionActual || !window.SUPERVISION_FB) return;
+    if (cerradosCargadosProg || cargandoCerradosProg) return;
+    if (sesionActual.role !== 'admin') {
+        cerradosCargadosProg = true;
+        return;
+    }
+    cargandoCerradosProg = true;
+    try {
+        const todos = await window.SUPERVISION_FB.consultarHallazgos(sesionActual, { incluirCerrados: true, forzarRed: false });
+        rawHallazgosTodos = Array.isArray(todos) ? todos : [];
+        cerradosCargadosProg = true;
+        reconstruirVistaDesdeSnapshots();
+    } catch (e) {
+        console.warn('No se pudieron cargar hallazgos cerrados en agenda:', e);
+    } finally {
+        cargandoCerradosProg = false;
+    }
+}
+
+async function cargarAgendaMes({ forzarRefresco = false, silencioso = false } = {}) {
     if (!sesionActual || !window.SUPERVISION_FB) {
         mostrarVistaLogin();
         return;
@@ -664,20 +690,18 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     mesActivo = mesSolicitado;
     anioActivo = anioSolicitado;
 
-    // Si ya estamos suscritos al mismo año y usuario, recalcular en memoria al instante (0ms)
-    if (!forzarRefresco && unsubProgramaciones && anioSuscrito === anioSolicitado && uidSuscrito === sesionActual.uid) {
+    if (!forzarRefresco && primerSnapshotRecibido && anioSuscrito === anioSolicitado && mesCargadoAgenda === mesSolicitado && uidSuscrito === sesionActual.uid) {
         reconstruirVistaDesdeSnapshots();
         return;
     }
 
-    detenerSuscripcionesAgenda();
     const myAgendaSeq = ++solicitudAgendaSeq;
-    anioSuscrito = anioSolicitado;
-    uidSuscrito = sesionActual.uid;
-    primerSnapshotRecibido = false;
+    if (uidSuscrito !== sesionActual.uid) {
+        cerradosCargadosProg = (sesionActual.role !== 'admin');
+    }
 
-    const cachedSnap = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
-        ? window.SUPERVISION_AUTH.getPageSnapshotCache(getProgSnapshotCacheKey(sesionActual.uid, anioSolicitado))
+    const cachedSnap = (!forzarRefresco && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+        ? window.SUPERVISION_AUTH.getPageSnapshotCache(getProgSnapshotCacheKey(sesionActual.uid, anioSolicitado, mesSolicitado))
         : null;
 
     if (cachedSnap && Array.isArray(cachedSnap.programaciones)) {
@@ -690,90 +714,44 @@ async function cargarAgendaMes({ forzarRefresco = false } = {}) {
     if (forzarRefresco) {
         marcarRefrescoAgenda(true);
     } else if (!cachedSnap) {
-        showLoadingDelayed('', 400);
+        showLoadingDelayed('', 350);
     }
 
-    const onErr = (err) => {
+    try {
+        const [listaProg, listaRep, listaHal] = await Promise.all([
+            window.SUPERVISION_FB.consultarProgramacionesMes(anioSolicitado, mesSolicitado, sesionActual, { forzarRed: forzarRefresco }),
+            window.SUPERVISION_FB.consultarReportesMes(anioSolicitado, mesSolicitado, sesionActual, { forzarRed: forzarRefresco }),
+            window.SUPERVISION_FB.consultarHallazgos(sesionActual, { incluirCerrados: cerradosCargadosProg, forzarRed: forzarRefresco })
+        ]);
+
         if (myAgendaSeq !== solicitudAgendaSeq) return;
+
+        rawProgramacionesAnio = Array.isArray(listaProg) ? listaProg : [];
+        rawReportesAnio = Array.isArray(listaRep) ? listaRep : [];
+        rawHallazgosTodos = Array.isArray(listaHal) ? listaHal : [];
+        anioSuscrito = anioSolicitado;
+        mesCargadoAgenda = mesSolicitado;
+        uidSuscrito = sesionActual.uid;
+        primerSnapshotRecibido = true;
+
+        guardarProgSnapshotCache(sesionActual.uid, anioSolicitado, mesSolicitado);
         hideLoading();
         marcarRefrescoAgenda(false);
-        console.error('Error en suscripción Firestore:', err);
-        Swal.fire('Error de sincronización', 'No se pudo conectar en tiempo real con la base de datos.', 'error');
-    };
+        reconstruirVistaDesdeSnapshots();
 
-    try {
-        const uProg = await window.SUPERVISION_FB.suscribirProgramaciones(
-            anioSolicitado,
-            sesionActual,
-            (lista) => {
-                if (myAgendaSeq !== solicitudAgendaSeq) return;
-                rawProgramacionesAnio = lista;
-                if (!primerSnapshotRecibido) {
-                    primerSnapshotRecibido = true;
-                    hideLoading();
-                    marcarRefrescoAgenda(false);
-                }
-                guardarProgSnapshotCache(sesionActual.uid, anioSolicitado);
-                reconstruirVistaDesdeSnapshots();
-            },
-            onErr
-        );
-        if (myAgendaSeq !== solicitudAgendaSeq) {
-            try { uProg(); } catch (e) {}
-            return;
-        }
-        unsubProgramaciones = uProg;
-
-        const uRep = await window.SUPERVISION_FB.suscribirReportes(
-            anioSolicitado,
-            sesionActual,
-            (lista) => {
-                if (myAgendaSeq !== solicitudAgendaSeq) return;
-                rawReportesAnio = lista;
-                guardarProgSnapshotCache(sesionActual.uid, anioSolicitado);
-                reconstruirVistaDesdeSnapshots();
-            },
-            (err) => console.warn('Error suscribirReportes:', err)
-        );
-        if (myAgendaSeq !== solicitudAgendaSeq) {
-            try { uRep(); } catch (e) {}
-            return;
-        }
-        unsubReportes = uRep;
-
-        const uHal = await window.SUPERVISION_FB.suscribirHallazgos(
-            sesionActual,
-            (lista) => {
-                if (myAgendaSeq !== solicitudAgendaSeq) return;
-                rawHallazgosTodos = lista;
-                guardarProgSnapshotCache(sesionActual.uid, anioSolicitado);
-                reconstruirVistaDesdeSnapshots();
-            },
-            (err) => console.warn('Error suscribirHallazgos:', err)
-        );
-        if (myAgendaSeq !== solicitudAgendaSeq) {
-            try { uHal(); } catch (e) {}
-            return;
-        }
-        unsubHallazgos = uHal;
-
-        if (forzarRefresco) {
-            setTimeout(() => {
-                if (myAgendaSeq !== solicitudAgendaSeq) return;
-                marcarRefrescoAgenda(false);
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Sincronizado en tiempo real',
-                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
-                });
-            }, 350);
+        if (forzarRefresco && !silencioso) {
+            Swal.fire({
+                icon: 'success',
+                title: 'Agenda actualizada',
+                toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+            });
         }
     } catch (e) {
         if (myAgendaSeq !== solicitudAgendaSeq) return;
         hideLoading();
         marcarRefrescoAgenda(false);
         console.error(e);
-        Swal.fire('Error', e.message || 'No se pudo iniciar la sincronización en tiempo real.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo consultar la agenda.', 'error');
     }
 }
 
@@ -1371,12 +1349,15 @@ function verTodosEnCalendario() {
 // VISTA 4: SEGUIMIENTO DE HALLAZGOS (PROPIOS O DEL EQUIPO)
 // =========================================================
 
-function filtrarHallazgosProgEstado(estado) {
+async function filtrarHallazgosProgEstado(estado) {
     filtroEstadoHalProg = estado;
     document.querySelectorAll('.hal-filter-btn').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-estado') === estado);
     });
     renderizarHallazgosProg();
+    if ((estado === 'Cerrado' || estado === 'TODOS') && !cerradosCargadosProg && sesionActual && sesionActual.role === 'admin') {
+        await asegurarHallazgosCerradosProg();
+    }
 }
 
 function getHallazgosProgFiltrados() {
@@ -1817,8 +1798,8 @@ async function guardarProgramacion(ev) {
             anioActivo = nuevoAnio;
             document.getElementById('filtroMes').value = String(mesActivo);
             document.getElementById('filtroAnio').value = String(anioActivo);
-            cargarAgendaMes();
         }
+        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
 
         Swal.fire({
             icon: 'success',
@@ -1890,11 +1871,11 @@ async function enviarBorradoresAgenda() {
         const cantidad = (res && res.cantidad) || borradoresAgenda.length;
         borradoresAgenda = [];
         guardarBorradoresEnStorage();
-        renderizarTodo();
+        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
 
         Swal.fire({
             icon: 'success',
-            title: 'Agenda enviada al instante',
+            title: 'Agenda enviada',
             text: `Se registraron ${cantidad} supervisión(es) en tu programación.`,
             timer: 2000,
             showConfirmButton: false
@@ -1943,7 +1924,7 @@ async function cancelarProgramacionConfirm(id) {
     marcarRefrescoAgenda(true);
     try {
         await window.SUPERVISION_FB.cancelarProgramacion(id, String(motivo).trim(), sesionActual);
-        marcarRefrescoAgenda(false);
+        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
 
         Swal.fire({
             icon: 'success',
@@ -1982,7 +1963,7 @@ async function eliminarProgramacionConfirm(id) {
     marcarRefrescoAgenda(true);
     try {
         await window.SUPERVISION_FB.eliminarProgramacionAdmin(id);
-        marcarRefrescoAgenda(false);
+        await cargarAgendaMes({ forzarRefresco: true, silencioso: true });
 
         Swal.fire({
             icon: 'success',

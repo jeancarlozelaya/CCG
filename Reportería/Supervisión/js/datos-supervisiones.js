@@ -45,7 +45,7 @@
                 : [];
         }
 
-        // Estado en tiempo real (Firestore onSnapshot)
+        // Estado de datos en Modo Ultra-Ahorro (consultas bajo demanda con caché)
         let rawReportesAnioFB = [];
         let rawHallazgosTodosFB = [];
         let rawProgramacionesAnioFB = [];
@@ -53,7 +53,11 @@
         let unsubHallazgosFB = null;
         let unsubProgramacionesFB = null;
         let anioSuscritoFB = null;
+        let mesCargadoFB = null;
         let uidSuscritoFB = null;
+        let anioCompletoCargadoDash = null;
+        let cerradosCargadosDash = false;
+        let cargandoCerradosDash = false;
         let primerSnapshotDashRecibido = false;
         let suscripcionDashSeq = 0;
         let rebuildDashTimer = null;
@@ -85,7 +89,11 @@
             unsubHallazgosFB = null;
             unsubProgramacionesFB = null;
             anioSuscritoFB = null;
+            mesCargadoFB = null;
             uidSuscritoFB = null;
+            anioCompletoCargadoDash = null;
+            cerradosCargadosDash = false;
+            cargandoCerradosDash = false;
             primerSnapshotDashRecibido = false;
             rawReportesAnioFB = [];
             rawHallazgosTodosFB = [];
@@ -541,34 +549,86 @@
             }
         }
 
-        async function consultarDatos(forzarOverlay = false) {
+        function actualizarPieTendenciaAnual(anioNum) {
+            const pie = document.getElementById('pieTendenciaAnual');
+            if (!pie) return;
+            if (anioCompletoCargadoDash === anioNum) {
+                pie.innerHTML = `<i class="fas fa-check-circle text-success me-1"></i>Tendencia anual completa (${anioNum})`;
+            } else {
+                pie.innerHTML = `<i class="fas fa-info-circle me-1"></i>Mes seleccionado · <button type="button" class="btn btn-link btn-sm p-0 align-baseline text-decoration-none fw-semibold" id="btnCargarTendenciaAnual" onclick="cargarTendenciaAnualBajoDemanda()">Cargar año completo</button>`;
+            }
+        }
+
+        async function cargarTendenciaAnualBajoDemanda() {
             if (!sesionActual || !window.SUPERVISION_FB) return;
             const anioNum = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
+            if (anioCompletoCargadoDash === anioNum) return;
+            const btn = document.getElementById('btnCargarTendenciaAnual');
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Cargando...';
+            }
+            try {
+                const reportesAnio = await window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed: false });
+                rawReportesAnioFB = Array.isArray(reportesAnio) ? reportesAnio : [];
+                anioCompletoCargadoDash = anioNum;
+                actualizarPieTendenciaAnual(anioNum);
+                reconstruirDatasetDashboardDesdeSnapshots();
+            } catch (err) {
+                console.error('Error cargando tendencia anual:', err);
+                actualizarPieTendenciaAnual(anioNum);
+                Swal.fire('Error', err.message || 'No se pudo cargar la tendencia anual.', 'error');
+            }
+        }
 
-            // Si ya estamos suscritos al mismo año y usuario, recalcular en memoria en 0ms
-            if (!forzarOverlay && unsubReportesFB && anioSuscritoFB === anioNum && uidSuscritoFB === sesionActual.uid) {
+        async function asegurarHallazgosCerradosDash() {
+            if (!sesionActual || !window.SUPERVISION_FB) return;
+            if (cerradosCargadosDash || cargandoCerradosDash) return;
+            if (sesionActual.role !== 'admin') {
+                cerradosCargadosDash = true;
+                return;
+            }
+            cargandoCerradosDash = true;
+            try {
+                const todos = await window.SUPERVISION_FB.consultarHallazgos(sesionActual, { incluirCerrados: true, forzarRed: false });
+                rawHallazgosTodosFB = Array.isArray(todos) ? todos : [];
+                cerradosCargadosDash = true;
+                reconstruirDatasetDashboardDesdeSnapshots();
+            } catch (err) {
+                console.warn('No se pudieron cargar los hallazgos cerrados:', err);
+            } finally {
+                cargandoCerradosDash = false;
+            }
+        }
+
+        async function consultarDatos(forzarRed = false, mostrarToast = forzarRed) {
+            if (!sesionActual || !window.SUPERVISION_FB) return;
+            const mesNum = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
+            const anioNum = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
+
+            if (!forzarRed && primerSnapshotDashRecibido && anioSuscritoFB === anioNum && mesCargadoFB === mesNum && uidSuscritoFB === sesionActual.uid) {
                 reconstruirDatasetDashboardDesdeSnapshots();
                 return;
             }
 
-            if (forzarOverlay && unsubReportesFB && anioSuscritoFB === anioNum && uidSuscritoFB === sesionActual.uid) {
-                reconstruirDatasetDashboardDesdeSnapshots();
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Sincronizado en tiempo real',
-                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
-                });
-                return;
-            }
-
-            detenerSuscripcionesDashboard();
+            suscripcionDashSeq++;
             const mySeq = suscripcionDashSeq;
-            anioSuscritoFB = anioNum;
-            uidSuscritoFB = sesionActual.uid;
-            primerSnapshotDashRecibido = false;
+            const cambioUsuario = uidSuscritoFB !== sesionActual.uid;
+            const cambioAnio = anioSuscritoFB !== anioNum;
 
-            const snapKey = `dash_${sesionActual.uid || 'anon'}_${anioNum}`;
-            const cachedSnap = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+            if (cambioUsuario) {
+                cerradosCargadosDash = (sesionActual.role !== 'admin');
+                anioCompletoCargadoDash = null;
+            } else if (cambioAnio) {
+                anioCompletoCargadoDash = null;
+            }
+
+            if (forzarRed) {
+                setRefreshSpin(true);
+            }
+
+            const snapKey = `dash_m_${sesionActual.uid || 'anon'}_${anioNum}_${mesNum}`;
+            const cachedSnap = (!forzarRed && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
                 ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
                 : null;
 
@@ -578,11 +638,43 @@
                 rawProgramacionesAnioFB = Array.isArray(cachedSnap.programaciones) ? cachedSnap.programaciones : [];
                 reconstruirDatasetDashboardDesdeSnapshots();
             } else {
-                showLoadingDelayed(400);
+                showLoadingDelayed(forzarRed ? 150 : 350);
             }
-            document.getElementById('alertNoData').style.display = 'none';
+            const alertNoDataEl = document.getElementById('alertNoData');
+            if (alertNoDataEl) alertNoDataEl.style.display = 'none';
 
-            function guardarDashSnap() {
+            try {
+                const incluirCerradosAhora = cerradosCargadosDash || tabDashboardActual === 'ejecutivo';
+                const reportesPromise = (!forzarRed && anioCompletoCargadoDash === anioNum && Array.isArray(rawReportesAnioFB) && rawReportesAnioFB.length > 0)
+                    ? Promise.resolve(rawReportesAnioFB)
+                    : (forzarRed && anioCompletoCargadoDash === anioNum)
+                        ? window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed: true })
+                        : window.SUPERVISION_FB.consultarReportesMes(anioNum, mesNum, sesionActual, { forzarRed });
+
+                const progsPromise = window.SUPERVISION_FB.consultarProgramacionesMes(anioNum, mesNum, sesionActual, { forzarRed });
+                const halsPromise = window.SUPERVISION_FB.consultarHallazgos(sesionActual, {
+                    incluirCerrados: incluirCerradosAhora,
+                    forzarRed
+                });
+
+                const [listaReportes, listaProgs, listaHals] = await Promise.all([
+                    reportesPromise,
+                    progsPromise,
+                    halsPromise
+                ]);
+
+                if (mySeq !== suscripcionDashSeq) return;
+
+                rawReportesAnioFB = Array.isArray(listaReportes) ? listaReportes : [];
+                rawProgramacionesAnioFB = Array.isArray(listaProgs) ? listaProgs : [];
+                rawHallazgosTodosFB = Array.isArray(listaHals) ? listaHals : [];
+                if (incluirCerradosAhora) cerradosCargadosDash = true;
+
+                anioSuscritoFB = anioNum;
+                mesCargadoFB = mesNum;
+                uidSuscritoFB = sesionActual.uid;
+                primerSnapshotDashRecibido = true;
+
                 if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
                     window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, {
                         reportes: rawReportesAnioFB,
@@ -590,77 +682,25 @@
                         programaciones: rawProgramacionesAnioFB
                     });
                 }
-            }
 
-            try {
-                const uRep = await window.SUPERVISION_FB.suscribirReportes(
-                    anioNum,
-                    sesionActual,
-                    (lista) => {
-                        if (mySeq !== suscripcionDashSeq) return;
-                        rawReportesAnioFB = Array.isArray(lista) ? lista : [];
-                        if (!primerSnapshotDashRecibido) {
-                            primerSnapshotDashRecibido = true;
-                            hideLoading();
-                            setRefreshSpin(false);
-                        }
-                        guardarDashSnap();
-                        programarReconstruccionDashboard(false);
-                    },
-                    (err) => {
-                        if (mySeq !== suscripcionDashSeq) return;
-                        hideLoading();
-                        setRefreshSpin(false);
-                        console.error('Error suscripción reportes:', err);
-                        Swal.fire('Error', 'No se pudo conectar en tiempo real con los reportes.', 'error');
-                    }
-                );
-                if (mySeq !== suscripcionDashSeq) {
-                    try { uRep(); } catch (e) {}
-                    return;
-                }
-                unsubReportesFB = uRep;
+                actualizarPieTendenciaAnual(anioNum);
+                hideLoading();
+                setRefreshSpin(false);
+                reconstruirDatasetDashboardDesdeSnapshots();
 
-                const uHal = await window.SUPERVISION_FB.suscribirHallazgos(
-                    sesionActual,
-                    (lista) => {
-                        if (mySeq !== suscripcionDashSeq) return;
-                        rawHallazgosTodosFB = Array.isArray(lista) ? lista : [];
-                        guardarDashSnap();
-                        programarReconstruccionDashboard(false);
-                    },
-                    (err) => console.warn('Error suscripción hallazgos:', err)
-                );
-                if (mySeq !== suscripcionDashSeq) {
-                    try { uHal(); } catch (e) {}
-                    return;
-                }
-                unsubHallazgosFB = uHal;
-
-                if (typeof window.SUPERVISION_FB.suscribirProgramaciones === 'function') {
-                    const uProg = await window.SUPERVISION_FB.suscribirProgramaciones(
-                        anioNum,
-                        sesionActual,
-                        (lista) => {
-                            if (mySeq !== suscripcionDashSeq) return;
-                            rawProgramacionesAnioFB = Array.isArray(lista) ? lista : [];
-                            guardarDashSnap();
-                            programarReconstruccionDashboard(false);
-                        },
-                        (err) => console.warn('Error suscripción programaciones:', err)
-                    );
-                    if (mySeq !== suscripcionDashSeq) {
-                        try { uProg(); } catch (e) {}
-                        return;
-                    }
-                    unsubProgramacionesFB = uProg;
+                if (mostrarToast) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Datos actualizados',
+                        toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+                    });
                 }
             } catch (err) {
                 if (mySeq !== suscripcionDashSeq) return;
                 hideLoading();
                 setRefreshSpin(false);
-                console.error('Error iniciando Firestore Dashboard:', err);
-                Swal.fire('Error', err.message || 'No se pudo conectar con la base de datos.', 'error');
+                console.error('Error consultando Firestore Dashboard:', err);
+                Swal.fire('Error', err.message || 'No se pudo consultar la base de datos.', 'error');
             }
         }
 
@@ -1309,7 +1349,10 @@
                     ids,
                     (sesionActual && (sesionActual.displayName || sesionActual.supervisor)) || 'ADMINISTRADOR'
                 );
+                const idSet = new Set(ids);
+                rawReportesAnioFB = rawReportesAnioFB.filter(r => !idSet.has(String(r.id || r.reporteId || '')));
                 seleccionHistorialIds.clear();
+                reconstruirDatasetDashboardDesdeSnapshots();
                 hideLoading();
                 Swal.fire({
                     icon: 'success',
@@ -1452,6 +1495,8 @@
                     reporteId,
                     (sesionActual && sesionActual.supervisor) || 'ADMINISTRADOR'
                 );
+                rawReportesAnioFB = rawReportesAnioFB.filter(r => String(r.id || r.reporteId || '') !== String(reporteId));
+                reconstruirDatasetDashboardDesdeSnapshots();
                 hideLoading();
                 Swal.fire({
                     icon: 'success',
@@ -1552,6 +1597,7 @@
                 seleccionPapeleraIds.clear();
                 hideLoading();
                 filtrarPapeleraLocal();
+                consultarDatos(true, false);
                 Swal.fire({
                     icon: 'success',
                     title: `${ids.length} reporte(s) restaurados`,
@@ -1759,6 +1805,7 @@
                 hideLoading();
                 datosPapeleraGlobal = datosPapeleraGlobal.filter(x => (x.id || x.reporteId) !== (item.id || item.reporteId));
                 filtrarPapeleraLocal();
+                consultarDatos(true, false);
                 Swal.fire({
                     icon: 'success',
                     title: 'Reporte restaurado',
@@ -1895,6 +1942,7 @@
                 });
                 if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
+                consultarDatos(true, false);
                 const extras = [];
                 if (res.existentes) extras.push(`${res.existentes} ya estaban sincronizados`);
                 if (res.enPapelera) extras.push(`${res.enPapelera} en Papelera`);
@@ -2113,6 +2161,9 @@
 
             if (tab === 'hallazgos') renderizarHallazgos();
             if (tab === 'ejecutivo') {
+                if (!cerradosCargadosDash && sesionActual && sesionActual.role === 'admin') {
+                    asegurarHallazgosCerradosDash();
+                }
                 if (ultimoContextoEjecutivo) {
                     renderizarGraficoCumplimientoEjecutivo(ultimoContextoEjecutivo.filasSup, ultimoContextoEjecutivo.periodoTexto);
                 }
@@ -2644,6 +2695,9 @@
             reporteModalActual = reporte;
             renderizarModalHallazgosDeReporte(reporte);
             modalHallazgosReporte.show();
+            if (!cerradosCargadosDash && sesionActual && sesionActual.role === 'admin' && Number(reporte.hallazgos || 0) > obtenerHallazgosDeReporte(reporte).length) {
+                await asegurarHallazgosCerradosDash();
+            }
         }
 
         function obtenerHallazgosDeReporte(reporte) {
@@ -2751,12 +2805,15 @@
             }
         }
 
-        function filtrarHallazgosEstado(estado) {
+        async function filtrarHallazgosEstado(estado) {
             filtroEstadoHallazgo = estado;
             document.querySelectorAll('.seg-filter').forEach(b => {
                 b.classList.toggle('active', b.getAttribute('data-estado') === estado);
             });
             renderizarHallazgos();
+            if ((estado === 'Cerrado' || estado === 'TODOS') && !cerradosCargadosDash && sesionActual && sesionActual.role === 'admin') {
+                await asegurarHallazgosCerradosDash();
+            }
         }
 
         function renderizarHallazgos() {
@@ -2871,6 +2928,8 @@
             showLoading();
             try {
                 await window.SUPERVISION_FB.eliminarHallazgoAdmin(idHallazgo);
+                rawHallazgosTodosFB = rawHallazgosTodosFB.filter(x => x.idHallazgo !== idHallazgo && x.id !== idHallazgo);
+                reconstruirDatasetDashboardDesdeSnapshots();
                 hideLoading();
                 Swal.fire({ icon: 'success', title: 'Hallazgo eliminado', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
             } catch (e) {

@@ -85,6 +85,9 @@ let sesionSupervision = null;
 let proyectoFiltroSesion = 'TODOS';
 let unsubHallazgosFB = null;
 let primerSnapshotHalRecibido = false;
+let uidCargadoHal = null;
+let cerradosCargadosHal = false;
+let cargandoCerradosHal = false;
 
 function esModoSesion() {
     return Boolean(sesionSupervision && (sesionSupervision.uid || sesionSupervision.token));
@@ -98,6 +101,9 @@ function detenerSuscripcionHallazgosFB() {
     try { if (typeof unsubHallazgosFB === 'function') unsubHallazgosFB(); } catch (e) {}
     unsubHallazgosFB = null;
     primerSnapshotHalRecibido = false;
+    uidCargadoHal = null;
+    cerradosCargadosHal = false;
+    cargandoCerradosHal = false;
 }
 
 function getProyectoOperativo(h = null) {
@@ -521,28 +527,22 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         return;
     }
 
-    // MODO TIEMPO REAL (Firebase Firestore para Supervisores y Administrador)
-    if (esModoSesion() && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.suscribirHallazgos === 'function') {
-        if (unsubHallazgosFB && !mostrarToast) {
-            const visibles = getHallazgosScopeProyecto();
-            actualizarKPIs(calcularResumenHallazgosLocal(visibles));
-            renderizarHallazgos();
-            return;
+    // MODO ULTRA-AHORRO (consulta bajo demanda con caché; solo hallazgos activos por defecto para Admin)
+    if (esModoSesion() && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.consultarHallazgos === 'function') {
+        const mismoUsuario = uidCargadoHal === sesionSupervision.uid;
+        if (!mismoUsuario) {
+            cerradosCargadosHal = (sesionSupervision.role !== 'admin');
         }
-        if (unsubHallazgosFB && mostrarToast) {
+        if (primerSnapshotHalRecibido && mismoUsuario && !mostrarToast) {
             const visibles = getHallazgosScopeProyecto();
             actualizarKPIs(calcularResumenHallazgosLocal(visibles));
             renderizarHallazgos();
-            Swal.fire({
-                icon: 'success',
-                title: 'Sincronizado en tiempo real',
-                toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
-            });
             return;
         }
 
-        const snapKey = `hal_${sesionSupervision.uid || 'anon'}`;
-        const cachedSnap = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
+        const seqFb = ++cargaHallazgosSeq;
+        const snapKey = `hal_u_${sesionSupervision.uid || 'anon'}`;
+        const cachedSnap = (!mostrarToast && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
             ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
             : null;
         if (Array.isArray(cachedSnap)) {
@@ -550,47 +550,59 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
             const visibles = getHallazgosScopeProyecto();
             actualizarKPIs(calcularResumenHallazgosLocal(visibles));
             renderizarHallazgos();
-        } else {
-            showLoadingDelayed('', '', 400);
+        } else if (!mostrarToast) {
+            showLoadingDelayed('', '', 350);
+        }
+
+        if (mostrarToast) {
+            marcarRefrescoHallazgos(true);
         }
 
         try {
-            unsubHallazgosFB = await window.SUPERVISION_FB.suscribirHallazgos(
-                sesionSupervision,
-                (lista) => {
-                    datosHallazgos = Array.isArray(lista) ? lista : [];
-                    if (!primerSnapshotHalRecibido) {
-                        primerSnapshotHalRecibido = true;
-                        hideLoading();
-                    }
-                    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
-                        window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, datosHallazgos);
-                    }
-                    // Agregar dinámicamente cualquier proyecto nuevo presente en Firestore al selector
-                    const proysSet = new Set(proyectosDisponibles);
-                    let cambioProys = false;
-                    datosHallazgos.forEach(h => {
-                        if (h.proyecto && !proysSet.has(h.proyecto)) {
-                            proysSet.add(h.proyecto);
-                            cambioProys = true;
-                        }
-                    });
-                    if (cambioProys) {
-                        proyectosDisponibles = Array.from(proysSet).sort();
-                        poblarSelectWorkspaceSesion();
-                    }
-                    const visibles = getHallazgosScopeProyecto();
-                    actualizarKPIs(calcularResumenHallazgosLocal(visibles));
-                    renderizarHallazgos();
-                },
-                (err) => {
-                    hideLoading();
-                    console.error('Error suscripción hallazgos:', err);
-                    Swal.fire('Error', 'No se pudo conectar en tiempo real con los hallazgos.', 'error');
-                }
-            );
-        } catch (err) {
+            const incluirCerrados = cerradosCargadosHal || filtroEstado === 'Cerrado';
+            const lista = await window.SUPERVISION_FB.consultarHallazgos(sesionSupervision, {
+                incluirCerrados,
+                forzarRed: mostrarToast
+            });
+            if (seqFb !== cargaHallazgosSeq) return;
+
+            datosHallazgos = Array.isArray(lista) ? lista : [];
+            if (incluirCerrados) cerradosCargadosHal = true;
+            uidCargadoHal = sesionSupervision.uid;
+            primerSnapshotHalRecibido = true;
             hideLoading();
+            marcarRefrescoHallazgos(false);
+
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
+                window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, datosHallazgos);
+            }
+            const proysSet = new Set(proyectosDisponibles);
+            let cambioProys = false;
+            datosHallazgos.forEach(h => {
+                if (h.proyecto && !proysSet.has(h.proyecto)) {
+                    proysSet.add(h.proyecto);
+                    cambioProys = true;
+                }
+            });
+            if (cambioProys) {
+                proyectosDisponibles = Array.from(proysSet).sort();
+                poblarSelectWorkspaceSesion();
+            }
+            const visibles = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+            renderizarHallazgos();
+
+            if (mostrarToast) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Hallazgos actualizados',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1400
+                });
+            }
+        } catch (err) {
+            if (seqFb !== cargaHallazgosSeq) return;
+            hideLoading();
+            marcarRefrescoHallazgos(false);
             console.error(err);
             Swal.fire('Error', err.message || 'No se pudo cargar los hallazgos.', 'error');
         }
@@ -714,15 +726,48 @@ function actualizarKPIs(resumen) {
             : (pendientes > 0 ? `${r.abiertos || 0} abiertos` : 'Todo al día');
     }
     if (elProc) elProc.textContent = String(r.enProceso || 0);
-    if (elCerr) elCerr.textContent = String(r.cerrados || 0);
+    if (elCerr) {
+        if (esModoSesion() && sesionSupervision && sesionSupervision.role === 'admin' && !cerradosCargadosHal) {
+            elCerr.textContent = '—';
+        } else {
+            elCerr.textContent = String(r.cerrados || 0);
+        }
+    }
 }
 
-function cambiarFiltroEstado(estado) {
+async function asegurarHallazgosCerradosHal() {
+    if (!esModoSesion() || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.consultarHallazgos !== 'function') return;
+    if (cerradosCargadosHal || cargandoCerradosHal) return;
+    if (sesionSupervision.role !== 'admin') {
+        cerradosCargadosHal = true;
+        return;
+    }
+    cargandoCerradosHal = true;
+    marcarRefrescoHallazgos(true);
+    try {
+        const todos = await window.SUPERVISION_FB.consultarHallazgos(sesionSupervision, { incluirCerrados: true, forzarRed: false });
+        datosHallazgos = Array.isArray(todos) ? todos : [];
+        cerradosCargadosHal = true;
+        const visibles = getHallazgosScopeProyecto();
+        actualizarKPIs(calcularResumenHallazgosLocal(visibles));
+        renderizarHallazgos();
+    } catch (err) {
+        console.warn('No se pudieron cargar hallazgos cerrados:', err);
+    } finally {
+        cargandoCerradosHal = false;
+        marcarRefrescoHallazgos(false);
+    }
+}
+
+async function cambiarFiltroEstado(estado) {
     filtroEstado = estado;
     document.querySelectorAll('.seg-filter').forEach(btn => {
         btn.classList.toggle('active', btn.getAttribute('data-estado') === estado);
     });
     renderizarHallazgos();
+    if (estado === 'Cerrado' && esModoSesion() && sesionSupervision && sesionSupervision.role === 'admin' && !cerradosCargadosHal) {
+        await asegurarHallazgosCerradosHal();
+    }
 }
 
 function renderizarHallazgos() {
@@ -1028,12 +1073,33 @@ async function guardarAtencionHallazgo() {
                 horasResolucion
             });
 
+            const idxLocal = datosHallazgos.findIndex(h => h.idHallazgo === idHallazgo || h.id === idHallazgo);
+            if (idxLocal >= 0) {
+                datosHallazgos[idxLocal] = {
+                    ...datosHallazgos[idxLocal],
+                    estado,
+                    responsable: hallazgoEditando.responsable || cerradoPor,
+                    accionCorrectiva,
+                    cerradoPor,
+                    fotoDespuesUrl: fotoDespuesUrlFinal,
+                    fechaCierre,
+                    horasResolucion,
+                    vencido: estado === 'Cerrado' ? false : datosHallazgos[idxLocal].vencido
+                };
+            }
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
+                window.SUPERVISION_AUTH.setPageSnapshotCache(`hal_u_${sesionSupervision.uid || 'anon'}`, datosHallazgos);
+            }
+            const visiblesPost = getHallazgosScopeProyecto();
+            actualizarKPIs(calcularResumenHallazgosLocal(visiblesPost));
+            renderizarHallazgos();
+
             hideLoading();
             modalAtender.hide();
             Swal.fire({
                 icon: 'success',
                 title: estado === 'Cerrado' ? '¡Hallazgo Cerrado!' : 'Estado Actualizado',
-                text: 'Guardado y sincronizado en tiempo real.',
+                text: 'Cambios guardados correctamente.',
                 timer: 1800,
                 showConfirmButton: false
             });

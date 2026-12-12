@@ -24,7 +24,7 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.1"></script>
+    <script src="js/supervision-firebase.js?v=3.4.3"></script>
     <script src="js/supervision-auth.js?v=3.3.9"></script>
 </head>
 
@@ -858,26 +858,40 @@
         };
 
         try {
-            sessionStorage.setItem(`pibrisa_menu_summary_${sesion.uid || sesion.role}`, JSON.stringify(resumen));
+            const keyBase = sesion.uid || sesion.role;
+            sessionStorage.setItem(`pibrisa_menu_summary_${keyBase}`, JSON.stringify(resumen));
+            sessionStorage.setItem(`pibrisa_menu_summary_ts_${keyBase}`, String(Date.now()));
         } catch (e) {}
         _pintarResumenRapidoUI(sesion, resumen);
     }
 
+    const MENU_SUMMARY_TTL_MS = 2 * 60 * 1000;
+
     async function iniciarResumenRapidoMenu(sesion, forzarReinicio = false) {
         if (!sesion || !window.SUPERVISION_FB) return;
         const uidKey = `${sesion.uid || ''}_${sesion.role || ''}`;
+        const keyBase = sesion.uid || sesion.role;
 
-        // Pintado inmediato desde caché del usuario actual para evitar saltos visuales
+        const card = document.getElementById('menuResumenRapido');
+        if (card) card.style.display = 'block';
+
+        // Pintado inmediato desde caché del usuario actual y evitar lecturas si el caché sigue vigente (2 min)
+        let cacheVigente = false;
         try {
-            const cached = sessionStorage.getItem(`pibrisa_menu_summary_${sesion.uid || sesion.role}`);
+            const cached = sessionStorage.getItem(`pibrisa_menu_summary_${keyBase}`);
+            const cachedTs = Number(sessionStorage.getItem(`pibrisa_menu_summary_ts_${keyBase}`) || '0');
             if (cached) {
                 _pintarResumenRapidoUI(sesion, JSON.parse(cached));
+                if (!forzarReinicio && cachedTs > 0 && (Date.now() - cachedTs) < MENU_SUMMARY_TTL_MS) {
+                    cacheVigente = true;
+                }
             } else {
                 _pintarResumenRapidoUI(sesion, { hoyPendientes: '—', hoyRealizadas: 0, vencidos: 0, urgentes: '—', activos: '—', proximaTexto: '' });
             }
         } catch (e) {}
 
-        if (!forzarReinicio && _menuResumenUid === uidKey && typeof _unsubResumenMenu === 'function') {
+        if (cacheVigente) {
+            _menuResumenUid = uidKey;
             return;
         }
 
@@ -885,39 +899,15 @@
         const mySeq = _menuResumenSeq;
         _menuResumenUid = uidKey;
 
-        const card = document.getElementById('menuResumenRapido');
-        if (card) card.style.display = 'block';
-
         try {
             const user = await window.SUPERVISION_FB.waitForAuthReady();
             if (mySeq !== _menuResumenSeq || !user) return;
 
-            // Suscripción en tiempo real (union por UID + nombre para supervisores, global para Admin)
-            if (typeof window.SUPERVISION_FB.suscribirResumenMenuRapido === 'function') {
-                const unsub = await window.SUPERVISION_FB.suscribirResumenMenuRapido(
-                    sesion,
-                    (res) => {
-                        if (mySeq !== _menuResumenSeq) return;
-                        _menuProgsRaw = Array.isArray(res.programaciones) ? res.programaciones : [];
-                        _menuHalsRaw = Array.isArray(res.hallazgos) ? res.hallazgos : [];
-                        _recalcularResumenMenu(sesion);
-                    },
-                    (err) => {
-                        console.warn('Error en suscripción de resumen rápido:', err);
-                    }
-                );
-                if (mySeq !== _menuResumenSeq) {
-                    try { unsub(); } catch (e) {}
-                    return;
-                }
-                _unsubResumenMenu = unsub;
-            } else {
-                const res = await window.SUPERVISION_FB.obtenerResumenMenuRapido(sesion);
-                if (mySeq !== _menuResumenSeq || !res) return;
-                _menuProgsRaw = Array.isArray(res.programaciones) ? res.programaciones : [];
-                _menuHalsRaw = Array.isArray(res.hallazgos) ? res.hallazgos : [];
-                _recalcularResumenMenu(sesion);
-            }
+            const res = await window.SUPERVISION_FB.obtenerResumenMenuRapido(sesion);
+            if (mySeq !== _menuResumenSeq || !res) return;
+            _menuProgsRaw = Array.isArray(res.programaciones) ? res.programaciones : [];
+            _menuHalsRaw = Array.isArray(res.hallazgos) ? res.hallazgos : [];
+            _recalcularResumenMenu(sesion);
         } catch (e) {
             console.warn('Resumen rápido no disponible temporalmente:', e);
         }

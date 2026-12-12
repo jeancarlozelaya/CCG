@@ -339,6 +339,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSupCambio(data) {
+      return data.keys().hasAll(['col', 'docId', 'eliminado', 'updatedAt']) &&
+        data.keys().hasOnly(['col', 'docId', 'eliminado', 'updatedAt']) &&
+        data.col in ['sup_programaciones', 'sup_reportes', 'sup_hallazgos'] &&
+        isValidId(data.docId) &&
+        data.eliminado is bool &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // 1. Trusted Admins Registry
@@ -614,6 +623,23 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(hallazgoId) && isAdmin();
+    }
+
+    // 9. Per-Supervisor Incremental Delta Inbox (Zero Composite Index, Strictly Owner/Admin Scoped)
+    match /sup_bandeja/{supNombre}/cambios/{cambioId} {
+      allow get: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
+        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+      allow list: if isValidString(supNombre, 2, 100) &&
+        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+      allow create: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
+        isValidSupCambio(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+      allow update: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
+        isValidSupCambio(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+      allow delete: if isValidString(supNombre, 2, 100) && isValidId(cambioId) && isAdmin();
     }
   }
 }

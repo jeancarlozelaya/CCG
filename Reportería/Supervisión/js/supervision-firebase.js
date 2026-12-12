@@ -153,6 +153,7 @@ window.SUPERVISION_FB = (function () {
                 writeBatch: fsMod.writeBatch,
                 query: fsMod.query,
                 where: fsMod.where,
+                orderBy: fsMod.orderBy,
                 limit: fsMod.limit,
                 onSnapshot: fsMod.onSnapshot,
                 serverTimestamp: fsMod.serverTimestamp,
@@ -941,41 +942,323 @@ window.SUPERVISION_FB = (function () {
             if (!forzarRed && (now - (bucket.lastDeltaSyncAt || 0)) < DELTA_COOLDOWN_MS) {
                 return { bucket, applied: 0, reset: false };
             }
-            const desdeMs = Math.max(0, bucket.deltaCursorMs - DELTA_OVERLAP_MS);
+            const MAX_PAGES = 4;
+            const PAGE_SIZE = 500;
+            let cursorConsultaMs = Math.max(0, bucket.deltaCursorMs - DELTA_OVERLAP_MS);
+            let maxCursor = bucket.deltaCursorMs;
+            let totalAplicados = 0;
+            let overflow = false;
             try {
-                const q = sdk.query(
-                    sdk.collection(db, colName),
-                    sdk.where('updatedAt', '>', sdk.Timestamp.fromMillis(desdeMs)),
-                    sdk.limit(500)
-                );
-                const snap = await sdk.getDocs(q);
-                if (snap.docs.length >= 500) {
+                for (let page = 0; page < MAX_PAGES; page++) {
+                    const q = sdk.query(
+                        sdk.collection(db, colName),
+                        sdk.where('updatedAt', '>', sdk.Timestamp.fromMillis(cursorConsultaMs)),
+                        sdk.orderBy('updatedAt', 'asc'),
+                        sdk.limit(PAGE_SIZE)
+                    );
+                    const snap = await sdk.getDocs(q);
+                    if (!snap.docs.length) break;
+                    let ultimoPageMs = cursorConsultaMs;
+                    snap.docs.forEach((d) => {
+                        const raw = d.data() || {};
+                        const uMs = extraerUpdatedAtMs(raw.updatedAt) || extraerUpdatedAtMs(raw.createdAt) || 0;
+                        if (uMs > maxCursor) maxCursor = uMs;
+                        if (uMs > ultimoPageMs) ultimoPageMs = uMs;
+                        if (raw.eliminado === true) {
+                            delete bucket.docs[d.id];
+                        } else {
+                            bucket.docs[d.id] = mapDocFn(d);
+                        }
+                    });
+                    totalAplicados += snap.docs.length;
+                    if (snap.docs.length < PAGE_SIZE) break;
+                    if (page === MAX_PAGES - 1 || ultimoPageMs <= cursorConsultaMs) {
+                        overflow = true;
+                        break;
+                    }
+                    cursorConsultaMs = ultimoPageMs;
+                }
+                if (overflow) {
                     const fresh = crearBucketAdminVacio(colName);
                     await guardarBucket(fresh);
                     limpiarResumenMenuSession();
                     return { bucket: fresh, applied: 0, reset: true };
                 }
-                let maxCursor = bucket.deltaCursorMs;
-                snap.docs.forEach((d) => {
-                    const raw = d.data() || {};
-                    const uMs = extraerUpdatedAtMs(raw.updatedAt) || extraerUpdatedAtMs(raw.createdAt) || 0;
-                    if (uMs > maxCursor) maxCursor = uMs;
-                    if (raw.eliminado === true) {
-                        delete bucket.docs[d.id];
-                    } else {
-                        bucket.docs[d.id] = mapDocFn(d);
-                    }
-                });
                 bucket.deltaCursorMs = maxCursor;
                 bucket.lastDeltaSyncAt = Date.now();
                 await guardarBucket(bucket);
-                if (snap.docs.length > 0) {
+                if (totalAplicados > 0) {
                     limpiarResumenMenuSession();
                 }
-                return { bucket, applied: snap.docs.length, reset: false };
+                return { bucket, applied: totalAplicados, reset: false };
             } catch (err) {
                 handleFirestoreError(err, OperationType.LIST, colName);
             }
+        })();
+        _inflightSync.set(inflightKey, tarea);
+        try {
+            return await tarea;
+        } finally {
+            _inflightSync.delete(inflightKey);
+        }
+    }
+
+    function normalizarNombreBandeja(nombre) {
+        const s = truncar(String(nombre || '').replace(/\//g, ' '), 100);
+        if (s.length < 2) return '';
+        if (s.toUpperCase() === 'ADMINISTRADOR' || s.toUpperCase() === 'SIN ASIGNAR') return '';
+        return s;
+    }
+
+    function construirCambioId(colName, docId) {
+        const prefix = colName === 'sup_programaciones'
+            ? 'prg'
+            : (colName === 'sup_reportes' ? 'rep' : 'hal');
+        const safeDoc = String(docId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+        return `${prefix}_${safeDoc}`.slice(0, 128);
+    }
+
+    async function notificarCambiosSupervisor(entradas = []) {
+        if (!Array.isArray(entradas) || !entradas.length) return;
+        const mapa = new Map();
+        entradas.forEach((e) => {
+            if (!e || !e.col || !e.docId) return;
+            const sup = normalizarNombreBandeja(e.supervisor);
+            const docIdClean = truncar(String(e.docId).replace(/[^a-zA-Z0-9_-]/g, '_'), 128);
+            if (!sup || !docIdClean) return;
+            mapa.set(`${sup}|${e.col}|${docIdClean}`, {
+                sup,
+                col: e.col,
+                docId: docIdClean,
+                eliminado: Boolean(e.eliminado)
+            });
+        });
+        const lista = Array.from(mapa.values());
+        if (!lista.length) return;
+        const CHUNK = 400;
+        try {
+            for (let i = 0; i < lista.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                lista.slice(i, i + CHUNK).forEach((item) => {
+                    const cambioId = construirCambioId(item.col, item.docId);
+                    batch.set(sdk.doc(db, 'sup_bandeja', item.sup, 'cambios', cambioId), {
+                        col: item.col,
+                        docId: item.docId,
+                        eliminado: item.eliminado,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                });
+                await batch.commit();
+            }
+        } catch (err) {
+            console.warn('No se pudo registrar notificación incremental en sup_bandeja:', err?.message || err);
+        }
+    }
+
+    async function obtenerDocEnCacheLocal(colName, docId) {
+        if (!colName || !docId) return null;
+        const keys = obtenerClavesBucketActivas(colName);
+        for (const key of keys) {
+            const bucket = await leerBucket(key);
+            if (bucket && bucket.docs && bucket.docs[docId]) {
+                return bucket.docs[docId];
+            }
+        }
+        return null;
+    }
+
+    function crearMetaBandejaSupVacia(uid, supNombre) {
+        return {
+            key: `sup_${uid}_bandeja_meta`,
+            supNombre: normalizarNombreBandeja(supNombre),
+            deltaCursorMs: 0,
+            lastDeltaSyncAt: 0,
+            lastFullReconcileAt: Date.now()
+        };
+    }
+
+    async function resetearBucketsSupervisor(uid, supNombre) {
+        const cols = ['sup_programaciones', 'sup_reportes', 'sup_hallazgos'];
+        for (const c of cols) {
+            await guardarBucket({
+                key: `sup_${uid}_${c}`,
+                docs: {},
+                hydrated: false,
+                lastFullReconcileAt: Date.now()
+            });
+        }
+        const meta = crearMetaBandejaSupVacia(uid, supNombre);
+        await guardarBucket(meta);
+        limpiarResumenMenuSession();
+        return meta;
+    }
+
+    async function asegurarMetaBandejaSup(uid, supNombre) {
+        const key = `sup_${uid}_bandeja_meta`;
+        const existing = await leerBucket(key);
+        const supClean = normalizarNombreBandeja(supNombre);
+        const now = Date.now();
+        if (
+            !existing ||
+            (existing.supNombre && supClean && existing.supNombre !== supClean) ||
+            (now - (existing.lastFullReconcileAt || 0)) > FULL_RECONCILE_MS
+        ) {
+            return await resetearBucketsSupervisor(uid, supClean);
+        }
+        if (!existing.supNombre && supClean) {
+            existing.supNombre = supClean;
+            await guardarBucket(existing);
+        }
+        return existing;
+    }
+
+    async function asegurarBucketSup(uid, colName) {
+        const key = `sup_${uid}_${colName}`;
+        const existing = await leerBucket(key);
+        const now = Date.now();
+        if (!existing || !existing.docs || existing.hydrated !== true || (now - (existing.lastFullReconcileAt || 0)) > FULL_RECONCILE_MS) {
+            return null;
+        }
+        return existing;
+    }
+
+    async function sincronizarDeltaSupervisor(user, supNombre, { forzarRed = false } = {}) {
+        const uid = user && user.uid ? user.uid : '';
+        const supClean = normalizarNombreBandeja(supNombre);
+        if (!uid || !supClean) return { applied: 0, reset: false };
+        const inflightKey = `delta_sup_${uid}`;
+        if (_inflightSync.has(inflightKey)) {
+            return _inflightSync.get(inflightKey);
+        }
+        const tarea = (async () => {
+            const meta = await asegurarMetaBandejaSup(uid, supClean);
+            const now = Date.now();
+            if (!meta.deltaCursorMs) {
+                return { applied: 0, reset: false };
+            }
+            if (!forzarRed && (now - (meta.lastDeltaSyncAt || 0)) < DELTA_COOLDOWN_MS) {
+                return { applied: 0, reset: false };
+            }
+            const MAX_PAGES = 4;
+            const PAGE_SIZE = 500;
+            let cursorConsultaMs = Math.max(0, meta.deltaCursorMs - DELTA_OVERLAP_MS);
+            let maxCursor = meta.deltaCursorMs;
+            let overflow = false;
+            const cambiosPorCol = {
+                sup_programaciones: new Map(),
+                sup_reportes: new Map(),
+                sup_hallazgos: new Map()
+            };
+            let totalDocsCambio = 0;
+
+            try {
+                for (let page = 0; page < MAX_PAGES; page++) {
+                    const q = sdk.query(
+                        sdk.collection(db, 'sup_bandeja', supClean, 'cambios'),
+                        sdk.where('updatedAt', '>', sdk.Timestamp.fromMillis(cursorConsultaMs)),
+                        sdk.orderBy('updatedAt', 'asc'),
+                        sdk.limit(PAGE_SIZE)
+                    );
+                    const snap = await sdk.getDocs(q);
+                    if (!snap.docs.length) break;
+                    let ultimoPageMs = cursorConsultaMs;
+                    snap.docs.forEach((d) => {
+                        const raw = d.data() || {};
+                        const uMs = extraerUpdatedAtMs(raw.updatedAt) || 0;
+                        if (uMs > maxCursor) maxCursor = uMs;
+                        if (uMs > ultimoPageMs) ultimoPageMs = uMs;
+                        if (raw.col && raw.docId && cambiosPorCol[raw.col]) {
+                            cambiosPorCol[raw.col].set(raw.docId, {
+                                docId: raw.docId,
+                                eliminado: Boolean(raw.eliminado)
+                            });
+                        }
+                    });
+                    totalDocsCambio += snap.docs.length;
+                    if (snap.docs.length < PAGE_SIZE) break;
+                    if (page === MAX_PAGES - 1 || ultimoPageMs <= cursorConsultaMs) {
+                        overflow = true;
+                        break;
+                    }
+                    cursorConsultaMs = ultimoPageMs;
+                }
+            } catch (err) {
+                // Si el perfil aún no tiene bandeja o hay error transitorio, degradar sin romper la vista
+                console.warn('Delta incremental de supervisor no disponible temporalmente:', err?.message || err);
+                return { applied: 0, reset: false, fallbackNeeded: forzarRed };
+            }
+
+            if (overflow) {
+                await resetearBucketsSupervisor(uid, supClean);
+                return { applied: 0, reset: true };
+            }
+
+            const mapPorCol = {
+                sup_programaciones: (d) => mapDocProgramacion(d),
+                sup_reportes: (d) => mapDocReporte(d),
+                sup_hallazgos: (d) => mapDocHallazgo(d)
+            };
+
+            let aplicados = 0;
+            for (const colName of ['sup_programaciones', 'sup_reportes', 'sup_hallazgos']) {
+                const mapaCol = cambiosPorCol[colName];
+                if (!mapaCol.size) continue;
+                const bucket = await asegurarBucketSup(uid, colName);
+                if (!bucket) continue;
+
+                const idsBuscar = [];
+                let cambioBucket = false;
+                mapaCol.forEach((info, docId) => {
+                    if (info.eliminado) {
+                        if (Object.prototype.hasOwnProperty.call(bucket.docs, docId)) {
+                            delete bucket.docs[docId];
+                            cambioBucket = true;
+                            aplicados++;
+                        }
+                    } else {
+                        idsBuscar.push(docId);
+                    }
+                });
+
+                const FETCH_CHUNK = 20;
+                for (let i = 0; i < idsBuscar.length; i += FETCH_CHUNK) {
+                    const lote = idsBuscar.slice(i, i + FETCH_CHUNK);
+                    const snaps = await Promise.all(
+                        lote.map(id => sdk.getDoc(sdk.doc(db, colName, id)).catch(() => null))
+                    );
+                    snaps.forEach((snap, idx) => {
+                        const docId = lote[idx];
+                        if (!snap || !snap.exists()) {
+                            if (Object.prototype.hasOwnProperty.call(bucket.docs, docId)) {
+                                delete bucket.docs[docId];
+                                cambioBucket = true;
+                                aplicados++;
+                            }
+                            return;
+                        }
+                        const mapped = mapPorCol[colName](snap);
+                        if (mapped.eliminado === true) {
+                            delete bucket.docs[docId];
+                        } else {
+                            bucket.docs[docId] = mapped;
+                        }
+                        cambioBucket = true;
+                        aplicados++;
+                    });
+                }
+
+                if (cambioBucket) {
+                    await guardarBucket(bucket);
+                }
+            }
+
+            meta.deltaCursorMs = maxCursor;
+            meta.lastDeltaSyncAt = Date.now();
+            await guardarBucket(meta);
+            if (aplicados > 0 || totalDocsCambio > 0) {
+                limpiarResumenMenuSession();
+            }
+            return { applied: aplicados, reset: false };
         })();
         _inflightSync.set(inflightKey, tarea);
         try {
@@ -1060,11 +1343,19 @@ window.SUPERVISION_FB = (function () {
         }
         const uid = auth && auth.currentUser ? auth.currentUser.uid : '';
         if (uid) {
-            const supKey = `sup_${uid}_${colName}`;
-            const supBucket = await leerBucket(supKey);
-            if (supBucket) {
-                supBucket.lastFullSyncAt = 0;
-                await guardarBucket(supBucket);
+            const metaKey = `sup_${uid}_bandeja_meta`;
+            const meta = await leerBucket(metaKey);
+            if (meta) {
+                meta.lastDeltaSyncAt = 0;
+                await guardarBucket(meta);
+            }
+            if (limpiarHidratados) {
+                await guardarBucket({
+                    key: `sup_${uid}_${colName}`,
+                    docs: {},
+                    hydrated: false,
+                    lastFullReconcileAt: Date.now()
+                });
             }
         }
         limpiarResumenMenuSession();
@@ -1667,21 +1958,36 @@ window.SUPERVISION_FB = (function () {
                 .map(p => ({ ...p }));
         }
 
+        const metaSup = await asegurarMetaBandejaSup(user.uid, supNombre);
         const supKey = `sup_${user.uid}_${path}`;
-        let bucket = await leerBucket(supKey);
-        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
-        if (forzarRed || expiro) {
+        let bucket = await asegurarBucketSup(user.uid, path);
+        if (!bucket) {
             const todas = await consultarConUnionSupervisor({
                 path,
                 sesion,
-                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1000)),
-                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1000)) : null,
-                mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y)).filter(p => p.eliminado !== true)
+                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
+                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
+                mapDocs: (docs) => docs.map(d => mapDocProgramacion(d, y))
             });
             const docsMap = {};
-            todas.forEach(p => { docsMap[p.id] = p; });
-            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            let maxMs = metaSup.deltaCursorMs || 0;
+            todas.forEach(p => {
+                if (p.updatedAtMs > maxMs) maxMs = p.updatedAtMs;
+                if (p.eliminado !== true) docsMap[p.id] = p;
+            });
+            bucket = { key: supKey, docs: docsMap, hydrated: true, lastFullReconcileAt: Date.now() };
             await guardarBucket(bucket);
+            if (!metaSup.deltaCursorMs) {
+                metaSup.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                metaSup.lastDeltaSyncAt = Date.now();
+                await guardarBucket(metaSup);
+            }
+        } else {
+            const deltaRes = await sincronizarDeltaSupervisor(user, supNombre, { forzarRed });
+            if (deltaRes.reset) {
+                return consultarProgramacionesMes(anio, mes, sesion, { forzarRed: false });
+            }
+            bucket = (await leerBucket(supKey)) || bucket;
         }
         return Object.values(bucket.docs)
             .filter(p => p && p.eliminado !== true && Number(p.anio) === y && Number(p.mes) === m)
@@ -1723,6 +2029,7 @@ window.SUPERVISION_FB = (function () {
             const batch = sdk.writeBatch(db);
             const ids = [];
             const creadosParaCache = [];
+            const cambiosNotif = [];
             const nowMs = Date.now();
             items.forEach((it) => {
                 const progId = generarIdSeguro('prg');
@@ -1741,9 +2048,16 @@ window.SUPERVISION_FB = (function () {
                     eliminado: false,
                     updatedAtMs: nowMs
                 });
+                cambiosNotif.push({
+                    supervisor: docData.supervisor,
+                    col: path,
+                    docId: progId,
+                    eliminado: false
+                });
             });
             await batch.commit();
             await parchearUpsertCache(path, creadosParaCache);
+            await notificarCambiosSupervisor(cambiosNotif);
             return { cantidad: ids.length, ids };
         } catch (err) {
             handleFirestoreError(err, OperationType.CREATE, path);
@@ -1754,6 +2068,8 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_programaciones/${progId}`;
         try {
+            const prevCached = await obtenerDocEnCacheLocal('sup_programaciones', progId);
+            const prevSup = prevCached ? String(prevCached.supervisor || '') : '';
             const fecha = truncar(cambios.fechaProgramada, 10);
             const horaIni = truncar(cambios.horaInicio || cambios.horaProgramada || '08:00', 5);
             const horaFin = truncar(cambios.horaFin || '', 5);
@@ -1795,6 +2111,11 @@ window.SUPERVISION_FB = (function () {
             };
             if (updatePayload.horaFin) cachePatch.horaFin = updatePayload.horaFin;
             await parchearCamposCache('sup_programaciones', progId, cachePatch);
+            const notifs = [{ supervisor: supNombre, col: 'sup_programaciones', docId: progId, eliminado: false }];
+            if (prevSup && prevSup !== supNombre) {
+                notifs.push({ supervisor: prevSup, col: 'sup_programaciones', docId: progId, eliminado: true });
+            }
+            await notificarCambiosSupervisor(notifs);
             return { id: progId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1806,6 +2127,8 @@ window.SUPERVISION_FB = (function () {
         const motivoLimpio = truncar(motivo, 500);
         if (motivoLimpio.length < 3) throw new Error('Indica el motivo de la cancelación.');
         const path = `sup_programaciones/${progId}`;
+        const prevCached = await obtenerDocEnCacheLocal('sup_programaciones', progId);
+        const targetSup = (prevCached && prevCached.supervisor) || (sesion && sesion.role !== 'admin' ? sesion.supervisor : '');
         const ahora = new Date();
         const fechaCanc = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, '0')}-${String(ahora.getDate()).padStart(2, '0')} ${String(ahora.getHours()).padStart(2, '0')}:${String(ahora.getMinutes()).padStart(2, '0')}`;
         const canceladoPor = truncar(sesion.role === 'admin' ? 'ADMINISTRADOR' : sesion.supervisor, 100);
@@ -1825,16 +2148,20 @@ window.SUPERVISION_FB = (function () {
                 canceladoPor: canceladoPor,
                 fechaCancelacion: fechaCanc
             });
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_programaciones', docId: progId, eliminado: false }]);
+            }
             return { id: progId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
         }
     }
 
-    async function marcarProgramacionRealizada(progId) {
+    async function marcarProgramacionRealizada(progId, supNombreOpcional = '') {
         if (!progId) return;
         await ensureInit();
-        const path = `sup_programaciones/${progId}`;
+        const prevCached = await obtenerDocEnCacheLocal('sup_programaciones', progId);
+        const targetSup = supNombreOpcional || (prevCached && prevCached.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
         const hoy = new Date();
         const fechaHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
         try {
@@ -1850,6 +2177,9 @@ window.SUPERVISION_FB = (function () {
                 fechaRealizada: fechaHoy,
                 fechaRealizacion: fechaHoy
             });
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_programaciones', docId: progId, eliminado: false }]);
+            }
         } catch (err) {
             console.warn('No se pudo actualizar estado de programación en Firestore:', err);
         }
@@ -1859,11 +2189,22 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_programaciones/${progId}`;
         try {
+            let targetSup = '';
+            const prevCached = await obtenerDocEnCacheLocal('sup_programaciones', progId);
+            if (prevCached && prevCached.supervisor) {
+                targetSup = prevCached.supervisor;
+            } else {
+                const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_programaciones', progId)).catch(() => null);
+                if (snapPrev && snapPrev.exists()) targetSup = String(snapPrev.data()?.supervisor || '');
+            }
             await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
                 eliminado: true,
                 updatedAt: sdk.serverTimestamp()
             });
             await parchearEliminarCache('sup_programaciones', [progId]);
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_programaciones', docId: progId, eliminado: true }]);
+            }
             return { id: progId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -1988,21 +2329,36 @@ window.SUPERVISION_FB = (function () {
                 .map(r => ({ ...r }));
         }
 
+        const metaSup = await asegurarMetaBandejaSup(user.uid, supNombre);
         const supKey = `sup_${user.uid}_${path}`;
-        let bucket = await leerBucket(supKey);
-        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
-        if (forzarRed || expiro) {
+        let bucket = await asegurarBucketSup(user.uid, path);
+        if (!bucket) {
             const todos = await consultarConUnionSupervisor({
                 path,
                 sesion,
-                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
-                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => docs.map(mapDocReporte).filter(r => r.eliminado !== true)
+                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2000)),
+                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2000)) : null,
+                mapDocs: (docs) => docs.map(mapDocReporte)
             });
             const docsMap = {};
-            todos.forEach(r => { docsMap[r.id] = r; });
-            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            let maxMs = metaSup.deltaCursorMs || 0;
+            todos.forEach(r => {
+                if (r.updatedAtMs > maxMs) maxMs = r.updatedAtMs;
+                if (r.eliminado !== true) docsMap[r.id] = r;
+            });
+            bucket = { key: supKey, docs: docsMap, hydrated: true, lastFullReconcileAt: Date.now() };
             await guardarBucket(bucket);
+            if (!metaSup.deltaCursorMs) {
+                metaSup.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                metaSup.lastDeltaSyncAt = Date.now();
+                await guardarBucket(metaSup);
+            }
+        } else {
+            const deltaRes = await sincronizarDeltaSupervisor(user, supNombre, { forzarRed });
+            if (deltaRes.reset) {
+                return consultarReportesMes(anio, mes, sesion, { forzarRed: false });
+            }
+            bucket = (await leerBucket(supKey)) || bucket;
         }
         return Object.values(bucket.docs)
             .filter(r => r && r.eliminado !== true && perteneceAMesReporte(r, y, m))
@@ -2052,21 +2408,36 @@ window.SUPERVISION_FB = (function () {
                 .map(r => ({ ...r }));
         }
 
+        const metaSup = await asegurarMetaBandejaSup(user.uid, supNombre);
         const supKey = `sup_${user.uid}_${path}`;
-        let bucket = await leerBucket(supKey);
-        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
-        if (forzarRed || expiro) {
+        let bucket = await asegurarBucketSup(user.uid, path);
+        if (!bucket) {
             const todos = await consultarConUnionSupervisor({
                 path,
                 sesion,
-                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
-                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => docs.map(mapDocReporte).filter(r => r.eliminado !== true)
+                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2000)),
+                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2000)) : null,
+                mapDocs: (docs) => docs.map(mapDocReporte)
             });
             const docsMap = {};
-            todos.forEach(r => { docsMap[r.id] = r; });
-            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            let maxMs = metaSup.deltaCursorMs || 0;
+            todos.forEach(r => {
+                if (r.updatedAtMs > maxMs) maxMs = r.updatedAtMs;
+                if (r.eliminado !== true) docsMap[r.id] = r;
+            });
+            bucket = { key: supKey, docs: docsMap, hydrated: true, lastFullReconcileAt: Date.now() };
             await guardarBucket(bucket);
+            if (!metaSup.deltaCursorMs) {
+                metaSup.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                metaSup.lastDeltaSyncAt = Date.now();
+                await guardarBucket(metaSup);
+            }
+        } else {
+            const deltaRes = await sincronizarDeltaSupervisor(user, supNombre, { forzarRed });
+            if (deltaRes.reset) {
+                return consultarReportesAnio(anio, sesion, { forzarRed: false });
+            }
+            bucket = (await leerBucket(supKey)) || bucket;
         }
         return Object.values(bucket.docs)
             .filter(r => r && r.eliminado !== true && (Number(r.anio) || parseInt(String(r.fechaIso || '').slice(0, 4), 10)) === y)
@@ -2151,21 +2522,36 @@ window.SUPERVISION_FB = (function () {
             return ordenarHallazgosDesc(lista);
         }
 
+        const metaSup = await asegurarMetaBandejaSup(user.uid, supNombre);
         const supKey = `sup_${user.uid}_${path}`;
-        let bucket = await leerBucket(supKey);
-        const expiro = !bucket || !bucket.docs || (Date.now() - (bucket.lastFullSyncAt || 0)) >= SUP_CACHE_TTL_MS;
-        if (forzarRed || expiro) {
+        let bucket = await asegurarBucketSup(user.uid, path);
+        if (!bucket) {
             const todosSup = await consultarConUnionSupervisor({
                 path,
                 sesion,
-                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(1500)),
-                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(1500)) : null,
-                mapDocs: (docs) => docs.map(mapDocHallazgo).filter(h => h.eliminado !== true)
+                uidQuery: sdk.query(sdk.collection(db, path), sdk.where('supervisorUid', '==', user.uid), sdk.limit(2000)),
+                nameQuery: supNombre ? sdk.query(sdk.collection(db, path), sdk.where('supervisor', '==', supNombre), sdk.limit(2000)) : null,
+                mapDocs: (docs) => docs.map(mapDocHallazgo)
             });
             const docsMap = {};
-            todosSup.forEach(h => { docsMap[h.id] = h; });
-            bucket = { key: supKey, docs: docsMap, lastFullSyncAt: Date.now() };
+            let maxMs = metaSup.deltaCursorMs || 0;
+            todosSup.forEach(h => {
+                if (h.updatedAtMs > maxMs) maxMs = h.updatedAtMs;
+                if (h.eliminado !== true) docsMap[h.id] = h;
+            });
+            bucket = { key: supKey, docs: docsMap, hydrated: true, lastFullReconcileAt: Date.now() };
             await guardarBucket(bucket);
+            if (!metaSup.deltaCursorMs) {
+                metaSup.deltaCursorMs = maxMs || (Date.now() - INITIAL_CURSOR_BUFFER_MS);
+                metaSup.lastDeltaSyncAt = Date.now();
+                await guardarBucket(metaSup);
+            }
+        } else {
+            const deltaRes = await sincronizarDeltaSupervisor(user, supNombre, { forzarRed });
+            if (deltaRes.reset) {
+                return consultarHallazgos(sesion, { incluirCerrados, forzarRed: false });
+            }
+            bucket = (await leerBucket(supKey)) || bucket;
         }
         const listaSup = Object.values(bucket.docs)
             .filter(h => h && h.eliminado !== true && (incluirCerrados || h.estado !== 'Cerrado'))
@@ -2426,7 +2812,7 @@ window.SUPERVISION_FB = (function () {
 
         if (programacionId) {
             try {
-                await marcarProgramacionRealizada(programacionId);
+                await marcarProgramacionRealizada(programacionId, supNombre);
             } catch (eProg) {
                 console.warn('No se pudo actualizar estado de programación:', eProg);
             }
@@ -2438,6 +2824,7 @@ window.SUPERVISION_FB = (function () {
             updatedAtMs: nowMs
         };
         await parchearUpsertCache('sup_reportes', [reporteCacheObj]);
+        const cambiosNotif = [{ supervisor: supNombre, col: 'sup_reportes', docId: reporteId, eliminado: false }];
         if (hallazgosDocs.length > 0) {
             const hallazgosCacheArr = hallazgosDocs.map(item => ({
                 ...mapDocHallazgo({ id: item.hid, data: () => item.data }),
@@ -2445,7 +2832,11 @@ window.SUPERVISION_FB = (function () {
                 updatedAtMs: nowMs
             }));
             await parchearUpsertCache('sup_hallazgos', hallazgosCacheArr);
+            hallazgosDocs.forEach(item => {
+                cambiosNotif.push({ supervisor: supNombre, col: 'sup_hallazgos', docId: item.hid, eliminado: false });
+            });
         }
+        await notificarCambiosSupervisor(cambiosNotif);
         return { reporteId, hallazgoIds, alreadyExisted };
     }
 
@@ -2454,11 +2845,16 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const urlLimpia = truncar(url, 500);
         try {
+            const prevCached = await obtenerDocEnCacheLocal('sup_reportes', reporteId);
+            const targetSup = (prevCached && prevCached.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 url: urlLimpia,
                 updatedAt: sdk.serverTimestamp()
             });
             await parchearCamposCache('sup_reportes', reporteId, { url: urlLimpia });
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: false }]);
+            }
         } catch (err) {
             console.warn('No se pudo sincronizar URL del PDF en Firestore:', err);
         }
@@ -2483,9 +2879,14 @@ window.SUPERVISION_FB = (function () {
             });
             if (patches.length > 0) {
                 await batch.commit();
+                const cambiosNotif = [];
                 for (const p of patches) {
+                    const prev = await obtenerDocEnCacheLocal('sup_hallazgos', p.id);
+                    const sup = (prev && prev.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
                     await parchearCamposCache('sup_hallazgos', p.id, { fotoAntesUrl: p.fotoAntesUrl });
+                    if (sup) cambiosNotif.push({ supervisor: sup, col: 'sup_hallazgos', docId: p.id, eliminado: false });
                 }
+                if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
             }
         } catch (err) {
             console.warn('No se pudieron sincronizar URLs de fotos Antes en Firestore:', err);
@@ -2496,6 +2897,8 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_hallazgos/${hallazgoId}`;
         try {
+            const prevCached = await obtenerDocEnCacheLocal('sup_hallazgos', hallazgoId);
+            const targetSup = (prevCached && prevCached.supervisor) || cambios.supervisor || (auth && auth.currentUser ? auth.currentUser.displayName : '');
             const payload = {
                 estado: ['Abierto', 'En Proceso', 'Cerrado'].includes(cambios.estado) ? cambios.estado : 'Abierto',
                 responsable: truncar(cambios.responsable || '', 120),
@@ -2518,6 +2921,9 @@ window.SUPERVISION_FB = (function () {
                 fechaCierre: payload.fechaCierre,
                 horasResolucion: payload.horasResolucion
             });
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_hallazgos', docId: hallazgoId, eliminado: false }]);
+            }
             return payload;
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2528,11 +2934,22 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_hallazgos/${hallazgoId}`;
         try {
+            let targetSup = '';
+            const prevCached = await obtenerDocEnCacheLocal('sup_hallazgos', hallazgoId);
+            if (prevCached && prevCached.supervisor) {
+                targetSup = prevCached.supervisor;
+            } else {
+                const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId)).catch(() => null);
+                if (snapPrev && snapPrev.exists()) targetSup = String(snapPrev.data()?.supervisor || '');
+            }
             await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), {
                 eliminado: true,
                 updatedAt: sdk.serverTimestamp()
             });
             await parchearEliminarCache('sup_hallazgos', [hallazgoId]);
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_hallazgos', docId: hallazgoId, eliminado: true }]);
+            }
             return { id: hallazgoId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2546,6 +2963,14 @@ window.SUPERVISION_FB = (function () {
         const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
         const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         try {
+            let targetSup = '';
+            const prevCached = await obtenerDocEnCacheLocal('sup_reportes', reporteId);
+            if (prevCached && prevCached.supervisor) {
+                targetSup = prevCached.supervisor;
+            } else {
+                const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_reportes', reporteId)).catch(() => null);
+                if (snapPrev && snapPrev.exists()) targetSup = String(snapPrev.data()?.supervisor || '');
+            }
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 eliminado: true,
                 fechaEliminacion: fechaElim,
@@ -2554,6 +2979,9 @@ window.SUPERVISION_FB = (function () {
                 updatedAt: sdk.serverTimestamp()
             });
             await parchearEliminarCache('sup_reportes', [reporteId]);
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: true }]);
+            }
             return { id: reporteId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2593,6 +3021,8 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_reportes/${reporteId}`;
         try {
+            const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_reportes', reporteId)).catch(() => null);
+            const targetSup = snapPrev && snapPrev.exists() ? String(snapPrev.data()?.supervisor || '') : '';
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 eliminado: false,
                 fechaEliminacion: '',
@@ -2601,6 +3031,9 @@ window.SUPERVISION_FB = (function () {
                 updatedAt: sdk.serverTimestamp()
             });
             await marcarDeltaPendiente('sup_reportes');
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: false }]);
+            }
             return { id: reporteId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2629,6 +3062,13 @@ window.SUPERVISION_FB = (function () {
         const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         const actor = truncar(eliminadoPor, 100);
         try {
+            const cambiosNotif = [];
+            for (const rid of ids) {
+                const prev = await obtenerDocEnCacheLocal('sup_reportes', rid);
+                if (prev && prev.supervisor) {
+                    cambiosNotif.push({ supervisor: prev.supervisor, col: 'sup_reportes', docId: rid, eliminado: true });
+                }
+            }
             const CHUNK = 400;
             for (let i = 0; i < ids.length; i += CHUNK) {
                 const batch = sdk.writeBatch(db);
@@ -2644,6 +3084,7 @@ window.SUPERVISION_FB = (function () {
                 await batch.commit();
             }
             await parchearEliminarCache('sup_reportes', ids);
+            if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
             return { count: ids.length };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -2656,6 +3097,15 @@ window.SUPERVISION_FB = (function () {
         if (!ids.length) return { count: 0 };
         const path = 'sup_reportes';
         try {
+            const cambiosNotif = [];
+            if (ids.length <= 50) {
+                const snaps = await Promise.all(ids.map(rid => sdk.getDoc(sdk.doc(db, 'sup_reportes', rid)).catch(() => null)));
+                snaps.forEach((s, idx) => {
+                    if (s && s.exists() && s.data()?.supervisor) {
+                        cambiosNotif.push({ supervisor: s.data().supervisor, col: 'sup_reportes', docId: ids[idx], eliminado: false });
+                    }
+                });
+            }
             const CHUNK = 400;
             for (let i = 0; i < ids.length; i += CHUNK) {
                 const batch = sdk.writeBatch(db);
@@ -2671,6 +3121,7 @@ window.SUPERVISION_FB = (function () {
                 await batch.commit();
             }
             await marcarDeltaPendiente('sup_reportes');
+            if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
             return { count: ids.length };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);

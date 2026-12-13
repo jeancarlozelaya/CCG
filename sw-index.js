@@ -2,7 +2,7 @@
 // Compatible con GitHub Pages (/CCG/) y servidores en raíz (/)
 
 // ⚠️ Cambia esta versión cuando desees forzar limpieza de caché del shell
-const CACHE_NAME_INDEX = 'pibrisa-index-v3.5.0';
+const CACHE_NAME_INDEX = 'pibrisa-index-v3.5.1';
 const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v2';
 const RUNTIME_API_CACHE = 'pibrisa-api-v2';
 
@@ -229,7 +229,22 @@ async function staleWhileRevalidate(request, cacheName) {
     if (cached) {
         return cached;
     }
-    const fresh = await networkPromise;
+    let fresh = await networkPromise;
+    if (fresh && (fresh.ok || fresh.type === 'opaque')) return fresh;
+
+    // Reintento único ante fallos transitorios de red o actualización de Service Worker
+    try {
+        const retryResp = await fetch(request.url, { cache: 'no-cache' });
+        if (retryResp && (retryResp.ok || retryResp.type === 'opaque')) {
+            putAndTrim(cache, request, retryResp.clone(), cacheName);
+            return retryResp;
+        }
+    } catch {}
+
+    // Respaldo tolerante a ?v=... distinto en caché antes de devolver 503
+    const fallbackCached = await caches.match(request, { ignoreSearch: true });
+    if (fallbackCached) return fallbackCached;
+
     if (fresh) return fresh;
     return new Response('Sin conexión', { status: 503, statusText: 'Service Unavailable' });
 }

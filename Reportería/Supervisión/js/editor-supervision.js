@@ -77,7 +77,8 @@
     }
 
     function getTipoPagina(p) {
-        return (p && (p.tipo || p.type)) || 'simple';
+        if (p && (p.id === 'pagina-1' || p.id === 'pagina-final')) return 'fija';
+        return 'multiple';
     }
 
     function showOverlay(subtitle = '') {
@@ -152,7 +153,7 @@
     }
 
     function getPaginasMultiples() {
-        return getPaginasConfigurables().filter(p => getTipoPagina(p) === 'multiple');
+        return getPaginasConfigurables();
     }
 
     function getSubUbicacionesDe(proyecto, ubicacion) {
@@ -838,15 +839,6 @@
                     texto: `La página "${p.titulo}" aún no tiene preguntas.`,
                     btnTexto: 'Agregar preguntas',
                     action: { type: 'goto-preguntas', areaKey: p.areaKey || '' }
-                });
-            }
-            if (getTipoPagina(p) === 'multiple' && !String(p.nombreItem || '').trim()) {
-                const realIdx = (target.pages || []).findIndex(x => x && x.id === p.id);
-                alertas.push({
-                    nivel: 'warn',
-                    texto: `La página múltiple "${p.titulo}" no tiene nombre de elemento (ej. Baño, Pasillo).`,
-                    btnTexto: 'Completar',
-                    action: { type: 'edit-pagina', pageIdx: realIdx >= 0 ? realIdx : idx }
                 });
             }
         });
@@ -1823,12 +1815,9 @@
 
         cont.innerHTML = paginas.map((p, idx) => {
             const isFixed = p.id === 'pagina-1' || p.id === 'pagina-final';
-            const tipo = getTipoPagina(p);
             const tipoBadge = isFixed
                 ? `<span class="tag-chip tag-slate"><i class="fas fa-lock"></i> Fija</span>`
-                : (tipo === 'multiple'
-                    ? `<span class="tag-chip tag-purple"><i class="fas fa-cubes"></i> Múltiple</span>`
-                    : `<span class="tag-chip tag-blue"><i class="fas fa-file-alt"></i> Simple</span>`);
+                : '';
             const qCount = p.areaKey && Array.isArray(configDraft.questions[p.areaKey])
                 ? configDraft.questions[p.areaKey].length
                 : 0;
@@ -1861,7 +1850,7 @@
                             <button type="button" class="btn-icon" data-move-pag-down="${idx}" title="Bajar página" ${canMoveDown ? '' : 'disabled'}>
                                 <i class="fas fa-arrow-down"></i>
                             </button>
-                            <button type="button" class="btn-icon" data-edit-pagina="${idx}" title="Editar nombre o tipo">
+                            <button type="button" class="btn-icon" data-edit-pagina="${idx}" title="Editar página">
                                 <i class="fas fa-pen"></i>
                             </button>
                             <button type="button" class="btn-icon" data-dup-pagina="${idx}" title="Duplicar página">
@@ -1908,27 +1897,23 @@
         }
     }
 
-    function setTipoModalPagina(tipo) {
-        const clean = tipo === 'multiple' ? 'multiple' : 'simple';
+    function setTipoModalPagina() {
         const hid = document.getElementById('pagTipoSelect');
-        if (hid) hid.value = clean;
-        document.getElementById('pagTipoCardSimple')?.classList.toggle('active', clean === 'simple');
-        document.getElementById('pagTipoCardMultiple')?.classList.toggle('active', clean === 'multiple');
+        if (hid) hid.value = 'multiple';
         actualizarPreviewModalPagina();
     }
 
     function actualizarPreviewModalPagina() {
         const titulo = String(document.getElementById('pagTituloInput')?.value || '').trim();
-        const tipo = document.getElementById('pagTipoSelect')?.value || 'simple';
         const nombreItemRaw = String(document.getElementById('pagNombreItemInput')?.value || '').trim();
 
         const nombreItemWrap = document.getElementById('pagNombreItemWrap');
-        if (nombreItemWrap) nombreItemWrap.style.display = tipo === 'multiple' ? 'block' : 'none';
+        if (nombreItemWrap) nombreItemWrap.style.display = 'block';
 
         const prevChip = document.getElementById('pagBotonSupervisorPreview');
         if (prevChip) {
-            const label = nombreItemRaw || (titulo ? titulo.split(/\s+/)[0] : 'Elemento');
-            prevChip.innerHTML = `<i class="fas fa-mobile-screen-button"></i><span>El supervisor verá el botón: <strong>+ Agregar ${escapeHtml(label)}</strong></span>`;
+            const label = nombreItemRaw || titulo || 'Elemento';
+            prevChip.innerHTML = `<i class="fas fa-mobile-screen-button"></i><span>En modo múltiple verá: <strong>Guardar ${escapeHtml(label)}</strong></span>`;
         }
     }
 
@@ -1937,39 +1922,36 @@
         document.getElementById('editPaginaIndex').value = String(index);
         document.getElementById('modalPaginaTitle').textContent = isEdit ? 'Editar página' : 'Nueva página';
 
-        const p = isEdit ? configDraft.pages[index] : { titulo: '', tipo: 'simple', id: '', areaKey: '', nombreItem: '' };
+        const p = isEdit ? configDraft.pages[index] : { titulo: '', tipo: 'multiple', id: '', areaKey: '', nombreItem: '' };
         document.getElementById('pagTituloInput').value = p.titulo || '';
         document.getElementById('pagNombreItemInput').value = p.nombreItem || '';
-        setTipoModalPagina(getTipoPagina(p) === 'multiple' ? 'multiple' : 'simple');
+        setTipoModalPagina();
 
         modalPaginaBs?.show();
     }
 
-    function construirObjetoPagina({ id, titulo, tipo, areaKey, nombreItem, orden }) {
-        const obj = {
+    function construirObjetoPagina({ id, titulo, areaKey, nombreItem, orden }) {
+        const nom = String(nombreItem || '').trim() || String(titulo || 'Elemento').trim();
+        return {
             id,
-            tipo,
+            tipo: 'multiple',
             titulo,
             orden: orden || 2,
             areaKey,
             preguntaToggle: `¿Desea calificar: ${titulo}?`,
+            nombreItem: nom,
+            inputPlaceholder: `Número/Nombre de ${nom}`,
+            previewId: `preview-${areaKey}`,
             icono: 'fa-check-circle',
             fotosRequeridas: true
         };
-        if (tipo === 'multiple') {
-            const nom = nombreItem || titulo.split(/\s+/)[0] || 'Elemento';
-            obj.nombreItem = nom;
-            obj.inputPlaceholder = `Número/Nombre de ${nom}`;
-            obj.previewId = `preview-${areaKey}`;
-        }
-        return obj;
     }
 
     function guardarModalPagina(e) {
         e.preventDefault();
         const editIdx = parseInt(document.getElementById('editPaginaIndex')?.value || '-1', 10);
         const titulo = String(document.getElementById('pagTituloInput')?.value || '').trim();
-        const tipo = document.getElementById('pagTipoSelect')?.value === 'multiple' ? 'multiple' : 'simple';
+        const tipo = 'multiple';
         const nombreItemRaw = String(document.getElementById('pagNombreItemInput')?.value || '').trim();
 
         if (!titulo) return;
@@ -2080,7 +2062,7 @@
         const copia = construirObjetoPagina({
             id: newId,
             titulo: `${orig.titulo} (Copia)`,
-            tipo: getTipoPagina(orig) === 'multiple' ? 'multiple' : 'simple',
+            tipo: 'multiple',
             areaKey: newArea,
             nombreItem: orig.nombreItem || '',
             orden: index + 2
@@ -2435,31 +2417,73 @@
         const selUbi = document.getElementById('sitioPagUbicacionSelect');
         if (!selUbi) return;
         const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
-        selUbi.innerHTML = `<option value="">Todo el proyecto (General)</option>` +
-            ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
-        selUbi.value = (preferUbi && ubis.includes(preferUbi)) ? preferUbi : '';
+        if (!ubis.length) {
+            selUbi.innerHTML = `<option value="">Sin ubicaciones (aplica al proyecto)</option>`;
+            selUbi.value = '';
+            selUbi.disabled = true;
+        } else {
+            selUbi.disabled = false;
+            selUbi.innerHTML = `<option value="">— Selecciona una ubicación —</option>` +
+                ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+            selUbi.value = (preferUbi && ubis.includes(preferUbi)) ? preferUbi : '';
+        }
         actualizarSelectSitioPagSub(preferSub);
     }
 
     function actualizarSelectSitioPagSub(preferSub = '') {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
+        const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
         const ubi = document.getElementById('sitioPagUbicacionSelect')?.value || '';
         const selSub = document.getElementById('sitioPagSubUbicacionSelect');
         if (!selSub) return;
-        const subs = (proy && ubi) ? getSubUbicacionesDe(proy, ubi) : [];
-        selSub.innerHTML = `<option value="">Toda la ubicación</option>` +
-            subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-        selSub.disabled = !ubi || !subs.length;
-        selSub.value = (preferSub && subs.includes(preferSub)) ? preferSub : '';
+
+        if (!ubis.length) {
+            selSub.innerHTML = `<option value="">Sin sub-ubicaciones</option>`;
+            selSub.value = '';
+            selSub.disabled = true;
+            renderChecklistPaginasSitio();
+            return;
+        }
+        if (!ubi) {
+            selSub.innerHTML = `<option value="">— Selecciona una ubicación primero —</option>`;
+            selSub.value = '';
+            selSub.disabled = true;
+            renderChecklistPaginasSitio();
+            return;
+        }
+
+        const subs = getSubUbicacionesDe(proy, ubi);
+        if (!subs.length) {
+            selSub.innerHTML = `<option value="">Sin sub-ubicaciones</option>`;
+            selSub.value = '';
+            selSub.disabled = true;
+        } else {
+            selSub.disabled = false;
+            selSub.innerHTML = `<option value="">— Selecciona una sub-ubicación —</option>` +
+                subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+            selSub.value = (preferSub && subs.includes(preferSub)) ? preferSub : '';
+        }
         renderChecklistPaginasSitio();
     }
 
     function obtenerDestinoSitioPag() {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
-        const ubi = document.getElementById('sitioPagUbicacionSelect')?.value || '';
-        const sub = ubi ? (document.getElementById('sitioPagSubUbicacionSelect')?.value || '') : '';
+        const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
+        const ubi = ubis.length ? (document.getElementById('sitioPagUbicacionSelect')?.value || '') : '';
+        const subs = (proy && ubi) ? getSubUbicacionesDe(proy, ubi) : [];
+        const sub = subs.length ? (document.getElementById('sitioPagSubUbicacionSelect')?.value || '') : '';
+
+        if (!proy) {
+            return { proy: '', ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'proyecto' };
+        }
+        if (ubis.length > 0 && !ubi) {
+            return { proy, ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'ubicacion' };
+        }
+        if (subs.length > 0 && !sub) {
+            return { proy, ubi, sub: '', alcance: 'ubicacion', esDestinoFinal: false, faltante: 'sububicacion' };
+        }
         const alcance = sub ? 'sububicacion' : (ubi ? 'ubicacion' : 'proyecto');
-        return { proy, ubi, sub, alcance };
+        return { proy, ubi, sub, alcance, esDestinoFinal: true, faltante: '' };
     }
 
     function renderChecklistPaginasSitio() {
@@ -2468,14 +2492,37 @@
         const bannerTxt = document.getElementById('sitioPagBannerText');
         const btnQuitar = document.getElementById('btnSitioPagQuitarRegla');
         const lblCount = document.getElementById('lblSitioPagCount');
+        const toolbar = document.getElementById('sitioPagToolbar');
         if (!cont) return;
 
-        const { proy, ubi, sub, alcance } = obtenerDestinoSitioPag();
+        const { proy, ubi, sub, alcance, esDestinoFinal, faltante } = obtenerDestinoSitioPag();
         if (!proy) {
-            cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-building"></i>Crea o selecciona un proyecto primero.</div>`;
+            if (toolbar) toolbar.style.display = 'none';
             if (btnQuitar) btnQuitar.style.display = 'none';
+            if (banner) banner.classList.remove('is-custom', 'is-inherited');
+            if (bannerTxt) bannerTxt.textContent = 'Crea o selecciona un proyecto primero.';
+            cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-building"></i>Crea o selecciona un proyecto primero.</div>`;
             return;
         }
+
+        if (!esDestinoFinal) {
+            if (toolbar) toolbar.style.display = 'none';
+            if (btnQuitar) btnQuitar.style.display = 'none';
+            if (banner) {
+                banner.classList.remove('is-custom');
+                banner.classList.add('is-inherited');
+            }
+            if (faltante === 'ubicacion') {
+                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)}</strong> tiene ubicaciones configuradas. Selecciona una <strong>Ubicación</strong> arriba para elegir sus páginas.`;
+                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-map-marker-alt"></i>Selecciona una ubicación de <strong>${escapeHtml(proy)}</strong> para ver y elegir sus páginas.</div>`;
+            } else {
+                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)} · ${escapeHtml(ubi)}</strong> tiene sub-ubicaciones configuradas. Selecciona una <strong>Sub-Ubicación</strong> arriba para elegir sus páginas.`;
+                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-sitemap"></i>Selecciona una sub-ubicación de <strong>${escapeHtml(ubi)}</strong> para ver y elegir sus páginas.</div>`;
+            }
+            return;
+        }
+
+        if (toolbar) toolbar.style.display = 'flex';
 
         const pags = getPaginasConfigurables();
         const reglas = getReglasFiltroProyecto(proy);
@@ -2493,20 +2540,16 @@
             activasSet = new Set(heredadas);
         }
 
-        const destinoLabel = sub ? `${proy} · ${ubi} · ${sub}` : (ubi ? `${proy} · ${ubi}` : `${proy} (General)`);
+        const destinoLabel = sub ? `${proy} · ${ubi} · ${sub}` : (ubi ? `${proy} · ${ubi}` : proy);
         if (banner) {
             banner.classList.remove('is-custom', 'is-inherited');
             banner.classList.add(esPersonalizado ? 'is-custom' : 'is-inherited');
         }
         if (bannerTxt) {
             if (esPersonalizado) {
-                bannerTxt.innerHTML = `<strong>Personalizado:</strong> ${escapeHtml(destinoLabel)} muestra únicamente las ${activasSet.size} páginas marcadas abajo.`;
+                bannerTxt.innerHTML = `<strong>Configuración activa:</strong> ${escapeHtml(destinoLabel)} muestra únicamente las ${activasSet.size} páginas marcadas abajo.`;
             } else {
-                const sim = resolverReglaFiltroSimulador(proy, ubi, sub);
-                let origen = 'todas las páginas del catálogo';
-                if (sim.tipo === 'ubicacion') origen = `la regla de la ubicación ${escapeHtml(ubi)}`;
-                else if (sim.tipo === 'proyecto') origen = `la regla general de ${escapeHtml(proy)}`;
-                bannerTxt.innerHTML = `<strong>Heredando:</strong> ${escapeHtml(destinoLabel)} usa ${origen}. Marca o desmarca cualquier página para personalizar solo este destino.`;
+                bannerTxt.innerHTML = `<strong>${escapeHtml(destinoLabel)}:</strong> marca o desmarca las páginas que deseas evaluar en este destino.`;
             }
         }
         if (btnQuitar) {
@@ -2519,7 +2562,6 @@
         const q = String(document.getElementById('buscarPaginaSitioInput')?.value || '').trim().toLowerCase();
         cont.innerHTML = pags.map(p => {
             const checked = activasSet.has(p.id);
-            const tipo = getTipoPagina(p) === 'multiple' ? 'Múltiple' : 'Simple';
             const qCount = p.areaKey && Array.isArray(configDraft.questions?.[p.areaKey]) ? configDraft.questions[p.areaKey].length : 0;
             const visible = !q || String(p.titulo || '').toLowerCase().includes(q);
             return `
@@ -2527,7 +2569,7 @@
                     <input type="checkbox" class="chk-sitio-pag-inline" value="${escapeHtml(p.id)}" ${checked ? 'checked' : ''}>
                     <div class="sitio-pag-card-body">
                         <div class="sitio-pag-card-title">${escapeHtml(p.titulo)}</div>
-                        <div class="sitio-pag-card-meta">${tipo} · ${qCount} pregunta${qCount === 1 ? '' : 's'}</div>
+                        <div class="sitio-pag-card-meta">${qCount} pregunta${qCount === 1 ? '' : 's'}</div>
                     </div>
                 </label>
             `;
@@ -2535,8 +2577,8 @@
     }
 
     function guardarPaginasSitioInline(marcadas) {
-        const { proy, ubi, sub, alcance } = obtenerDestinoSitioPag();
-        if (!proy) return;
+        const { proy, ubi, sub, alcance, esDestinoFinal } = obtenerDestinoSitioPag();
+        if (!proy || !esDestinoFinal) return;
 
         const cleanIds = Array.isArray(marcadas) ? marcadas.filter(Boolean) : [];
         if (!cleanIds.length) {
@@ -2594,8 +2636,8 @@
     }
 
     function quitarReglaSitioActual() {
-        const { proy, ubi, sub, alcance } = obtenerDestinoSitioPag();
-        if (!proy) return;
+        const { proy, ubi, sub, alcance, esDestinoFinal } = obtenerDestinoSitioPag();
+        if (!proy || !esDestinoFinal) return;
         const exactIdx = buscarReglaExactaFiltro(proy, alcance, ubi, sub);
         if (exactIdx < 0) return;
 
@@ -2614,7 +2656,7 @@
         renderChecklistPaginasSitio();
         renderListaFiltrosProyecto();
         renderProyectos();
-        toast('info', 'Regla quitada. Este sitio ahora hereda la configuración general.');
+        toast('info', 'Regla restablecida para este destino.');
     }
 
     function abrirDestinoEnPaginasPorSitio(proy, ubi = '', sub = '') {
@@ -2711,9 +2753,6 @@
                         </div>
                     </div>
                     <div class="item-actions">
-                        <button type="button" class="btn-icon" data-sim-filtro="${idx}" title="Ver en Vista Previa">
-                            <i class="fas fa-eye"></i>
-                        </button>
                         <button type="button" class="btn-icon danger" data-del-filtro="${idx}" title="Eliminar regla">
                             <i class="fas fa-trash"></i>
                         </button>
@@ -3053,7 +3092,7 @@
         if (prevProy && configDraft.proyectos[prevProy]) selProy.value = prevProy;
         else if (selectedProject && configDraft.proyectos[selectedProject]) selProy.value = selectedProject;
 
-        selPag.innerHTML = `<option value="">-- Página múltiple --</option>` +
+        selPag.innerHTML = `<option value="">-- Página / Área --</option>` +
             pagsMult.map(p => `<option value="${escapeHtml(p.areaKey)}">${escapeHtml(p.titulo)}</option>`).join('');
         if (prevPag && pagsMult.some(p => p.areaKey === prevPag)) selPag.value = prevPag;
         else if (pagsMult.length) selPag.value = pagsMult[0].areaKey;
@@ -3074,9 +3113,16 @@
 
         const prevUbi = preferUbi || selUbi.value;
         const ubis = (proy && configDraft.proyectos[proy]) ? configDraft.proyectos[proy] : [];
-        selUbi.innerHTML = `<option value="">-- Ubicación --</option>` +
-            ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
-        if (prevUbi && ubis.includes(prevUbi)) selUbi.value = prevUbi;
+        if (proy && !ubis.length) {
+            selUbi.innerHTML = `<option value="__GENERAL__">General (proyecto sin ubicaciones)</option>`;
+            selUbi.value = '__GENERAL__';
+            selUbi.disabled = true;
+        } else {
+            selUbi.disabled = !proy;
+            selUbi.innerHTML = `<option value="">-- Ubicación --</option>` +
+                ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+            if (prevUbi && ubis.includes(prevUbi)) selUbi.value = prevUbi;
+        }
 
         actualizarSelectListaSub(preferSub);
     }
@@ -3088,9 +3134,10 @@
         if (!selSub) return;
 
         const prevSub = preferSub !== '' ? preferSub : selSub.value;
-        const subs = (proy && ubi) ? getSubUbicacionesDe(proy, ubi) : [];
+        const subs = (proy && ubi && ubi !== '__GENERAL__') ? getSubUbicacionesDe(proy, ubi) : [];
         selSub.innerHTML = `<option value="">(Toda la ubicación)</option>` +
             subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+        selSub.disabled = !subs.length;
         if (prevSub && subs.includes(prevSub)) selSub.value = prevSub;
 
         cargarReglaListaSeleccionada();
@@ -3100,6 +3147,7 @@
         const ubi = document.getElementById('listaUbicacionSelect')?.value || '';
         const sub = document.getElementById('listaSubUbicacionSelect')?.value || '';
         if (!ubi) return '';
+        if (ubi === '__GENERAL__') return '__GENERAL__';
         return sub ? `${ubi}||${sub}` : ubi;
     }
 
@@ -3270,9 +3318,11 @@
 
         cont.innerHTML = rows.map(r => {
             const isOpen = r.val && !Array.isArray(r.val) && r.val.tipo === 'abierto';
-            const destLabel = r.dest.includes('||')
-                ? r.dest.split('||').map(escapeHtml).join(' <i class="fas fa-angle-right mx-1 text-muted"></i> ')
-                : escapeHtml(r.dest);
+            const destLabel = r.dest === '__GENERAL__'
+                ? 'General'
+                : (r.dest.includes('||')
+                    ? r.dest.split('||').map(escapeHtml).join(' <i class="fas fa-angle-right mx-1 text-muted"></i> ')
+                    : escapeHtml(r.dest));
             const pagTitle = titleByArea.get(r.area) || r.area;
             const badge = isOpen
                 ? `<span class="tag-chip tag-green"><i class="fas fa-keyboard"></i> Campo abierto</span>`
@@ -4061,11 +4111,10 @@
         renderFiltrosTab();
         renderListasTab();
         renderGeocercasTab();
-        renderSimuladorTab();
     }
 
     function cambiarTab(tabName) {
-        const aliasMap = { sububicaciones: 'proyectos', preguntas: 'paginas' };
+        const aliasMap = { sububicaciones: 'proyectos', preguntas: 'paginas', simulador: 'filtros' };
         const target = aliasMap[tabName] || tabName;
         document.querySelectorAll('.editor-tab-btn').forEach(btn => {
             btn.classList.toggle('active', btn.getAttribute('data-tab') === target);
@@ -4073,7 +4122,6 @@
         document.querySelectorAll('.editor-tab-pane').forEach(pane => {
             pane.classList.toggle('active', pane.id === `tab-${target}`);
         });
-        if (target === 'simulador') renderSimuladorTab();
         if (target === 'filtros') renderChecklistPaginasSitio();
         if (target === 'geocercas') {
             renderGeocercasTab();
@@ -4289,28 +4337,6 @@
         // Clonar filtros y listas entre proyectos
         document.getElementById('btnClonarFiltrosProyecto')?.addEventListener('click', clonarFiltrosYListasProyecto);
 
-        // Simulador de filtros
-        document.getElementById('simProyectoSelect')?.addEventListener('change', actualizarSimuladorUbicaciones);
-        document.getElementById('simUbicacionSelect')?.addEventListener('change', actualizarSimuladorSubUbicaciones);
-        document.getElementById('simSubUbicacionSelect')?.addEventListener('change', renderResultadoSimulador);
-        document.getElementById('tab-simulador')?.addEventListener('click', (e) => {
-            const btnArea = e.target.closest('[data-sim-goto-area]');
-            if (btnArea) {
-                selectedAreaKey = btnArea.getAttribute('data-sim-goto-area');
-                cambiarTab('preguntas');
-                renderPreguntasTab();
-                return;
-            }
-            const btnFilt = e.target.closest('[data-sim-goto-filtros]');
-            if (btnFilt) {
-                const proy = btnFilt.getAttribute('data-sim-goto-filtros');
-                cambiarTab('filtros');
-                const sel = document.getElementById('filtroProyectoSelect');
-                if (sel && proy) sel.value = proy;
-                renderListaFiltrosProyecto();
-            }
-        });
-
         // Tabs
         document.querySelectorAll('.editor-tab-btn').forEach(btn => {
             btn.addEventListener('click', () => cambiarTab(btn.getAttribute('data-tab')));
@@ -4519,23 +4545,6 @@
             toast('info', 'Desmarcadas. Ahora marca las páginas que deseas para este sitio.');
         });
         document.getElementById('btnSitioPagQuitarRegla')?.addEventListener('click', quitarReglaSitioActual);
-        document.getElementById('btnSitioPagProbar')?.addEventListener('click', () => {
-            const { proy, ubi, sub } = obtenerDestinoSitioPag();
-            cambiarTab('simulador');
-            const selP = document.getElementById('simProyectoSelect');
-            if (selP && proy) selP.value = proy;
-            actualizarSimuladorUbicaciones();
-            if (ubi) {
-                const selU = document.getElementById('simUbicacionSelect');
-                if (selU) selU.value = ubi;
-                actualizarSimuladorSubUbicaciones();
-            }
-            if (sub) {
-                const selS = document.getElementById('simSubUbicacionSelect');
-                if (selS) selS.value = sub;
-                renderResultadoSimulador();
-            }
-        });
 
         document.getElementById('filtroUbicacionFilterSelect')?.addEventListener('change', renderListaFiltrosProyecto);
         document.getElementById('btnNuevoFiltro')?.addEventListener('click', () => {
@@ -4576,28 +4585,6 @@
         document.getElementById('formModalFiltro')?.addEventListener('submit', guardarModalFiltro);
 
         document.getElementById('listaFiltrosProyecto')?.addEventListener('click', (e) => {
-            const btnSim = e.target.closest('[data-sim-filtro]');
-            if (btnSim) {
-                e.stopPropagation();
-                const proy = document.getElementById('filtroProyectoSelect')?.value || '';
-                const idx = parseInt(btnSim.getAttribute('data-sim-filtro'), 10);
-                const regla = getReglasFiltroProyecto(proy)[idx];
-                cambiarTab('simulador');
-                const selP = document.getElementById('simProyectoSelect');
-                if (selP && proy) selP.value = proy;
-                actualizarSimuladorUbicaciones();
-                if (regla && Array.isArray(regla.ubicaciones) && regla.ubicaciones[0]) {
-                    const selU = document.getElementById('simUbicacionSelect');
-                    if (selU) selU.value = regla.ubicaciones[0];
-                    actualizarSimuladorSubUbicaciones();
-                }
-                if (regla && Array.isArray(regla.subUbicaciones) && regla.subUbicaciones[0]) {
-                    const selS = document.getElementById('simSubUbicacionSelect');
-                    if (selS) selS.value = regla.subUbicaciones[0];
-                    renderResultadoSimulador();
-                }
-                return;
-            }
             const btnDel = e.target.closest('[data-del-filtro]');
             if (btnDel) { e.stopPropagation(); eliminarFiltro(parseInt(btnDel.getAttribute('data-del-filtro'), 10)); return; }
             const rowRule = e.target.closest('[data-select-filtro-inline]');

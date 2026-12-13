@@ -499,7 +499,6 @@
         if (!safeUrl) return;
         document.getElementById('cliImgTitle').textContent = titulo || 'Evidencia fotográfica';
         document.getElementById('cliImgSub').textContent = sub || '';
-        document.getElementById('cliImgOpenExt').href = safeUrl;
         document.getElementById('cliImgPreview').src = convertirUrlDriveImagen(safeUrl, 1200);
         document.getElementById('cliImgBackdrop').classList.add('open');
         document.getElementById('cliImgModal').classList.add('open');

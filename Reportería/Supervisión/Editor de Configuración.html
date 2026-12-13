@@ -26,13 +26,13 @@
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-    <link rel="stylesheet" href="css/editor-supervision.css?v=3.5.0">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.0">
+    <link rel="stylesheet" href="css/editor-supervision.css?v=3.5.1">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.1">
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.5.0"></script>
-    <script src="js/supervision-firebase.js?v=3.5.0"></script>
-    <script src="js/supervision-auth.js?v=3.5.0"></script>
+    <script src="js/supervision-catalogos.js?v=3.5.1"></script>
+    <script src="js/supervision-firebase.js?v=3.5.1"></script>
+    <script src="js/supervision-auth.js?v=3.5.1"></script>
 </head>
 <body>
     <!-- Overlay de carga -->
@@ -129,7 +129,7 @@
             <!-- Escudo Verificador anti-errores -->
             <div class="health-bar" id="editorHealthBar" style="display:none;"></div>
 
-            <!-- Navegación principal (6 pestañas ordenadas) + búsqueda rápida -->
+            <!-- Navegación principal (5 pestañas ordenadas) -->
             <div class="editor-nav-row">
                 <div class="editor-tabs-wrap">
                     <div class="editor-tabs" role="tablist">
@@ -151,17 +151,7 @@
                         <button type="button" class="editor-tab-btn" data-tab="geocercas">
                             <i class="fas fa-location-crosshairs"></i>Geocercas GPS
                         </button>
-                        <button type="button" class="editor-tab-btn" data-tab="simulador">
-                            <i class="fas fa-eye"></i>Vista Previa
-                        </button>
                     </div>
-                </div>
-                <div class="global-search-wrap editor-nav-search">
-                    <div class="global-search-input-box">
-                        <i class="fas fa-search"></i>
-                        <input type="search" id="globalEditorSearch" class="form-control form-control-sm" placeholder="Buscar sitio, página o pregunta..." autocomplete="off">
-                    </div>
-                    <div class="global-search-results" id="globalSearchResults" style="display:none;"></div>
                 </div>
             </div>
             <!-- Contadores ocultos de compatibilidad para estadísticas internas -->
@@ -264,9 +254,6 @@
                                 <button type="button" class="btn btn-outline-primary btn-sm" id="btnClonarFiltrosProyecto" title="Copiar configuración de este proyecto a otro">
                                     <i class="fas fa-copy me-1"></i>Copiar a otro proyecto
                                 </button>
-                                <button type="button" class="btn btn-outline-secondary btn-sm" id="btnSitioPagProbar" title="Ver resultado en Vista Previa">
-                                    <i class="fas fa-eye me-1"></i>Probar
-                                </button>
                             </div>
                         </div>
 
@@ -288,14 +275,14 @@
                         <div class="sitio-pag-banner mb-3" id="sitioPagBanner">
                             <div class="sitio-pag-banner-info">
                                 <i class="fas fa-circle-info"></i>
-                                <span id="sitioPagBannerText">Selecciona un proyecto para elegir sus páginas.</span>
+                                <span id="sitioPagBannerText">Selecciona el destino final para elegir sus páginas.</span>
                             </div>
                             <button type="button" class="btn btn-sm btn-outline-danger flex-shrink-0" id="btnSitioPagQuitarRegla" style="display:none;">
-                                <i class="fas fa-rotate-left me-1"></i>Usar herencia
+                                <i class="fas fa-rotate-left me-1"></i>Restablecer
                             </button>
                         </div>
 
-                        <div class="sitio-pag-toolbar mb-2">
+                        <div class="sitio-pag-toolbar mb-2" id="sitioPagToolbar">
                             <div class="sitio-pag-search">
                                 <input type="search" class="form-control form-control-sm" id="buscarPaginaSitioInput" placeholder="Buscar página por nombre...">
                             </div>
@@ -398,7 +385,7 @@
                             <h2 class="editor-card-title"><i class="fas fa-list-ul"></i>Configurar Lista o Modo Abierto</h2>
                         </div>
                         <p class="helper-text">
-                            Para páginas de tipo <strong>Múltiple</strong> (ej. Baños, Elevadores, Pasillos), define si el supervisor elige de una lista fija o escribe un nombre libre por cada elemento.
+                            Todas las páginas pueden configurarse aquí con <strong>Lista fija</strong> o <strong>Campo abierto</strong> para un sitio específico. Si una página no tiene regla aquí, el supervisor la evaluará de forma estándar (una sola vez).
                         </p>
                         <div class="row g-2 mb-2">
                             <div class="col-sm-6">
@@ -416,7 +403,7 @@
                                 <select class="form-select form-select-sm" id="listaSubUbicacionSelect"></select>
                             </div>
                             <div class="col-sm-6">
-                                <label class="form-label small fw-bold" for="listaPaginaSelect">Página múltiple</label>
+                                <label class="form-label small fw-bold" for="listaPaginaSelect">Página / Área</label>
                                 <select class="form-select form-select-sm" id="listaPaginaSelect"></select>
                             </div>
                         </div>
@@ -581,37 +568,6 @@
                 </div>
             </div>
 
-            <!-- ==================== TAB 6: VISTA PREVIA (SIMULADOR) ==================== -->
-            <div class="editor-tab-pane" id="tab-simulador">
-                <div class="editor-card">
-                    <div class="editor-card-head">
-                        <div>
-                            <h2 class="editor-card-title"><i class="fas fa-eye"></i>Vista Previa del Formulario</h2>
-                            <div class="small text-muted mt-1">
-                                Elige un destino para comprobar qué páginas, listas y preguntas verá el supervisor (incluye cambios sin publicar).
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="row g-2 mb-3">
-                        <div class="col-md-4">
-                            <label class="form-label small fw-bold" for="simProyectoSelect">Proyecto</label>
-                            <select class="form-select form-select-sm" id="simProyectoSelect"></select>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label small fw-bold" for="simUbicacionSelect">Ubicación</label>
-                            <select class="form-select form-select-sm" id="simUbicacionSelect"></select>
-                        </div>
-                        <div class="col-md-4" id="simSubUbiWrap">
-                            <label class="form-label small fw-bold" for="simSubUbicacionSelect">Sub-Ubicación</label>
-                            <select class="form-select form-select-sm" id="simSubUbicacionSelect"></select>
-                        </div>
-                    </div>
-
-                    <div id="simReglaBanner" class="sim-rule-banner mb-3"></div>
-                    <div id="simPreviewLista" class="sim-pages-grid"></div>
-                </div>
-            </div>
         </section>
     </main>
 
@@ -626,7 +582,7 @@
                 <form id="formModalPagina">
                     <div class="modal-body">
                         <input type="hidden" id="editPaginaIndex" value="-1">
-                        <input type="hidden" id="pagTipoSelect" value="simple">
+                        <input type="hidden" id="pagTipoSelect" value="multiple">
 
                         <div class="mb-3">
                             <label class="form-label fw-bold small" for="pagTituloInput">Nombre del área o página</label>
@@ -634,26 +590,13 @@
                             <div class="form-text">Es el título exacto que verá el supervisor en su celular.</div>
                         </div>
 
-                        <div class="mb-3">
-                            <label class="form-label fw-bold small d-block mb-2">¿Cómo evaluará el supervisor esta área?</label>
-                            <div class="mode-switch-cards mb-0">
-                                <div class="mode-card active" id="pagTipoCardSimple" data-pag-tipo="simple">
-                                    <div class="mode-card-title"><i class="fas fa-file-alt text-primary"></i>Área única (Simple)</div>
-                                    <div class="mode-card-desc">Se califica una sola vez por visita. Ej: <em>Recepción</em>, <em>Comedor</em>, <em>Bodega</em>.</div>
-                                </div>
-                                <div class="mode-card" id="pagTipoCardMultiple" data-pag-tipo="multiple">
-                                    <div class="mode-card-title"><i class="fas fa-cubes text-purple"></i>Varios elementos (Múltiple)</div>
-                                    <div class="mode-card-desc">Permite evaluar varios del mismo tipo. Ej: <em>Baño 1, Baño 2</em> o <em>Elevador A, B</em>.</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="mb-2" id="pagNombreItemWrap" style="display:none;">
-                            <label class="form-label fw-bold small" for="pagNombreItemInput">¿Cómo se llama cada elemento? (en singular)</label>
+                        <div class="mb-2" id="pagNombreItemWrap">
+                            <label class="form-label fw-bold small" for="pagNombreItemInput">Nombre del elemento en singular (opcional)</label>
                             <input type="text" class="form-control" id="pagNombreItemInput" placeholder="Ej. Baño, Elevador, Pasillo, Oficina" maxlength="80">
+                            <div class="form-text">Se usa cuando actives una <strong>Lista fija</strong> o <strong>Campo abierto</strong> para esta página en la pestaña Listas Múltiples.</div>
                             <div class="supervisor-preview-chip mt-2" id="pagBotonSupervisorPreview">
                                 <i class="fas fa-mobile-screen-button"></i>
-                                <span>El supervisor verá el botón: <strong>+ Agregar Elemento</strong></span>
+                                <span>En modo múltiple verá: <strong>Guardar Elemento</strong></span>
                             </div>
                         </div>
                     </div>
@@ -835,6 +778,6 @@
     </div>
 
     <!-- Script principal del Editor -->
-    <script src="js/editor-supervision.js?v=3.5.0" defer></script>
+    <script src="js/editor-supervision.js?v=3.5.1" defer></script>
 </body>
 </html>

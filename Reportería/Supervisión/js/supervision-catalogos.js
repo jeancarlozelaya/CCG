@@ -23,10 +23,12 @@ window.SUPERVISION_CATALOGOS = (function () {
     const DEFAULT_PAGES_CONFIG = [
         { id: 'pagina-1', tipo: 'fija', titulo: 'Ubicación', orden: 1 },
         {
-            id: 'pagina-lobbys-atencion-al-publico', tipo: 'simple',
+            id: 'pagina-lobbys-atencion-al-publico', tipo: 'multiple',
             titulo: 'Lobbys / Atención al Público', orden: 2,
             areaKey: 'lobbys_atencion_al_publico',
             preguntaToggle: '¿Desea calificar: Lobbys / Atención al Público?',
+            nombreItem: 'Lobby', inputPlaceholder: 'Número/Nombre de Lobby',
+            previewId: 'preview-lobbys_atencion_al_publico',
             icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
@@ -48,38 +50,46 @@ window.SUPERVISION_CATALOGOS = (function () {
             previewId: 'preview-sala_de_juntas', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-pasillos', tipo: 'simple', titulo: 'Pasillos', orden: 6,
+            id: 'pagina-pasillos', tipo: 'multiple', titulo: 'Pasillos', orden: 6,
             areaKey: 'pasillos', preguntaToggle: '¿Desea calificar: Pasillos?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Pasillo', inputPlaceholder: 'Número/Nombre de Pasillo',
+            previewId: 'preview-pasillos', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-espacios', tipo: 'simple', titulo: 'Espacios Abiertos', orden: 7,
+            id: 'pagina-espacios', tipo: 'multiple', titulo: 'Espacios Abiertos', orden: 7,
             areaKey: 'espacios', preguntaToggle: '¿Desea calificar: Espacios Abiertos?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Espacio Abierto', inputPlaceholder: 'Número/Nombre de Espacio Abierto',
+            previewId: 'preview-espacios', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-sala-de-ventas', tipo: 'simple', titulo: 'Sala de Ventas', orden: 8,
+            id: 'pagina-sala-de-ventas', tipo: 'multiple', titulo: 'Sala de Ventas', orden: 8,
             areaKey: 'sala_de_ventas', preguntaToggle: '¿Desea calificar: Sala de Ventas?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Sala de Ventas', inputPlaceholder: 'Número/Nombre de Sala de Ventas',
+            previewId: 'preview-sala_de_ventas', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-area-de-caja-atencion-al-cliente', tipo: 'simple',
+            id: 'pagina-area-de-caja-atencion-al-cliente', tipo: 'multiple',
             titulo: 'Caja / Atención al Cliente', orden: 9,
             areaKey: 'area_de_caja_atencion_al_cliente',
             preguntaToggle: '¿Desea calificar: Caja / Atención al Cliente?',
+            nombreItem: 'Área de Caja', inputPlaceholder: 'Número/Nombre de Área de Caja',
+            previewId: 'preview-area_de_caja_atencion_al_cliente',
             icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-centro-comercial', tipo: 'simple',
+            id: 'pagina-centro-comercial', tipo: 'multiple',
             titulo: 'Centro Comercial / Áreas Comunes', orden: 10,
             areaKey: 'centro_comercial',
             preguntaToggle: '¿Desea calificar: Centro Comercial / Áreas Comunes?',
+            nombreItem: 'Área Común', inputPlaceholder: 'Número/Nombre de Área Común',
+            previewId: 'preview-centro_comercial',
             icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-comedor', tipo: 'simple', titulo: 'Comedor', orden: 11,
+            id: 'pagina-comedor', tipo: 'multiple', titulo: 'Comedor', orden: 11,
             areaKey: 'comedor', preguntaToggle: '¿Desea calificar: Comedor?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Comedor', inputPlaceholder: 'Número/Nombre de Comedor',
+            previewId: 'preview-comedor', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
             id: 'pagina-elevadores', tipo: 'multiple', titulo: 'Elevadores', orden: 12,
@@ -88,9 +98,10 @@ window.SUPERVISION_CATALOGOS = (function () {
             previewId: 'preview-elevadores', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-cuarto-de-aseo', tipo: 'simple', titulo: 'Cuarto de Aseo', orden: 13,
+            id: 'pagina-cuarto-de-aseo', tipo: 'multiple', titulo: 'Cuarto de Aseo', orden: 13,
             areaKey: 'cuarto_de_aseo', preguntaToggle: '¿Desea calificar: Cuarto de Aseo?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Cuarto de Aseo', inputPlaceholder: 'Número/Nombre de Cuarto de Aseo',
+            previewId: 'preview-cuarto_de_aseo', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
             id: 'pagina-secciones-de-parqueos', tipo: 'multiple',
@@ -119,14 +130,16 @@ window.SUPERVISION_CATALOGOS = (function () {
             icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-alrededores', tipo: 'simple', titulo: 'Alrededores', orden: 17,
+            id: 'pagina-alrededores', tipo: 'multiple', titulo: 'Alrededores', orden: 17,
             areaKey: 'alrededores', preguntaToggle: '¿Desea calificar: Alrededores?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Área Exterior', inputPlaceholder: 'Número/Nombre de Área Exterior',
+            previewId: 'preview-alrededores', icono: 'fa-check-circle', fotosRequeridas: true
         },
         {
-            id: 'pagina-buenaspracticas', tipo: 'simple', titulo: 'Buenas Prácticas', orden: 18,
+            id: 'pagina-buenaspracticas', tipo: 'multiple', titulo: 'Buenas Prácticas', orden: 18,
             areaKey: 'buenaspracticas', preguntaToggle: '¿Desea calificar: Buenas Prácticas?',
-            icono: 'fa-check-circle', fotosRequeridas: true
+            nombreItem: 'Sección', inputPlaceholder: 'Número/Nombre de Sección',
+            previewId: 'preview-buenaspracticas', icono: 'fa-check-circle', fotosRequeridas: true
         },
         { id: 'pagina-final', tipo: 'fija', titulo: 'Comentarios Finales', orden: 19 }
     ];
@@ -465,6 +478,28 @@ window.SUPERVISION_CATALOGOS = (function () {
         return JSON.parse(JSON.stringify(obj));
     }
 
+    function normalizarPaginaMultiple(p) {
+        if (!p || typeof p !== 'object') return p;
+        if (p.id === 'pagina-1' || p.id === 'pagina-final') {
+            p.tipo = 'fija';
+            return p;
+        }
+        p.tipo = 'multiple';
+        if (p.type !== undefined) delete p.type;
+        const defaultRef = DEFAULT_PAGES_CONFIG.find(d => d.id === p.id || (p.areaKey && d.areaKey === p.areaKey));
+        const nombreFallback = (defaultRef && defaultRef.nombreItem) || String(p.titulo || 'Elemento').trim();
+        if (!String(p.nombreItem || '').trim()) {
+            p.nombreItem = nombreFallback;
+        }
+        if (!String(p.inputPlaceholder || '').trim()) {
+            p.inputPlaceholder = `Número/Nombre de ${p.nombreItem}`;
+        }
+        if (p.areaKey && !String(p.previewId || '').trim()) {
+            p.previewId = `preview-${p.areaKey}`;
+        }
+        return p;
+    }
+
     function asegurarPaginasFijas(lista) {
         const arr = Array.isArray(lista) ? clonar(lista) : [];
         let p1 = arr.findIndex(p => p && p.id === 'pagina-1');
@@ -487,7 +522,10 @@ window.SUPERVISION_CATALOGOS = (function () {
         } else {
             arr[arr.length - 1].tipo = 'fija';
         }
-        arr.forEach((p, idx) => { p.orden = idx + 1; });
+        arr.forEach((p, idx) => {
+            normalizarPaginaMultiple(p);
+            p.orden = idx + 1;
+        });
         return arr;
     }
 

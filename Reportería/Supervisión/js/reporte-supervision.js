@@ -109,8 +109,6 @@ function iniciarMonitorGpsSilencioso() {
                 gpsUltimaPosicionValida = lectura;
                 gpsUltimaLecturaMs = Date.now();
                 gpsEstadoVivo = 'ok';
-                if (!gpsInicioSesion) gpsInicioSesion = lectura;
-                gpsFinSesion = lectura;
             },
             (err) => {
                 gpsEstadoVivo = (err && err.code === 1) ? 'denied' : 'off';
@@ -191,12 +189,33 @@ async function asegurarGpsObligatorio(momento = 'inicio') {
 
     iniciarMonitorGpsSilencioso();
 
-    // Si el monitor silencioso ya tiene una lectura reciente y activa, avanzar al instante sin mostrar ningún aviso
-    const maxEdadMs = momento === 'envio' ? 12000 : 25000;
-    if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= maxEdadMs) {
-        if (!gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
-        gpsFinSesion = gpsUltimaPosicionValida;
-        return gpsUltimaPosicionValida;
+    // En el momento de envío (clic en Enviar supervisión), siempre intentar lectura fresca del GPS
+    // para congelar el punto exacto donde se finalizó (antes de guardar/encolar offline).
+    if (momento === 'envio') {
+        try {
+            const posFresca = await obtenerPosicionGpsActual(true);
+            gpsUltimaPosicionValida = posFresca;
+            gpsUltimaLecturaMs = Date.now();
+            gpsEstadoVivo = 'ok';
+            if (!gpsInicioSesion) gpsInicioSesion = posFresca;
+            gpsFinSesion = posFresca;
+            iniciarMonitorGpsSilencioso();
+            return posFresca;
+        } catch (errEnvio) {
+            if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 30000) {
+                if (!gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
+                gpsFinSesion = gpsUltimaPosicionValida;
+                return gpsUltimaPosicionValida;
+            }
+            // Continuar al flujo interactivo para pedir encender ubicación
+        }
+    } else {
+        // En inicio/avance, si el monitor silencioso ya tiene una lectura reciente, avanzar al instante
+        const maxEdadMs = 25000;
+        if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= maxEdadMs) {
+            if (momento === 'inicio' && !gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
+            return gpsUltimaPosicionValida;
+        }
     }
 
     // Verificación silenciosa en segundo plano (sin pantallas ni avisos de "verificando")
@@ -206,8 +225,8 @@ async function asegurarGpsObligatorio(momento = 'inicio') {
             gpsUltimaPosicionValida = pos;
             gpsUltimaLecturaMs = Date.now();
             gpsEstadoVivo = 'ok';
-            if (!gpsInicioSesion) gpsInicioSesion = pos;
-            gpsFinSesion = pos;
+            if ((momento === 'inicio' || momento === 'envio') && !gpsInicioSesion) gpsInicioSesion = pos;
+            if (momento === 'envio') gpsFinSesion = pos;
             iniciarMonitorGpsSilencioso();
             return pos;
         } catch (err) {
@@ -2207,7 +2226,25 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     $selectSupervisor.on('change', validarPagina1);
     $fechaInput.on('change', validarPagina1);
-    $selectProyecto.on('change', function() { actualizarUbicaciones(); actualizarSubUbicaciones(); validarPagina1(); });
+    $selectProyecto.on('change', function() {
+        actualizarUbicaciones();
+        actualizarSubUbicaciones();
+        validarPagina1();
+        if (String($(this).val() || '').trim() && !gpsInicioSesion && gpsObligatorioPolitica) {
+            if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 30000) {
+                gpsInicioSesion = gpsUltimaPosicionValida;
+            } else {
+                obtenerPosicionGpsActual(true).then((pos) => {
+                    if (pos && !gpsInicioSesion) {
+                        gpsInicioSesion = pos;
+                        gpsUltimaPosicionValida = pos;
+                        gpsUltimaLecturaMs = Date.now();
+                        gpsEstadoVivo = 'ok';
+                    }
+                }).catch(() => {});
+            }
+        }
+    });
     $selectUbicacion.on('change', function() { actualizarSubUbicaciones(); validarPagina1(); });
     $selectSubUbicacion.on('change', validarPagina1);
 
@@ -2331,6 +2368,26 @@ window.addEventListener('pagehide', () => {
 // SESIÓN (IndexedDB)
 // =========================================================================
 
+function tieneProgresoRealEnSesion(data) {
+    if (!data || typeof data !== 'object') return false;
+    if (String(data.proyecto || '').trim()) return true;
+    if (data.paginaActual && data.paginaActual !== 'pagina-1') return true;
+    if (String(data.comentarios || '').trim()) return true;
+    if (data.toggles && Object.keys(data.toggles).some(k => Boolean(data.toggles[k]))) return true;
+    if (data.radios && Object.values(data.radios).some(v => v !== null && v !== undefined && String(v).trim() !== '')) return true;
+    if (data.comentariosPreguntas && Object.values(data.comentariosPreguntas).some(v => String(v || '').trim() !== '')) return true;
+    if (data.multipleData && Object.values(data.multipleData).some(arr => Array.isArray(arr) && arr.length > 0)) return true;
+    if (data.dirtyForms && Object.values(data.dirtyForms).some(f => {
+        if (!f || typeof f !== 'object') return false;
+        if (String(f.numero || '').trim()) return true;
+        if (Array.isArray(f.respuestas) && f.respuestas.some(Boolean)) return true;
+        if (Array.isArray(f.observaciones) && f.observaciones.some(v => String(v || '').trim() !== '')) return true;
+        return false;
+    })) return true;
+    if (data.fotos && Object.values(data.fotos).some(arr => Array.isArray(arr) && arr.length > 0)) return true;
+    return false;
+}
+
 async function saveSession() {
     if (!db) return;
     paginasDisponibles.forEach(pageConfig => {
@@ -2390,6 +2447,10 @@ async function saveSession() {
             }
         }
     });
+    // No guardar borradores vacíos (evita falsos avisos de "Trabajo Pendiente" si el usuario solo abrió y cerró la página)
+    if (!tieneProgresoRealEnSesion(sessionData)) {
+        return;
+    }
     try { await saveDataToStoreSession(SESSION_KEY_DB, sessionData); }
     catch (e) { console.error('Error guardando sesión en IndexedDB:', e); }
 }
@@ -2514,8 +2575,12 @@ async function clearSession() {
 
 async function checkForSavedSession() {
     return new Promise(async (resolve) => {
-        let haySesion = false;
-        try { haySesion = !!(await getDataFromStoreSession(SESSION_KEY_DB)); } catch (e) {}
+        let savedData = null;
+        try { savedData = await getDataFromStoreSession(SESSION_KEY_DB); } catch (e) {}
+        const haySesion = tieneProgresoRealEnSesion(savedData);
+        if (savedData && !haySesion) {
+            try { await deleteDataFromStoreSession(SESSION_KEY_DB); } catch (e) {}
+        }
         if (haySesion) {
             Swal.fire({
                 title: 'Trabajo Pendiente',

@@ -599,6 +599,16 @@
                 const reportesAnio = await window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed: false });
                 rawReportesAnioFB = Array.isArray(reportesAnio) ? reportesAnio : [];
                 anioCompletoCargadoDash = anioNum;
+                const mesNum = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
+                const snapKey = `dash_m_${sesionActual.uid || 'anon'}_${anioNum}_${mesNum}`;
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.setPageSnapshotCache === 'function') {
+                    window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, {
+                        reportes: rawReportesAnioFB,
+                        hallazgos: rawHallazgosTodosFB,
+                        programaciones: rawProgramacionesAnioFB,
+                        anioCompleto: anioNum
+                    });
+                }
                 actualizarPieTendenciaAnual(anioNum);
                 reconstruirDatasetDashboardDesdeSnapshots();
             } catch (err) {
@@ -663,6 +673,10 @@
                 rawReportesAnioFB = cachedSnap.reportes;
                 rawHallazgosTodosFB = Array.isArray(cachedSnap.hallazgos) ? cachedSnap.hallazgos : [];
                 rawProgramacionesAnioFB = Array.isArray(cachedSnap.programaciones) ? cachedSnap.programaciones : [];
+                if (cachedSnap.anioCompleto === anioNum) {
+                    anioCompletoCargadoDash = anioNum;
+                }
+                actualizarPieTendenciaAnual(anioNum);
                 reconstruirDatasetDashboardDesdeSnapshots();
             } else {
                 showLoadingDelayed(forzarRed ? 150 : 350);
@@ -671,12 +685,17 @@
             if (alertNoDataEl) alertNoDataEl.style.display = 'none';
 
             try {
+                // Si el año completo ya quedó guardado en caché local (IndexedDB), cargarlo automáticamente sin volver a pedir clic
+                if (anioCompletoCargadoDash !== anioNum && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.estaAnioReportesEnCache === 'function') {
+                    const yaEnCache = await window.SUPERVISION_FB.estaAnioReportesEnCache(anioNum, sesionActual);
+                    if (yaEnCache) {
+                        anioCompletoCargadoDash = anioNum;
+                    }
+                }
                 const incluirCerradosAhora = cerradosCargadosDash || tabDashboardActual === 'ejecutivo';
-                const reportesPromise = (!forzarRed && anioCompletoCargadoDash === anioNum && Array.isArray(rawReportesAnioFB) && rawReportesAnioFB.length > 0)
-                    ? Promise.resolve(rawReportesAnioFB)
-                    : (forzarRed && anioCompletoCargadoDash === anioNum)
-                        ? window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed: true })
-                        : window.SUPERVISION_FB.consultarReportesMes(anioNum, mesNum, sesionActual, { forzarRed });
+                const reportesPromise = (anioCompletoCargadoDash === anioNum)
+                    ? window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed })
+                    : window.SUPERVISION_FB.consultarReportesMes(anioNum, mesNum, sesionActual, { forzarRed });
 
                 const progsPromise = window.SUPERVISION_FB.consultarProgramacionesMes(anioNum, mesNum, sesionActual, { forzarRed });
                 const halsPromise = window.SUPERVISION_FB.consultarHallazgos(sesionActual, {
@@ -706,7 +725,8 @@
                     window.SUPERVISION_AUTH.setPageSnapshotCache(snapKey, {
                         reportes: rawReportesAnioFB,
                         hallazgos: rawHallazgosTodosFB,
-                        programaciones: rawProgramacionesAnioFB
+                        programaciones: rawProgramacionesAnioFB,
+                        anioCompleto: anioCompletoCargadoDash
                     });
                 }
 
@@ -3884,17 +3904,29 @@
             const precTxt = (rep.gpsPrecisionM !== null && rep.gpsPrecisionM !== undefined && Number.isFinite(Number(rep.gpsPrecisionM)))
                 ? `±${Math.round(Number(rep.gpsPrecisionM))} m`
                 : '—';
-            const distM = (rep.gpsInicioLat !== undefined && rep.gpsInicioLng !== undefined)
+            const tieneGpsInicio = rep.gpsInicioLat !== undefined && rep.gpsInicioLat !== null && rep.gpsInicioLng !== undefined && rep.gpsInicioLng !== null && Number.isFinite(Number(rep.gpsInicioLat)) && Number.isFinite(Number(rep.gpsInicioLng));
+            const distM = tieneGpsInicio
                 ? calcularDistanciaMetros(rep.gpsInicioLat, rep.gpsInicioLng, rep.gpsLat, rep.gpsLng)
                 : null;
             const distTxt = distM !== null ? (distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`) : '';
             const safeUrl = String(rep.url || '').trim();
             const mapsHref = `https://www.google.com/maps?q=${encodeURIComponent(`${rep.gpsLat},${rep.gpsLng}`)}`;
+            const mapsInicioHref = tieneGpsInicio
+                ? `https://www.google.com/maps?q=${encodeURIComponent(`${rep.gpsInicioLat},${rep.gpsInicioLng}`)}`
+                : '';
             const pasoPrefix = pasoNum ? `<span class="badge bg-primary me-1">#${pasoNum}</span>` : '';
             const supJs = supRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
             const fechaJs = fechaIso.replace(/'/g, "\\'");
             const btnRutaDia = (mapaVistaModo !== 'ruta' && supRaw && fechaIso)
                 ? `<button type="button" class="mapa-popup-btn-route" onclick="verRutaDiaDesdeReporte('${supJs}', '${fechaJs}')"><i class="fas fa-route"></i><span>Ver ruta completa de este día</span></button>`
+                : '';
+            const gpsPuntosHtml = tieneGpsInicio
+                ? `<div style="font-size:0.72rem; color:#475569; margin:0 0 7px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                        <span><i class="fas fa-play-circle text-success me-1"></i><a href="${mapsInicioHref}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:underline;">Inicio</a></span>
+                        <span>·</span>
+                        <span><i class="fas fa-paper-plane text-primary me-1"></i><a href="${mapsHref}" target="_blank" rel="noopener noreferrer" style="color:inherit; text-decoration:underline;">Envío</a></span>
+                        ${distTxt ? `<span>(${distTxt})</span>` : ''}
+                   </div>`
                 : '';
 
             return `
@@ -3905,13 +3937,14 @@
                         <div>${supHtml}</div>
                         <div><i class="far fa-calendar-alt text-muted me-1"></i>${fecha} · ${horario}</div>
                     </div>
+                    ${gpsPuntosHtml}
                     <div class="mapa-popup-grid">
                         <div class="mapa-popup-cell">
                             <div class="mapa-popup-cell-lbl">Duración</div>
                             <div class="mapa-popup-cell-val">${durTxt}</div>
                         </div>
                         <div class="mapa-popup-cell">
-                            <div class="mapa-popup-cell-lbl">Puntaje</div>
+                            <div class="mapa-popup-cell-lbl">Cumplimiento</div>
                             <div class="mapa-popup-cell-val">${scoreTxt}</div>
                         </div>
                         <div class="mapa-popup-cell">
@@ -3919,7 +3952,7 @@
                             <div class="mapa-popup-cell-val">${precTxt}</div>
                         </div>
                         <div class="mapa-popup-cell">
-                            <div class="mapa-popup-cell-lbl">${distTxt ? 'Recorrido' : 'Hallazgos'}</div>
+                            <div class="mapa-popup-cell-lbl">${distTxt ? 'Desplazamiento' : 'Hallazgos'}</div>
                             <div class="mapa-popup-cell-val">${distTxt || String(Number(rep.hallazgos) || 0)}</div>
                         </div>
                     </div>

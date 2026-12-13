@@ -2709,6 +2709,24 @@ window.SUPERVISION_FB = (function () {
             .map(r => ({ ...r }));
     }
 
+    async function estaAnioReportesEnCache(anio, sesion) {
+        if (!sesion) return false;
+        const y = Number(anio) || new Date().getFullYear();
+        const path = 'sup_reportes';
+        try {
+            if (sesion.role === 'admin') {
+                const bucket = await leerBucket(`admin_${path}`);
+                return Boolean(bucket && bucket.hydrated && bucket.hydrated[`y_${y}`]);
+            }
+            const uid = sesion.uid || (auth && auth.currentUser && auth.currentUser.uid) || '';
+            if (!uid) return false;
+            const bucket = await leerBucket(`sup_${uid}_${path}`);
+            return Boolean(bucket && bucket.hydrated);
+        } catch (e) {
+            return false;
+        }
+    }
+
     async function consultarReportesAnio(anio, sesion, { forzarRed = false } = {}) {
         const user = await waitForAuthReady();
         if (!user || !sesion) return [];
@@ -4530,6 +4548,7 @@ window.SUPERVISION_FB = (function () {
         suscribirReportes,
         consultarReportesMes,
         consultarReportesAnio,
+        estaAnioReportesEnCache,
         suscribirHallazgos,
         consultarHallazgos,
         invalidarCacheConsultas,

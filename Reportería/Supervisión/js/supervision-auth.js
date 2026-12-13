@@ -522,8 +522,7 @@ window.SUPERVISION_AUTH = (function () {
                 </div>
             `,
             showConfirmButton: false,
-            showCancelButton: true,
-            cancelButtonText: 'Cerrar',
+            showCancelButton: false,
             didOpen: () => {
                 const msgEl = document.getElementById('pbPwdMsg');
                 const btnSave = document.getElementById('pbBtnGuardarPwd');
@@ -667,8 +666,7 @@ window.SUPERVISION_AUTH = (function () {
                 </div>
             `,
             showConfirmButton: false,
-            showCancelButton: allowCancel,
-            cancelButtonText: 'Cancelar',
+            showCancelButton: false,
             allowOutsideClick: allowCancel,
             didOpen: () => {
                 const emailInput = document.getElementById('pbModalEmail');
@@ -852,9 +850,7 @@ window.SUPERVISION_AUTH = (function () {
                     </div>
                 </div>
             `,
-            showConfirmButton: true,
-            confirmButtonText: 'Listo',
-            confirmButtonColor: '#1d4ed8',
+            showConfirmButton: false,
             showCancelButton: false,
             didOpen: () => {
                 const msgEl = document.getElementById('pbGestSupMsg');

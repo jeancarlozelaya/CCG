@@ -49,6 +49,22 @@ let gpsEstadoVivo = 'unknown'; // 'ok' | 'off' | 'denied' | 'unknown'
 let gpsPermisoMonitorIniciado = false;
 let enviandoSupervision = false;
 let renderPendientesSeq = 0;
+let editingPendingId = null;
+let editingPendingLabel = '';
+
+function actualizarBannerEdicionPendiente() {
+    const $banner = $('#banner-editando-pendiente');
+    if (!$banner.length) return;
+    if (editingPendingId) {
+        const destinoTxt = editingPendingLabel ? ` (${editingPendingLabel})` : '';
+        $('#banner-editando-pendiente-texto').text(
+            `Modificando reporte pendiente${destinoTxt}. Al enviar se reemplazará el reporte anterior.`
+        );
+        $banner.removeClass('d-none').addClass('d-flex');
+    } else {
+        $banner.removeClass('d-flex').addClass('d-none');
+    }
+}
 
 function formatearHoraHHMMSS(fecha = new Date()) {
     return `${String(fecha.getHours()).padStart(2, '0')}:${String(fecha.getMinutes()).padStart(2, '0')}:${String(fecha.getSeconds()).padStart(2, '0')}`;
@@ -2508,10 +2524,82 @@ document.addEventListener('DOMContentLoaded', async function() {
         }).then(async (result) => {
             if (result.isConfirmed) {
                 await borrarPendiente(id);
+                if (editingPendingId && editingPendingId === id) {
+                    editingPendingId = null;
+                    editingPendingLabel = '';
+                    actualizarBannerEdicionPendiente();
+                    try { await saveSession(); } catch (e) {}
+                }
                 if ($('#modalSync').hasClass('show')) await renderizarModalPendientes();
                 Swal.fire('Eliminado', 'El registro ha sido eliminado.', 'success');
             }
         });
+    });
+
+    $(document).on('click', '.btn-editar-pendiente', async function(e) {
+        e.stopPropagation();
+        const id = parseInt($(this).data('id'));
+        if (!db || !Number.isFinite(id)) return;
+        const btn = $(this);
+        const origHtml = btn.html();
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
+        try {
+            const todos = await obtenerPendientes();
+            const reporte = todos.find(r => r.id === id);
+            if (!reporte) {
+                Swal.fire('No encontrado', 'Este reporte ya no está disponible.', 'info');
+                await renderizarModalPendientes();
+                return;
+            }
+            if (reporte.estado !== 'pendiente') {
+                Swal.fire('Ya sincronizado', 'Un reporte sincronizado ya no puede modificarse.', 'info');
+                await renderizarModalPendientes();
+                return;
+            }
+            if (!reporte.formSnapshot) {
+                Swal.fire('No editable', 'Este reporte fue guardado antes de habilitar la edición de pendientes.', 'info');
+                return;
+            }
+
+            let borradorActual = null;
+            try { borradorActual = await getDataFromStoreSession(SESSION_KEY_DB); } catch (err) {}
+            const hayBorradorEnCurso = tieneProgresoRealEnSesion(borradorActual) || Boolean(String($('#select-proyecto').val() || '').trim());
+            if (hayBorradorEnCurso && editingPendingId !== id) {
+                const conf = await Swal.fire({
+                    title: '¿Cargar reporte para modificar?',
+                    text: 'Tienes un reporte en progreso en el formulario. Si continúas, se reemplazará por el reporte pendiente seleccionado.',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Sí, cargar pendiente',
+                    cancelButtonText: 'Cancelar',
+                    confirmButtonColor: '#2563eb'
+                });
+                if (!conf.isConfirmed) return;
+            }
+
+            await restaurarSnapshotPendienteEnFormulario(reporte);
+        } catch (err) {
+            console.error('Error al cargar pendiente para edición:', err);
+            Swal.fire('Error', 'No se pudo cargar el reporte para modificar.', 'error');
+        } finally {
+            btn.prop('disabled', false).html(origHtml);
+        }
+    });
+
+    $('#btn-cancelar-edicion-pendiente').on('click', async function() {
+        if (!editingPendingId) return;
+        const conf = await Swal.fire({
+            title: '¿Cancelar modificación?',
+            text: 'Se limpiará el formulario actual y el reporte pendiente permanecerá sin cambios.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, cancelar edición',
+            cancelButtonText: 'Seguir editando',
+            confirmButtonColor: '#475569'
+        });
+        if (conf.isConfirmed) {
+            await limpiarFormularioVisualYDatos();
+        }
     });
 
     $(document).on('click', '.list-group-item', function(e) {
@@ -2577,6 +2665,9 @@ async function saveSession() {
         ubicacion: $('#select-ubicacion').val() || '',
         subUbicacion: $('#select-sub-ubicacion').val() || '',
         reporteId: obtenerOCrearReporteIdSesion(),
+        editingPendingId: editingPendingId || null,
+        editingPendingLabel: editingPendingLabel || '',
+        programacionId: programacionIdActual || '',
         inicioSupervisionMs: inicioSupervisionMs || null,
         horaInicioSupervision: horaInicioSupervision || '',
         gpsInicioSesion: gpsInicioSesion || null,
@@ -2643,6 +2734,10 @@ async function loadSession() {
         validarPagina1();
         if (data.reporteId) reporteIdSesion = data.reporteId;
         else reporteIdSesion = generarReporteId();
+        editingPendingId = data.editingPendingId || null;
+        editingPendingLabel = data.editingPendingLabel || '';
+        if (data.programacionId) programacionIdActual = data.programacionId;
+        actualizarBannerEdicionPendiente();
         inicioSupervisionMs = Number.isFinite(Number(data.inicioSupervisionMs)) ? Number(data.inicioSupervisionMs) : (data.timestamp || null);
         horaInicioSupervision = data.horaInicioSupervision || '';
         gpsInicioSesion = (data.gpsInicioSesion && Number.isFinite(Number(data.gpsInicioSesion.lat))) ? data.gpsInicioSesion : null;
@@ -2652,7 +2747,7 @@ async function loadSession() {
         window.lastSubUbicacionSeleccionada = data.subUbicacion || null;
         window.paginasYaGeneradas = true;
         window.isReconstruyendoPaginas = false;
-        if (data.proyecto && data.ubicacion) filtrarPaginasDisponibles(data.proyecto, data.ubicacion, data.subUbicacion || null);
+        if (data.proyecto) filtrarPaginasDisponibles(data.proyecto, data.ubicacion || '', data.subUbicacion || null);
         else paginasDisponibles = [...PAGES_CONFIG];
         if (data.paginasDisponibles) paginasDisponibles = PAGES_CONFIG.filter(p => data.paginasDisponibles.includes(p.id));
         await generateAllPages();
@@ -2728,6 +2823,8 @@ async function clearSession() {
     selectedFiles = {};
     multipleData = {};
     reporteIdSesion = null;
+    editingPendingId = null;
+    editingPendingLabel = '';
     inicioSupervisionMs = null;
     horaInicioSupervision = '';
     gpsInicioSesion = null;
@@ -2746,7 +2843,114 @@ async function clearSession() {
     });
     if (db) { try { await clearImageDB(); } catch (e) {} }
     populateAllQuestions();
+    actualizarBannerEdicionPendiente();
     actualizarScoreEnVivo();
+}
+
+async function recolectarImagenesDeSnapshot(sessionObj) {
+    const mapa = {};
+    if (!sessionObj || typeof sessionObj !== 'object' || !db) return mapa;
+    const ids = new Set();
+    if (sessionObj.fotos && typeof sessionObj.fotos === 'object') {
+        Object.values(sessionObj.fotos).forEach(arr => {
+            if (Array.isArray(arr)) arr.forEach(id => { if (id !== null && id !== undefined) ids.add(id); });
+        });
+    }
+    if (sessionObj.multipleData && typeof sessionObj.multipleData === 'object') {
+        Object.values(sessionObj.multipleData).forEach(items => {
+            if (Array.isArray(items)) {
+                items.forEach(it => {
+                    if (it && Array.isArray(it.fotos)) {
+                        it.fotos.forEach(id => { if (id !== null && id !== undefined) ids.add(id); });
+                    }
+                });
+            }
+        });
+    }
+    for (const id of ids) {
+        try {
+            const b64 = await getImageFromDB(id);
+            if (b64) mapa[String(id)] = b64;
+        } catch (e) {}
+    }
+    return mapa;
+}
+
+async function restaurarSnapshotPendienteEnFormulario(reporte) {
+    if (!reporte || !reporte.formSnapshot) return;
+    const snapshot = JSON.parse(JSON.stringify(reporte.formSnapshot));
+    const snapshotImages = (reporte.snapshotImages && typeof reporte.snapshotImages === 'object') ? reporte.snapshotImages : {};
+
+    // Limpiar sesión e imágenes actuales y rehidratar las imágenes del reporte pendiente
+    try { await clearImageDB(); } catch (e) {}
+    const idMap = {};
+    for (const oldKey of Object.keys(snapshotImages)) {
+        const b64 = snapshotImages[oldKey];
+        if (!b64) continue;
+        try {
+            const newId = await saveImageToDB(b64);
+            idMap[String(oldKey)] = newId;
+        } catch (e) {}
+    }
+    const remapIds = (arr) => {
+        if (!Array.isArray(arr)) return [];
+        return arr.map(oldId => idMap[String(oldId)]).filter(v => v !== undefined && v !== null);
+    };
+
+    if (snapshot.fotos && typeof snapshot.fotos === 'object') {
+        for (const k of Object.keys(snapshot.fotos)) {
+            snapshot.fotos[k] = remapIds(snapshot.fotos[k]);
+        }
+    }
+    if (snapshot.multipleData && typeof snapshot.multipleData === 'object') {
+        for (const areaKey of Object.keys(snapshot.multipleData)) {
+            if (Array.isArray(snapshot.multipleData[areaKey])) {
+                snapshot.multipleData[areaKey].forEach(it => {
+                    if (it && Array.isArray(it.fotos)) it.fotos = remapIds(it.fotos);
+                });
+            }
+        }
+    }
+
+    const destinoLabel = [reporte.proyecto, reporte.ubicacion, reporte.subUbicacion].filter(Boolean).join(' - ');
+    snapshot.editingPendingId = reporte.id;
+    snapshot.editingPendingLabel = destinoLabel;
+    snapshot.reporteId = reporte.reporteId || snapshot.reporteId || generarReporteId();
+    snapshot.programacionId = reporte.programacionId || snapshot.programacionId || '';
+    snapshot.paginaActual = 'pagina-1';
+
+    await saveDataToStoreSession(SESSION_KEY_DB, snapshot);
+    $('#modalSync').modal('hide');
+    await loadSession();
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {}
+    Swal.fire({
+        icon: 'info',
+        title: 'Reporte listo para modificar',
+        text: 'Realiza los cambios y presiona Enviar Supervisión para actualizarlo.',
+        toast: true, position: 'top-end', showConfirmButton: false, timer: 3200
+    });
+}
+
+async function limpiarFormularioVisualYDatos() {
+    await clearSession();
+    programacionIdActual = '';
+    const $bannerProg = $('#banner-programacion');
+    if ($bannerProg.length) $bannerProg.hide();
+    $('#select-proyecto').val('');
+    actualizarUbicaciones();
+    actualizarSubUbicaciones();
+    $('#comentarios-finales').val('');
+    $('#contenedor-paginas-dinamicas').empty();
+    paginasDisponibles = [...PAGES_CONFIG];
+    aplicarFechaBloqueadaHoy();
+    aplicarSupervisorDesdeSesion();
+    validarPagina1();
+    $('.pagina').removeClass('active');
+    $('#pagina-1').addClass('active');
+    navegarPagina('pagina-1');
+    actualizarBannerEdicionPendiente();
+    actualizarScoreEnVivo();
+    try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) {}
 }
 
 async function checkForSavedSession() {
@@ -3446,16 +3650,22 @@ async function generatePDF() {
 
         const reporteIdActual = obtenerOCrearReporteIdSesion();
         const todos = await obtenerPendientes();
+        const pendientePorIdEdit = editingPendingId
+            ? todos.find(r => r.id === editingPendingId && r.estado === 'pendiente')
+            : null;
+        const sincronizadoPorIdEdit = editingPendingId
+            ? todos.find(r => r.id === editingPendingId && r.estado === 'sincronizado')
+            : null;
         const existentesPendientes = todos.filter(r => r.reporteId === reporteIdActual && r.estado === 'pendiente');
-        const existentePendiente = existentesPendientes[0] || null;
-        const existenteSincronizado = todos.find(r => r.reporteId === reporteIdActual && r.estado === 'sincronizado');
+        const existentePendiente = pendientePorIdEdit || existentesPendientes[0] || null;
+        const existenteSincronizado = sincronizadoPorIdEdit || todos.find(r => r.reporteId === reporteIdActual && r.estado === 'sincronizado');
 
-        if (existenteSincronizado) {
+        if (existenteSincronizado && !existentePendiente) {
             hideLoadingOverlay();
             const confirmar = await Swal.fire({
                 icon: 'warning',
                 title: 'Reporte ya sincronizado',
-                html: `Este reporte ya fue <b>enviado con anterioridad y sincronizado</b>.<br><br>Si lo envías de nuevo, se generará un <b>reporte duplicado</b> con un nuevo ID.<br><br>¿Estás seguro de volver a enviarlo?`,
+                html: `Este reporte ya fue <b>enviado con anterioridad y sincronizado</b> y no se puede modificar.<br><br>Si deseas, puedes guardarlo como un <b>nuevo reporte</b>.<br><br>¿Deseas enviarlo como nuevo?`,
                 showCancelButton: true,
                 confirmButtonText: 'Sí, enviar como nuevo',
                 cancelButtonText: 'Cancelar',
@@ -3466,8 +3676,10 @@ async function generatePDF() {
             if (!confirmar.isConfirmed) {
                 return;
             }
-            showLoadingOverlay("Guardando reporte...", "Preparando el nuevo registro...");
+            showLoadingOverlay("Por favor espera un momento...", "");
             reporteIdSesion = generarReporteId();
+            editingPendingId = null;
+            editingPendingLabel = '';
             await saveSession();
         }
 
@@ -3478,6 +3690,14 @@ async function generatePDF() {
         const horaInicioFinal = horaInicioSupervision || data.horaInicioSupervision || (inicioRealMs ? formatearHoraHHMMSS(new Date(inicioRealMs)) : '');
         const gpsFinFinal = gpsFinSesion || data.gpsFinSesion || null;
         const gpsIniFinal = gpsInicioSesion || data.gpsInicioSesion || null;
+
+        // Guardar instantánea editable (formulario + fotos) para permitir modificar mientras esté en Pendientes
+        const snapshotImages = await recolectarImagenesDeSnapshot(data);
+        const formSnapshot = JSON.parse(JSON.stringify(data));
+        formSnapshot.reporteId = reporteIdSesion;
+        formSnapshot.programacionId = programacionIdActual || formSnapshot.programacionId || '';
+        formSnapshot.gpsInicioSesion = gpsIniFinal;
+        formSnapshot.gpsFinSesion = gpsFinFinal;
 
         const reporteParaGuardar = {
             reporteId: reporteIdSesion,
@@ -3510,37 +3730,37 @@ async function generatePDF() {
             resumenExtra: contenidoColumnaD,
             puntaje: resumenCalidad.puntaje,
             totalHallazgos: hallazgosConfirmados.length,
-            hallazgos: hallazgosConfirmados
+            hallazgos: hallazgosConfirmados,
+            formSnapshot,
+            snapshotImages
         };
 
-        if (existentePendiente && !existenteSincronizado) {
+        const eraEdicionPendiente = Boolean(existentePendiente && !existenteSincronizado);
+        if (eraEdicionPendiente) {
             reporteParaGuardar.id = existentePendiente.id;
             reporteParaGuardar.creadoEn = existentePendiente.creadoEn;
+            reporteParaGuardar.actualizadoEn = Date.now();
             reporteParaGuardar.estado = 'pendiente';
             await actualizarReportePendiente(reporteParaGuardar);
             // Limpiar cualquier duplicado previo con el mismo reporteId si existiera
             if (existentesPendientes.length > 1) {
-                for (let k = 1; k < existentesPendientes.length; k++) {
-                    try { await borrarPendiente(existentesPendientes[k].id); } catch (e) {}
+                for (let k = 0; k < existentesPendientes.length; k++) {
+                    if (existentesPendientes[k].id !== existentePendiente.id) {
+                        try { await borrarPendiente(existentesPendientes[k].id); } catch (e) {}
+                    }
                 }
             }
         } else {
             await guardarReportePendiente(reporteParaGuardar);
         }
 
+        // Limpiar el formulario automáticamente una vez guardado en Pendientes
+        await limpiarFormularioVisualYDatos();
+
         hideLoadingOverlay();
         const scoreBadgeHtml = resumenCalidad.puntaje !== null
             ? `<div class="mb-2 fw-bold" style="font-size:1.1rem; color:${resumenCalidad.puntaje >= 90 ? '#15803d' : (resumenCalidad.puntaje >= 75 ? '#b45309' : '#b91c1c')};">Porcentaje de Cumplimiento: ${resumenCalidad.puntaje.toFixed(1)}%</div>`
             : '';
-        let geoBadgeHtml = '';
-        if (geocercaActiva && (evalGeoInicio || evalGeoFin)) {
-            const ambosOk = (!evalGeoInicio || evalGeoInicio.dentro) && (!evalGeoFin || evalGeoFin.dentro);
-            const fmtD = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m} m`);
-            const partes = [];
-            if (evalGeoInicio) partes.push(`Inicio: ${fmtD(evalGeoInicio.distanciaM)}`);
-            if (evalGeoFin) partes.push(`Envío: ${fmtD(evalGeoFin.distanciaM)}`);
-            geoBadgeHtml = `<div class="small mb-2 fw-semibold" style="color:${ambosOk ? '#15803d' : '#b45309'};"><i class="fas ${ambosOk ? 'fa-check-circle' : 'fa-exclamation-circle'} me-1"></i>Geocerca (${geocercaActiva.radioM} m): ${ambosOk ? 'Verificada en sitio' : 'Registrada con referencia de distancia'} · ${partes.join(' · ')}</div>`;
-        }
         const hallazgosInfoHtml = hallazgosConfirmados.length > 0
             ? `<div class="small mb-2 text-danger fw-semibold"><i class="fas fa-exclamation-triangle me-1"></i>${hallazgosConfirmados.length} hallazgo(s) listos para seguimiento automático al sincronizar.</div>`
             : `<div class="small mb-2 text-success fw-semibold"><i class="fas fa-shield-alt me-1"></i>Sin hallazgos pendientes en esta inspección.</div>`;
@@ -3549,14 +3769,12 @@ async function generatePDF() {
             : '';
 
         Swal.fire({
-            title: '¡Reporte Guardado!',
-            html: `<div class="text-center">${scoreBadgeHtml}${geoBadgeHtml}${hallazgosInfoHtml}<p class="mb-1">El reporte está listo y se enviará una vez se sincronice.</p>${shareImgBtnHtml}<p class="small text-muted mt-2 mb-0">Tu progreso actual sigue aquí por si necesitas editar algo más.</p></div>`,
+            title: eraEdicionPendiente ? '¡Reporte Actualizado!' : '¡Reporte Guardado!',
+            html: `<div class="text-center">${scoreBadgeHtml}${hallazgosInfoHtml}<p class="mb-1">${eraEdicionPendiente ? 'Los cambios reemplazaron el reporte pendiente.' : 'El reporte está listo y se enviará una vez se sincronice.'}</p>${shareImgBtnHtml}<p class="small text-muted mt-2 mb-0">El formulario se limpió automáticamente. Si necesitas hacer cambios, podrás modificarlo desde Pendientes antes de sincronizar.</p></div>`,
             icon: 'success', allowOutsideClick: false, showCloseButton: true,
             confirmButtonText: '<i class="fas fa-list-ul me-2"></i> Ver Pendientes',
             confirmButtonColor: '#2c3e50',
-            showCancelButton: true,
-            cancelButtonText: '<i class="fas fa-plus me-2"></i> Nuevo Reporte',
-            cancelButtonColor: '#3498db',
+            showCancelButton: false,
             didOpen: () => {
                 const btnShareImg = document.getElementById('btn-compartir-evidencia-img');
                 if (btnShareImg) {
@@ -3567,7 +3785,6 @@ async function generatePDF() {
             }
         }).then((result) => {
             if (result.isConfirmed) { renderizarModalPendientes(); $('#modalSync').modal('show'); }
-            else if (result.dismiss === Swal.DismissReason.cancel) confirmarNuevoReporte();
         });
     } catch (error) {
         hideLoadingOverlay();
@@ -3656,6 +3873,9 @@ function marcarComoSincronizado(id, extra = null) {
             if (data) {
                 data.estado = 'sincronizado';
                 data.sincronizadoEn = new Date().getTime();
+                // Una vez sincronizado ya no es editable: liberar snapshot e imágenes locales
+                delete data.formSnapshot;
+                delete data.snapshotImages;
                 if (extra && typeof extra === 'object') {
                     if (extra.reporteId) data.reporteId = extra.reporteId;
                     if (extra.pdfUrl) data.pdfUrl = extra.pdfUrl;
@@ -3728,6 +3948,7 @@ async function renderizarModalPendientes() {
                     </div>
                     <div class="status-wrapper ms-auto" style="display:none;"></div>
                     <div class="action-buttons ms-auto d-flex gap-1">
+                        ${reporte.formSnapshot ? `<button class="btn btn-sm btn-outline-warning btn-editar-pendiente" data-id="${reporte.id}" title="Modificar reporte"><i class="fas fa-pen"></i></button>` : ''}
                         <button class="btn btn-sm btn-outline-primary btn-ver-pdf" data-id="${reporte.id}" title="Ver PDF"><i class="fas fa-eye"></i></button>
                         <button class="btn btn-sm btn-outline-success btn-share-pdf" data-id="${reporte.id}" title="Compartir"><i class="fas fa-share-alt"></i></button>
                         <button class="btn btn-sm btn-outline-danger btn-delete-registro" data-id="${reporte.id}" title="Eliminar"><i class="fas fa-trash"></i></button>
@@ -3963,7 +4184,14 @@ async function eliminarRegistrosSeleccionados(claseCheckbox) {
         confirmButtonText: 'Sí, eliminar', cancelButtonText: 'Cancelar'
     }).then(async (result) => {
         if (result.isConfirmed) {
-            for (const id of ids) await borrarPendiente(id);
+            for (const id of ids) {
+                await borrarPendiente(id);
+                if (editingPendingId && editingPendingId === id) {
+                    editingPendingId = null;
+                    editingPendingLabel = '';
+                    actualizarBannerEdicionPendiente();
+                }
+            }
             await renderizarModalPendientes();
             Swal.fire('Eliminados', 'Los registros han sido borrados.', 'success');
         }

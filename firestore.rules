@@ -44,20 +44,28 @@ service cloud.firestore {
       return request.auth.token.email.lower();
     }
 
-    function isBootstrappedAdmin() {
+    function isSuperAdmin() {
       return isVerifiedUser() &&
         request.auth.token.email is string &&
         authEmailLower() in [
           'pibrisadmin@gmail.com',
           'jromero@grupomacdel.com',
-          'jeancarlozelaya@gmail.com',
-          'nbarahona@grupomacdel.com',
-          'vglara@grupomacdel.com'
+          'jeancarlozelaya@gmail.com'
         ];
     }
 
+    function isDesignatedAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower())) &&
+        get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.estado == 'Activo' &&
+        ('rol' in get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data) &&
+        get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.rol == 'admin';
+    }
+
     function isAdmin() {
-      return isBootstrappedAdmin() ||
+      return isSuperAdmin() ||
+        isDesignatedAdmin() ||
         (isVerifiedUser() && exists(/databases/$(database)/documents/sup_admins/$(request.auth.uid)));
     }
 
@@ -158,11 +166,12 @@ service cloud.firestore {
 
     function isValidSupAcceso(data) {
       return data.keys().hasAll(['email', 'nombre', 'supervisorId', 'estado', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['email', 'nombre', 'supervisorId', 'estado', 'linkedUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'nombre', 'supervisorId', 'estado', 'rol', 'linkedUid', 'createdAt', 'updatedAt']) &&
         isValidEmailId(data.email) &&
         isValidString(data.nombre, 2, 100) &&
         isValidId(data.supervisorId) &&
         data.estado in ['Activo', 'Deshabilitado'] &&
+        (!('rol' in data) || data.rol in ['admin', 'supervisor']) &&
         (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -420,17 +429,17 @@ service cloud.firestore {
 
     // ==================== COLLECTION RULES ====================
 
-    // 1. Trusted Admins Registry
+    // 1. Trusted Admins Registry (Only Super-Admin can grant or revoke admin privileges)
     match /sup_admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isVerifiedUser() && isValidId(uid) && isValidSupAdmin(incoming()) &&
-        incoming().uid == uid && incoming().createdAt == request.time && isAdmin();
+        incoming().uid == uid && incoming().createdAt == request.time && isSuperAdmin();
       allow update: if false;
-      allow delete: if isValidId(uid) && isAdmin();
+      allow delete: if isValidId(uid) && isSuperAdmin();
     }
 
-    // 2. Strict Authorized Email Allowlist (PII isolated to Admin + Self)
+    // 2. Strict Authorized Email Allowlist (PII isolated to Admin + Self; role elevation restricted to Super-Admin)
     match /sup_accesos/{email} {
       allow get: if isValidEmailId(email) && (
         isAdmin() ||
@@ -441,13 +450,21 @@ service cloud.firestore {
         incoming().email == email &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        (
+          isSuperAdmin() ||
+          (isAdmin() && (!('rol' in incoming()) || incoming().rol == 'supervisor'))
+        );
       allow update: if isSignedIn() && isValidEmailId(email) && isValidSupAcceso(incoming()) &&
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          isSuperAdmin() ||
+          (
+            isAdmin() &&
+            (!('rol' in existing()) || existing().rol != 'admin') &&
+            (!('rol' in incoming()) || incoming().rol == 'supervisor')
+          ) ||
           (
             isAuthorizedSupervisor() &&
             authEmailLower() == email &&
@@ -455,7 +472,10 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt'])
           )
         );
-      allow delete: if isValidEmailId(email) && isAdmin();
+      allow delete: if isValidEmailId(email) && (
+        isSuperAdmin() ||
+        (isAdmin() && (!('rol' in existing()) || existing().rol != 'admin'))
+      );
     }
 
     // 3. Admin-only Module Config & Seed Markers (with gps_policy readable by active team)
@@ -507,7 +527,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isAdmin() && isValidId(versionId);
     }
 
-    // 4. Non-PII User Profiles + Isolated PII Subcollection (Allowlist Gated)
+    // 4. Non-PII User Profiles + Isolated PII Subcollection (Allowlist Gated; role changes restricted to Super-Admin)
     match /sup_usuarios/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
@@ -516,7 +536,9 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          isSuperAdmin() ||
+          (isOwner(uid) && isAdmin() && incoming().role == 'admin' && incoming().estado == 'Activo') ||
+          (isAdmin() && incoming().role == 'supervisor') ||
           (
             isOwner(uid) &&
             isAuthorizedSupervisor() &&
@@ -530,7 +552,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          isSuperAdmin() ||
+          (isOwner(uid) && isAdmin() && incoming().role == 'admin' && incoming().estado == 'Activo') ||
+          (isAdmin() && existing().role != 'admin' && incoming().role == existing().role) ||
           (
             isOwner(uid) &&
             isAuthorizedSupervisor() &&
@@ -540,7 +564,10 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'photoUrl', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(uid) && isAdmin();
+      allow delete: if isValidId(uid) && (
+        isSuperAdmin() ||
+        (isAdmin() && existing().role != 'admin')
+      );
 
       match /private/{docId} {
         allow get: if isValidId(uid) && docId == 'info' && (isOwner(uid) || isAdmin());

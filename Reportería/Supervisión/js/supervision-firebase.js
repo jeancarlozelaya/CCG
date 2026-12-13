@@ -9,15 +9,11 @@ window.SUPERVISION_FB = (function () {
     const BOOTSTRAP_ADMIN_EMAILS = [
         'pibrisadmin@gmail.com',
         'jromero@grupomacdel.com',
-        'jeancarlozelaya@gmail.com',
-        'nbarahona@grupomacdel.com',
-        'vglara@grupomacdel.com'
+        'jeancarlozelaya@gmail.com'
     ];
     const ADMIN_NAMES_BY_EMAIL = {
         'jromero@grupomacdel.com': 'Jeancarlo Zelaya',
         'jeancarlozelaya@gmail.com': 'Jeancarlo Zelaya',
-        'nbarahona@grupomacdel.com': 'Nahún Barahona',
-        'vglara@grupomacdel.com': 'Victor Lara',
         'pibrisadmin@gmail.com': 'Administrador'
     };
     const ADMIN_SUPERVISOR_NAMES = Array.from(new Set(
@@ -554,9 +550,27 @@ window.SUPERVISION_FB = (function () {
         return BOOTSTRAP_ADMIN_EMAILS.includes(String(email || '').trim().toLowerCase());
     }
 
+    function esEmailSuperAdmin(email) {
+        return esEmailAdminBootstrap(email);
+    }
+
+    async function esAccesoDesignadoAdmin(email) {
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio)) return false;
+        try {
+            const acceso = await obtenerAccesoPorEmail(emailLimpio);
+            return Boolean(acceso && acceso.estado === 'Activo' && acceso.rol === 'admin');
+        } catch (e) {
+            return false;
+        }
+    }
+
     async function verificarEsAdmin(user) {
         if (!user || !user.emailVerified) return false;
-        if (esEmailAdminBootstrap(user.email)) return true;
+        if (esEmailSuperAdmin(user.email)) return true;
+        try {
+            if (await esAccesoDesignadoAdmin(user.email)) return true;
+        } catch (e) {}
         try {
             const snap = await sdk.getDoc(sdk.doc(db, 'sup_admins', user.uid));
             return snap.exists();
@@ -613,8 +627,16 @@ window.SUPERVISION_FB = (function () {
             const ref = sdk.doc(db, 'sup_usuarios', user.uid);
             const snap = await sdk.getDoc(ref);
             const emailKey = normalizarEmail(user.email);
+            const esSuper = esEmailSuperAdmin(emailKey);
+            let accesoProp = null;
+            if (!esSuper && esEmailValido(emailKey)) {
+                accesoProp = await obtenerAccesoPorEmail(emailKey);
+                if (accesoProp && String(accesoProp.linkedUid || '') !== String(user.uid || '')) {
+                    try { await vincularUidEnAcceso(emailKey, user.uid); } catch (e) {}
+                }
+            }
             const nombre = truncar(
-                ADMIN_NAMES_BY_EMAIL[emailKey] || (snap.exists() && snap.data().nombre) || user.displayName || 'ADMINISTRADOR',
+                ADMIN_NAMES_BY_EMAIL[emailKey] || (accesoProp && accesoProp.nombre) || (snap.exists() && snap.data().nombre) || user.displayName || 'ADMINISTRADOR',
                 100
             ) || 'ADMINISTRADOR';
             if (!snap.exists()) {
@@ -637,9 +659,13 @@ window.SUPERVISION_FB = (function () {
             const photoUrlFinal = truncar(existingData.photoUrl || user.photoURL || '', 500);
             await guardarPerfilPrivado(user.uid, user.email || BOOTSTRAP_ADMIN_EMAILS[0]);
             await sembrarSupervisoresBaseSiVacio();
+            if (esSuper) {
+                await asegurarNahunYVictorEnAccesos();
+            }
             return {
                 uid: user.uid,
                 role: 'admin',
+                isSuperAdmin: esSuper,
                 supervisor: 'ADMINISTRADOR',
                 displayName: nombre,
                 email: user.email || '',
@@ -788,7 +814,9 @@ window.SUPERVISION_FB = (function () {
                     { nombre: 'Henry Ávila', email: 'havila@grupomacdel.com' },
                     { nombre: 'Mario Hernandez', email: 'mfhernandez@grupomacdel.com' },
                     { nombre: 'Marvin Motiño', email: 'mmotino@grupomacdel.com' },
-                    { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' }
+                    { nombre: 'Nahún Barahona', email: 'nbarahona@grupomacdel.com' },
+                    { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' },
+                    { nombre: 'Victor Lara', email: 'vglara@grupomacdel.com' }
                 ];
 
             const batch = sdk.writeBatch(db);
@@ -818,6 +846,7 @@ window.SUPERVISION_FB = (function () {
                             nombre: limpio,
                             supervisorId: docId,
                             estado: 'Activo',
+                            rol: 'supervisor',
                             linkedUid: '',
                             createdAt: sdk.serverTimestamp(),
                             updatedAt: sdk.serverTimestamp()
@@ -826,7 +855,7 @@ window.SUPERVISION_FB = (function () {
                 }
             }
 
-            // Remover al Administrador (Jeancarlo Zelaya) de la lista de supervisores si existía de siembra previa
+            // Remover al Administrador principal (Jeancarlo Zelaya) de la lista de supervisores si existía de siembra previa
             const adminSupRef = sdk.doc(db, 'sup_supervisores', 'sup_jeancarlo_zelaya');
             const adminSupSnap = await sdk.getDoc(adminSupRef);
             if (adminSupSnap.exists()) {
@@ -841,6 +870,87 @@ window.SUPERVISION_FB = (function () {
             try { localStorage.setItem(SEED_FLAG_KEY, '1'); } catch (e) {}
         } catch (err) {
             console.warn('No se pudo inicializar la lista de correos autorizados:', err);
+        }
+    }
+
+    async function asegurarNahunYVictorEnAccesos() {
+        const NV_FLAG_KEY = 'pibrisa_sup_nv_accesos_v1';
+        try {
+            if (localStorage.getItem(NV_FLAG_KEY) === '1') return;
+        } catch (e) {}
+        const currentUser = auth && auth.currentUser;
+        if (!currentUser || !esEmailSuperAdmin(currentUser.email)) return;
+        try {
+            const markerRef = sdk.doc(db, 'sup_config', 'accesos_nv_v1');
+            const markerSnap = await sdk.getDoc(markerRef);
+            if (markerSnap.exists()) {
+                try { localStorage.setItem(NV_FLAG_KEY, '1'); } catch (e) {}
+                return;
+            }
+
+            const objetivos = [
+                { nombre: 'Nahún Barahona', email: 'nbarahona@grupomacdel.com', docId: 'sup_nahun_barahona' },
+                { nombre: 'Victor Lara', email: 'vglara@grupomacdel.com', docId: 'sup_victor_lara' }
+            ];
+
+            let usrDocs = [];
+            try {
+                const usrSnap = await sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(150)));
+                usrDocs = usrSnap.docs.map(d => ({ uid: d.id, ...d.data() }));
+            } catch (e) {}
+
+            const batch = sdk.writeBatch(db);
+            for (const item of objetivos) {
+                const matchUsr = usrDocs.find(u => String(u.nombre || '').trim().toLowerCase() === item.nombre.toLowerCase());
+                const uidExist = matchUsr ? matchUsr.uid : '';
+                const supRef = sdk.doc(db, 'sup_supervisores', item.docId);
+                const supSnap = await sdk.getDoc(supRef);
+                if (!supSnap.exists()) {
+                    batch.set(supRef, {
+                        nombre: item.nombre,
+                        estado: 'Activo',
+                        linkedUid: uidExist,
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+                const accRef = sdk.doc(db, 'sup_accesos', item.email);
+                const accSnap = await sdk.getDoc(accRef);
+                const yaDesignadoAdmin = accSnap.exists() && accSnap.data().rol === 'admin';
+                if (!accSnap.exists()) {
+                    batch.set(accRef, {
+                        email: item.email,
+                        nombre: item.nombre,
+                        supervisorId: item.docId,
+                        estado: 'Activo',
+                        rol: 'supervisor',
+                        linkedUid: uidExist,
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+                if (uidExist && !yaDesignadoAdmin && matchUsr && matchUsr.role === 'admin') {
+                    batch.update(sdk.doc(db, 'sup_usuarios', uidExist), {
+                        role: 'supervisor',
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                    const legacyAdmRef = sdk.doc(db, 'sup_admins', uidExist);
+                    const legacyAdmSnap = await sdk.getDoc(legacyAdmRef);
+                    if (legacyAdmSnap.exists()) {
+                        batch.delete(legacyAdmRef);
+                    }
+                }
+            }
+
+            batch.set(markerRef, {
+                version: 1,
+                updatedAt: sdk.serverTimestamp()
+            });
+            await batch.commit();
+            try { localStorage.setItem(NV_FLAG_KEY, '1'); } catch (e) {}
+            _adminRosterCache = null;
+        } catch (err) {
+            console.warn('No se pudo migrar accesos base de Nahún y Victor:', err);
         }
     }
 
@@ -931,7 +1041,8 @@ window.SUPERVISION_FB = (function () {
         const user = cred && cred.user;
         if (!user) throw new Error('No se pudo iniciar sesión.');
 
-        if (esEmailAdminBootstrap(user.email)) {
+        const requiereVerificacionAdmin = esEmailSuperAdmin(user.email) || (await esAccesoDesignadoAdmin(user.email));
+        if (requiereVerificacionAdmin) {
             if (!user.emailVerified) {
                 try { await user.reload(); } catch (e) {}
             }
@@ -1100,7 +1211,8 @@ window.SUPERVISION_FB = (function () {
     async function resolverSesionActualFirebase() {
         const user = await waitForAuthReady();
         if (!user) return null;
-        if (esEmailAdminBootstrap(user.email)) {
+        const requiereVerificacionAdmin = esEmailSuperAdmin(user.email) || (await esAccesoDesignadoAdmin(user.email));
+        if (requiereVerificacionAdmin) {
             if (!user.emailVerified) {
                 try { await user.reload(); } catch (e) {}
             }
@@ -1774,6 +1886,10 @@ window.SUPERVISION_FB = (function () {
 
     async function listarSupervisoresAdmin(forzarRed = true) {
         await ensureInit();
+        const curUser = auth && auth.currentUser;
+        if (curUser && esEmailSuperAdmin(curUser.email)) {
+            await asegurarNahunYVictorEnAccesos();
+        }
         if (!forzarRed && Array.isArray(_adminRosterCache) && (Date.now() - _adminRosterCacheAt) < 60000) {
             return [..._adminRosterCache];
         }
@@ -1792,6 +1908,7 @@ window.SUPERVISION_FB = (function () {
                 const info = {
                     email: a.email || d.id,
                     estado: a.estado || 'Activo',
+                    rol: a.rol === 'admin' ? 'admin' : 'supervisor',
                     linkedUid: a.linkedUid || '',
                     supervisorId: a.supervisorId || ''
                 };
@@ -1807,9 +1924,10 @@ window.SUPERVISION_FB = (function () {
                 if (nomKey && u.photoUrl) {
                     mapaFotos[nomKey] = String(u.photoUrl).trim();
                 }
-                if (u.role === 'supervisor' && u.nombre) {
+                if (u.nombre) {
                     uidPorNombre[nomKey] = {
                         uid: d.id,
+                        role: u.role || 'supervisor',
                         estado: u.estado,
                         photoUrl: String(u.photoUrl || '').trim()
                     };
@@ -1827,6 +1945,7 @@ window.SUPERVISION_FB = (function () {
                     nombre: data.nombre || '',
                     email: acc ? acc.email : '',
                     estado: data.estado || 'Activo',
+                    rol: (acc && acc.rol === 'admin') ? 'admin' : 'supervisor',
                     linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : ''),
                     photoUrl: (matchUsr && matchUsr.photoUrl) || mapaFotos[nomKey] || ''
                 };
@@ -1895,6 +2014,7 @@ window.SUPERVISION_FB = (function () {
                     nombre: limpio,
                     supervisorId: docId,
                     estado: 'Activo',
+                    rol: 'supervisor',
                     linkedUid: (provisionRes && provisionRes.uid) || '',
                     createdAt: sdk.serverTimestamp(),
                     updatedAt: sdk.serverTimestamp()
@@ -1945,16 +2065,23 @@ window.SUPERVISION_FB = (function () {
             }
 
             const batch = sdk.writeBatch(db);
+            let rolPreservado = 'supervisor';
             if (viejoNorm && viejoNorm !== nuevoNorm) {
+                const viejoSnap = await sdk.getDoc(sdk.doc(db, 'sup_accesos', viejoNorm));
+                if (viejoSnap.exists() && viejoSnap.data().rol === 'admin') {
+                    rolPreservado = 'admin';
+                }
                 batch.delete(sdk.doc(db, 'sup_accesos', viejoNorm));
             }
             const accRef = sdk.doc(db, 'sup_accesos', nuevoNorm);
             const accSnap = await sdk.getDoc(accRef);
             if (accSnap.exists()) {
+                const rolActual = accSnap.data().rol === 'admin' ? 'admin' : rolPreservado;
                 batch.update(accRef, {
                     nombre: truncar(nombre, 100),
                     supervisorId: docId,
                     estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                    rol: rolActual,
                     linkedUid: (provisionRes && provisionRes.uid) || accSnap.data().linkedUid || '',
                     updatedAt: sdk.serverTimestamp()
                 });
@@ -1964,6 +2091,7 @@ window.SUPERVISION_FB = (function () {
                     nombre: truncar(nombre, 100),
                     supervisorId: docId,
                     estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                    rol: rolPreservado,
                     linkedUid: (provisionRes && provisionRes.uid) || '',
                     createdAt: sdk.serverTimestamp(),
                     updatedAt: sdk.serverTimestamp()
@@ -1989,6 +2117,8 @@ window.SUPERVISION_FB = (function () {
         const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
         const emailNorm = normalizarEmail(email);
         const path = `sup_supervisores/${docId}`;
+        const curUser = auth && auth.currentUser;
+        const esSuper = Boolean(curUser && esEmailSuperAdmin(curUser.email));
         try {
             const batch = sdk.writeBatch(db);
             batch.update(sdk.doc(db, 'sup_supervisores', docId), {
@@ -1999,20 +2129,33 @@ window.SUPERVISION_FB = (function () {
                 const accRef = sdk.doc(db, 'sup_accesos', emailNorm);
                 const accSnap = await sdk.getDoc(accRef);
                 if (accSnap.exists()) {
-                    batch.update(accRef, {
+                    const upd = {
                         estado: estadoNorm,
                         updatedAt: sdk.serverTimestamp()
-                    });
+                    };
+                    if (estadoNorm === 'Deshabilitado' && esSuper && accSnap.data().rol === 'admin') {
+                        upd.rol = 'supervisor';
+                    }
+                    batch.update(accRef, upd);
                 }
             }
             if (linkedUid) {
                 const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
                 const usrSnap = await sdk.getDoc(usrRef);
-                if (usrSnap.exists() && usrSnap.data().role !== 'admin') {
-                    batch.update(usrRef, {
+                if (usrSnap.exists() && (usrSnap.data().role !== 'admin' || esSuper)) {
+                    const updUsr = {
                         estado: estadoNorm,
                         updatedAt: sdk.serverTimestamp()
-                    });
+                    };
+                    if (estadoNorm === 'Deshabilitado' && esSuper && usrSnap.data().role === 'admin') {
+                        updUsr.role = 'supervisor';
+                    }
+                    batch.update(usrRef, updUsr);
+                }
+                if (estadoNorm === 'Deshabilitado' && esSuper) {
+                    const admRef = sdk.doc(db, 'sup_admins', linkedUid);
+                    const admSnap = await sdk.getDoc(admRef);
+                    if (admSnap.exists()) batch.delete(admRef);
                 }
             }
             await batch.commit();
@@ -2026,11 +2169,79 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    async function cambiarRolSupervisor({ id, nombre, email = '', rol = 'supervisor', linkedUid = '' }) {
+        await ensureInit();
+        const curUser = auth && auth.currentUser;
+        if (!curUser || !esEmailSuperAdmin(curUser.email)) {
+            throw new Error('Solo el administrador principal puede designar o quitar administradores.');
+        }
+        const emailNorm = normalizarEmail(email);
+        if (!esEmailValido(emailNorm)) {
+            throw new Error('Asigna primero un correo electrónico válido antes de designarlo como administrador.');
+        }
+        const rolNorm = rol === 'admin' ? 'admin' : 'supervisor';
+        const path = `sup_accesos/${emailNorm}`;
+        try {
+            const accRef = sdk.doc(db, 'sup_accesos', emailNorm);
+            const accSnap = await sdk.getDoc(accRef);
+            if (!accSnap.exists()) {
+                throw new Error('Primero guarda el correo autorizado de este usuario.');
+            }
+            if (rolNorm === 'admin' && accSnap.data().estado === 'Deshabilitado') {
+                throw new Error('Habilita primero este acceso antes de designarlo como administrador.');
+            }
+
+            const uidEfectivo = String(linkedUid || accSnap.data().linkedUid || '').trim();
+            const batch = sdk.writeBatch(db);
+            batch.update(accRef, {
+                rol: rolNorm,
+                updatedAt: sdk.serverTimestamp()
+            });
+
+            if (uidEfectivo) {
+                const admRef = sdk.doc(db, 'sup_admins', uidEfectivo);
+                const admSnap = await sdk.getDoc(admRef);
+                if (rolNorm === 'admin') {
+                    if (!admSnap.exists()) {
+                        batch.set(admRef, {
+                            uid: uidEfectivo,
+                            nombre: truncar(nombre || accSnap.data().nombre || 'Administrador', 100),
+                            createdAt: sdk.serverTimestamp()
+                        });
+                    }
+                } else if (admSnap.exists()) {
+                    batch.delete(admRef);
+                }
+
+                const usrRef = sdk.doc(db, 'sup_usuarios', uidEfectivo);
+                const usrSnap = await sdk.getDoc(usrRef);
+                if (usrSnap.exists()) {
+                    batch.update(usrRef, {
+                        role: rolNorm,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
+
+            await batch.commit();
+            const lista = await listarSupervisoresAdmin(true);
+            return {
+                supervisores: lista,
+                supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre)
+            };
+        } catch (err) {
+            if (/administrador|correo|Habilita|Primero/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
     async function eliminarSupervisor({ id, nombre, email = '', linkedUid = '' }) {
         await ensureInit();
         const docId = id || slugId(nombre, 'sup');
         const emailNorm = normalizarEmail(email);
         const path = `sup_supervisores/${docId}`;
+        const curUser = auth && auth.currentUser;
+        const esSuper = Boolean(curUser && esEmailSuperAdmin(curUser.email));
         try {
             const batch = sdk.writeBatch(db);
             batch.delete(sdk.doc(db, 'sup_supervisores', docId));
@@ -2040,11 +2251,17 @@ window.SUPERVISION_FB = (function () {
             if (linkedUid) {
                 const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
                 const usrSnap = await sdk.getDoc(usrRef);
-                if (usrSnap.exists() && usrSnap.data().role !== 'admin') {
+                if (usrSnap.exists() && (usrSnap.data().role !== 'admin' || esSuper)) {
                     batch.update(usrRef, {
+                        role: 'supervisor',
                         estado: 'Deshabilitado',
                         updatedAt: sdk.serverTimestamp()
                     });
+                }
+                if (esSuper) {
+                    const admRef = sdk.doc(db, 'sup_admins', linkedUid);
+                    const admSnap = await sdk.getDoc(admRef);
+                    if (admSnap.exists()) batch.delete(admRef);
                 }
             }
             await batch.commit();
@@ -4983,6 +5200,7 @@ window.SUPERVISION_FB = (function () {
         traducirErrorAuth,
         esEmailValido,
         esEmailAdminBootstrap,
+        esEmailSuperAdmin,
         iniciarSesionGoogle,
         iniciarSesionCorreo,
         activarCuentaAutorizada,
@@ -4999,6 +5217,7 @@ window.SUPERVISION_FB = (function () {
         agregarSupervisor,
         actualizarEmailSupervisor,
         cambiarEstadoSupervisor,
+        cambiarRolSupervisor,
         eliminarSupervisor,
         listarClientesAdmin,
         agregarClienteAdmin,

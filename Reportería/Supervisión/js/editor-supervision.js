@@ -1208,24 +1208,28 @@
             const uEsc = escapeHtml(u);
             const isSel = u === selectedLocation;
             return `
-                <div class="item-row selectable ${isSel ? 'selected' : ''}" data-select-ubicacion="${uEsc}">
+                <div class="item-row selectable item-row-stacked ${isSel ? 'selected' : ''}" data-select-ubicacion="${uEsc}">
                     <div class="item-main">
                         <span class="order-num">${idx + 1}</span>
                         <div class="item-text">
                             <div class="item-title">${uEsc}</div>
-                            ${subCount > 0 ? `<div class="item-meta"><span class="tag-chip tag-purple">${subCount} sub-ubic.</span></div>` : ''}
                         </div>
                     </div>
-                    <div class="item-actions">
-                        <button type="button" class="btn-chip-action" data-goto-filtro-ubi="${uEsc}" title="Elegir qué páginas aparecen en esta ubicación">
-                            <i class="fas fa-sliders-h"></i><span>Páginas</span>
-                        </button>
-                        <button type="button" class="btn-icon" data-rename-ubicacion="${uEsc}" title="Cambiar nombre">
-                            <i class="fas fa-pen"></i>
-                        </button>
-                        <button type="button" class="btn-icon danger" data-delete-ubicacion="${uEsc}" title="Eliminar ubicación">
-                            <i class="fas fa-trash"></i>
-                        </button>
+                    <div class="item-row-footer">
+                        <div class="item-meta">
+                            ${subCount > 0 ? `<span class="tag-chip tag-purple">${subCount} sub-ubic.</span>` : ''}
+                        </div>
+                        <div class="item-actions">
+                            <button type="button" class="btn-chip-action" data-goto-filtro-ubi="${uEsc}" title="Elegir qué páginas aparecen en esta ubicación">
+                                <i class="fas fa-sliders-h"></i><span>Páginas</span>
+                            </button>
+                            <button type="button" class="btn-icon" data-rename-ubicacion="${uEsc}" title="Cambiar nombre">
+                                <i class="fas fa-pen"></i>
+                            </button>
+                            <button type="button" class="btn-icon danger" data-delete-ubicacion="${uEsc}" title="Eliminar ubicación">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </div>
                     </div>
                 </div>
             `;
@@ -1559,31 +1563,33 @@
                 ? `<span class="tag-chip tag-purple"><i class="fas fa-filter"></i> ${pagCount} página${pagCount === 1 ? '' : 's'} propias</span>`
                 : `<span class="tag-chip tag-slate">Usa regla general</span>`;
             return `
-                <div class="item-row" data-sub-idx="${idx}">
+                <div class="item-row item-row-stacked" data-sub-idx="${idx}">
                     <div class="item-main">
                         <span class="drag-handle" title="Arrastrar"><i class="fas fa-grip-vertical"></i></span>
                         <span class="order-num">${idx + 1}</span>
                         <div class="item-text">
                             <div class="item-title">${sEsc}</div>
-                            <div class="item-meta">${badgeFiltro}</div>
                         </div>
                     </div>
-                    <div class="item-actions">
-                        <button type="button" class="btn-chip-action primary-soft" data-goto-filtro-sub="${sEsc}" title="Configurar áreas visibles exclusivas para esta sub-ubicación">
-                            <i class="fas fa-filter"></i><span>Áreas</span>
-                        </button>
-                        <button type="button" class="btn-icon" data-move-sub-up="${idx}" title="Subir" ${idx === 0 ? 'disabled' : ''}>
-                            <i class="fas fa-arrow-up"></i>
-                        </button>
-                        <button type="button" class="btn-icon" data-move-sub-down="${idx}" title="Bajar" ${idx === subs.length - 1 ? 'disabled' : ''}>
-                            <i class="fas fa-arrow-down"></i>
-                        </button>
-                        <button type="button" class="btn-icon" data-rename-sub="${sEsc}" title="Renombrar">
-                            <i class="fas fa-pen"></i>
-                        </button>
-                        <button type="button" class="btn-icon danger" data-delete-sub="${sEsc}" title="Eliminar">
-                            <i class="fas fa-trash"></i>
-                        </button>
+                    <div class="item-row-footer">
+                        <div class="item-meta">${badgeFiltro}</div>
+                        <div class="item-actions">
+                            <button type="button" class="btn-chip-action primary-soft" data-goto-filtro-sub="${sEsc}" title="Configurar áreas visibles exclusivas para esta sub-ubicación">
+                                <i class="fas fa-filter"></i><span>Áreas</span>
+                            </button>
+                            <button type="button" class="btn-icon" data-move-sub-up="${idx}" title="Subir" ${idx === 0 ? 'disabled' : ''}>
+                                <i class="fas fa-arrow-up"></i>
+                            </button>
+                            <button type="button" class="btn-icon" data-move-sub-down="${idx}" title="Bajar" ${idx === subs.length - 1 ? 'disabled' : ''}>
+                                <i class="fas fa-arrow-down"></i>
+                            </button>
+                            <button type="button" class="btn-icon" data-rename-sub="${sEsc}" title="Renombrar">
+                                <i class="fas fa-pen"></i>
+                            </button>
+                            <button type="button" class="btn-icon danger" data-delete-sub="${sEsc}" title="Eliminar">
+                                <i class="fas fa-trash"></i>
+                            </button>
+                        </div>
                     </div>
                 </div>
             `;

@@ -23,7 +23,7 @@ window.SUPERVISION_AUTH = (function () {
             .replace(/'/g, '&#39;');
     }
 
-    const FALLBACK_ADMIN_SUPERVISOR_NAMES = ['Jeancarlo Zelaya', 'Nahún Barahona', 'Victor Lara'];
+    const FALLBACK_ADMIN_SUPERVISOR_NAMES = ['Jeancarlo Zelaya'];
 
     function obtenerNombresAdminSiModoAdmin() {
         const sesion = getSession();
@@ -180,10 +180,14 @@ window.SUPERVISION_AUTH = (function () {
             const prev = getSession();
             const prevSig = getSessionSignature(prev);
             const hasExplicitPhoto = Object.prototype.hasOwnProperty.call(data, 'photoUrl');
+            const hasExplicitSuper = Object.prototype.hasOwnProperty.call(data, 'isSuperAdmin');
             const nextObj = {
                 uid: data.uid,
                 token: data.token || `fb:${data.uid}`,
                 role: data.role,
+                isSuperAdmin: hasExplicitSuper
+                    ? Boolean(data.isSuperAdmin)
+                    : Boolean(prev && prev.uid === data.uid && prev.isSuperAdmin),
                 supervisor: data.supervisor,
                 displayName: data.displayName || data.supervisor,
                 email: data.email || '',
@@ -435,6 +439,12 @@ window.SUPERVISION_AUTH = (function () {
 
     async function cambiarEstadoSupervisorAPI({ id, nombre, email = '', estado, linkedUid = '' }) {
         const data = await window.SUPERVISION_FB.cambiarEstadoSupervisor({ id, nombre, email, estado, linkedUid });
+        if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
+        return data;
+    }
+
+    async function cambiarRolSupervisorAPI({ id, nombre, email = '', rol = 'supervisor', linkedUid = '' }) {
+        const data = await window.SUPERVISION_FB.cambiarRolSupervisor({ id, nombre, email, rol, linkedUid });
         if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
         return data;
     }
@@ -816,6 +826,10 @@ window.SUPERVISION_AUTH = (function () {
         const sesion = getSession();
         if (!sesion || sesion.role !== 'admin') return false;
 
+        const esSuperAdmin = Boolean(
+            sesion.isSuperAdmin ||
+            (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.esEmailSuperAdmin === 'function' && window.SUPERVISION_FB.esEmailSuperAdmin(sesion.email))
+        );
         let rosterActual = [];
         let huboCambios = false;
         let confirmarDeleteId = '';
@@ -824,15 +838,15 @@ window.SUPERVISION_AUTH = (function () {
 
         await Swal.fire({
             title: '',
-            width: '720px',
+            width: '740px',
             customClass: { popup: 'pb-swal-sheet' },
             html: `
                 <div class="pb-modal-header">
                     <div class="pb-modal-head-left">
                         <span class="pb-modal-head-icon"><i class="fas fa-users-cog"></i></span>
                         <div>
-                            <h3 class="pb-modal-head-title">Gestionar Supervisores</h3>
-                            <p class="pb-modal-head-sub">Controla quién tiene acceso autorizado al módulo de supervisión</p>
+                            <h3 class="pb-modal-head-title">Gestionar Accesos</h3>
+                            <p class="pb-modal-head-sub">${esSuperAdmin ? 'Controla correos autorizados, estados y permisos de administrador' : 'Controla quién tiene acceso autorizado al módulo de supervisión'}</p>
                         </div>
                     </div>
                     <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
@@ -842,7 +856,7 @@ window.SUPERVISION_AUTH = (function () {
 
                 <div class="pb-modal-body">
                     <div class="pb-sup-section-card">
-                        <div class="pb-sup-kicker">Agregar supervisor autorizado</div>
+                        <div class="pb-sup-kicker">Agregar acceso autorizado</div>
                         <div class="pb-sup-grid-2">
                             <input id="pbNewSupNombre" class="pb-sup-input" type="text" maxlength="80" placeholder="Nombre completo">
                             <input id="pbNewSupEmail" class="pb-sup-input" type="email" maxlength="120" placeholder="Correo (ej. usuario@grupomacdel.com)">
@@ -860,14 +874,14 @@ window.SUPERVISION_AUTH = (function () {
                             </button>
                         </div>
                         <div class="pb-sup-hint">
-                            Solo los correos registrados aquí pueden entrar. Si defines una contraseña inicial, el supervisor entra directo y luego puede cambiarla.
+                            Solo los correos registrados aquí pueden entrar. Si defines una contraseña inicial, el usuario entra directo y luego puede cambiarla.
                         </div>
                     </div>
 
                     <div id="pbGestSupMsg" class="pb-sup-alert" role="status"></div>
 
                     <div class="pb-sup-list-head">
-                        <span class="pb-sup-kicker" style="margin:0;">Supervisores y correos autorizados</span>
+                        <span class="pb-sup-kicker" style="margin:0;">Accesos y correos autorizados</span>
                         <span id="pbGestSupCount" class="pb-sup-list-count">Cargando...</span>
                     </div>
 
@@ -984,37 +998,60 @@ window.SUPERVISION_AUTH = (function () {
                             </div>
                         ` : '';
 
-                        const fotoSup = normalizarUrlFotoPerfil(sup.photoUrl || obtenerFotoSupervisor(sup.nombre));
+                        const fotoSupRaw = String(sup.photoUrl || obtenerFotoSupervisor(sup.nombre) || '').trim();
+                        const fotoSup = normalizarUrlFotoPerfil(fotoSupRaw);
                         const avatarInner = fotoSup
                             ? `<img src="${escapeHtml(fotoSup)}" alt="${nomEsc}" referrerpolicy="no-referrer" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="pb-sup-avatar-initials" style="display:none;">${iniciales}</span>`
                             : `<span class="pb-sup-avatar-initials">${iniciales}</span>`;
+                        const avatarPhotoAttrs = fotoSup
+                            ? ` data-pb-photo-url="${escapeHtml(fotoSupRaw || fotoSup)}" data-pb-photo-name="${nomEsc}" title="Ver foto de ${nomEsc}"`
+                            : '';
+                        const esDesignadoAdmin = sup.rol === 'admin';
+                        const badgeRolHtml = esDesignadoAdmin
+                            ? `<span class="pb-sup-role-badge"><i class="fas fa-shield-halved"></i>Administrador</span>`
+                            : '';
+
+                        const botonRolAdmin = esSuperAdmin && sup.email && (activo || esDesignadoAdmin)
+                            ? `<button type="button" class="pb-sup-act-btn ${esDesignadoAdmin ? 'is-admin-demote' : 'is-admin-promote'}" data-action="toggle-admin" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next-rol="${esDesignadoAdmin ? 'supervisor' : 'admin'}">
+                                    <i class="fas ${esDesignadoAdmin ? 'fa-user-minus' : 'fa-user-shield'}"></i><span>${esDesignadoAdmin ? 'Quitar Admin' : 'Hacer Admin'}</span>
+                               </button>`
+                            : '';
+
+                        const puedeGestionarFila = esSuperAdmin || !esDesignadoAdmin;
+                        const accionesFilaHtml = puedeGestionarFila
+                            ? `
+                                ${botonRolAdmin}
+                                <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-action="edit" data-id="${idEsc}">
+                                    <i class="fas fa-key"></i><span>${sup.email ? 'Correo / Clave' : 'Asignar correo'}</span>
+                                </button>
+                                <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}">
+                                    <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
+                                </button>
+                                <button type="button" class="pb-sup-act-btn is-danger ${isConfirmDel ? 'is-confirm' : ''}" data-action="delete" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}">
+                                    <i class="fas fa-trash-alt"></i><span>${isConfirmDel ? 'Confirmar' : 'Eliminar'}</span>
+                                </button>
+                            `
+                            : `<span style="font-size:0.74rem; opacity:0.7; padding:4px 6px;"><i class="fas fa-lock me-1"></i>Gestionado por admin principal</span>`;
 
                         return `
                             <div class="pb-sup-row">
                                 <div class="pb-sup-row-main">
                                     <div class="pb-sup-person">
-                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}">${avatarInner}</span>
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'} ${fotoSup ? 'is-photo-clickable' : ''}"${avatarPhotoAttrs}>${avatarInner}</span>
                                         <div class="pb-sup-person-info">
                                             <div class="pb-sup-person-top">
                                                 <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nomEsc}</span>
+                                                ${badgeRolHtml}
                                                 <span class="pb-sup-status-txt ${activo ? 'is-active' : 'is-disabled'}">· ${activo ? 'Activo' : 'Deshabilitado'}</span>
                                             </div>
                                             ${emailHtml}
                                         </div>
                                     </div>
                                     <div class="pb-sup-row-actions">
-                                        <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-action="edit" data-id="${idEsc}">
-                                            <i class="fas fa-key"></i><span>${sup.email ? 'Correo / Clave' : 'Asignar correo'}</span>
-                                        </button>
-                                        <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}">
-                                            <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
-                                        </button>
-                                        <button type="button" class="pb-sup-act-btn is-danger ${isConfirmDel ? 'is-confirm' : ''}" data-action="delete" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}">
-                                            <i class="fas fa-trash-alt"></i><span>${isConfirmDel ? 'Confirmar' : 'Eliminar'}</span>
-                                        </button>
+                                        ${accionesFilaHtml}
                                     </div>
                                 </div>
-                                ${editPanel}
+                                ${puedeGestionarFila ? editPanel : ''}
                             </div>
                         `;
                     }).join('');
@@ -1166,6 +1203,32 @@ window.SUPERVISION_AUTH = (function () {
                             notificarCambio(data.supervisoresActivos);
                         } catch (err) {
                             mostrarMsg(err?.message || 'No se pudo actualizar el acceso.', 'err');
+                            btn.disabled = false;
+                            btn.innerHTML = orig;
+                        }
+                        return;
+                    }
+
+                    if (action === 'toggle-admin') {
+                        if (!esSuperAdmin) return;
+                        const nextRol = btn.getAttribute('data-next-rol') === 'admin' ? 'admin' : 'supervisor';
+                        btn.disabled = true;
+                        const orig = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                        try {
+                            const data = await cambiarRolSupervisorAPI({ id, nombre, email, rol: nextRol, linkedUid });
+                            rosterActual = data.supervisores || [];
+                            confirmarDeleteId = '';
+                            renderLista();
+                            mostrarMsg(
+                                nextRol === 'admin'
+                                    ? `${nombre} ahora tiene acceso de Administrador (sin permiso para nombrar otros administradores).`
+                                    : `${nombre} volvió a acceso normal de Supervisor.`,
+                                'ok'
+                            );
+                            notificarCambio(data.supervisoresActivos);
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo actualizar el rol.', 'err');
                             btn.disabled = false;
                             btn.innerHTML = orig;
                         }
@@ -1794,7 +1857,7 @@ window.SUPERVISION_AUTH = (function () {
         return huboCambios;
     }
 
-    // ==================== FOTOS DE PERFIL DE SUPERVISORES (VISTA ADMIN) ====================
+    // ==================== FOTOS DE PERFIL DE SUPERVISORES (VISTA ADMIN Y PROPIA) ====================
     function normalizarUrlFotoPerfil(url) {
         const u = String(url || '').trim();
         if (!u || !/^https?:\/\//i.test(u)) return '';
@@ -1803,6 +1866,94 @@ window.SUPERVISION_AUTH = (function () {
         const fileId = (m1 && m1[1]) || (/drive\.google\.com/i.test(u) && m2 && m2[1]) || '';
         if (fileId) return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w160`;
         return u;
+    }
+
+    function obtenerUrlFotoAltaResolucion(url) {
+        const u = String(url || '').trim();
+        if (!u || !/^https?:\/\//i.test(u)) return '';
+        const m1 = u.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i);
+        const m2 = u.match(/[?&]id=([^&#]+)/i);
+        const fileId = (m1 && m1[1]) || (/drive\.google\.com/i.test(u) && m2 && m2[1]) || '';
+        if (fileId) return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1200`;
+        if (/lh3\.googleusercontent\.com\/d\//i.test(u)) {
+            return u.replace(/=w\d+$/i, '=w1200');
+        }
+        return u;
+    }
+
+    let _avatarLightboxEl = null;
+    function cerrarVistaPreviaFotoPerfil() {
+        if (!_avatarLightboxEl) return;
+        _avatarLightboxEl.classList.remove('is-open');
+    }
+
+    function abrirVistaPreviaFotoPerfil(photoUrl, nombre = '') {
+        const urlFinal = obtenerUrlFotoAltaResolucion(photoUrl);
+        if (!urlFinal) return;
+        if (!_avatarLightboxEl) {
+            const overlay = document.createElement('div');
+            overlay.id = 'pbAvatarLightbox';
+            overlay.className = 'pb-avatar-lightbox';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-label', 'Vista previa de foto de perfil');
+            overlay.innerHTML = `
+                <div class="pb-avatar-lightbox-card">
+                    <button type="button" class="pb-avatar-lightbox-close" aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                    <div class="pb-avatar-lightbox-frame">
+                        <img class="pb-avatar-lightbox-img" src="" alt="Foto de perfil" referrerpolicy="no-referrer">
+                    </div>
+                    <div class="pb-avatar-lightbox-meta">
+                        <div class="pb-avatar-lightbox-name"></div>
+                    </div>
+                </div>
+            `;
+            overlay.addEventListener('click', (ev) => {
+                if (ev.target === overlay || ev.target.closest('.pb-avatar-lightbox-close')) {
+                    cerrarVistaPreviaFotoPerfil();
+                }
+            });
+            document.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Escape' && overlay.classList.contains('is-open')) {
+                    cerrarVistaPreviaFotoPerfil();
+                }
+            });
+            document.body.appendChild(overlay);
+            _avatarLightboxEl = overlay;
+        }
+        const imgEl = _avatarLightboxEl.querySelector('.pb-avatar-lightbox-img');
+        const nameEl = _avatarLightboxEl.querySelector('.pb-avatar-lightbox-name');
+        if (imgEl) {
+            imgEl.onerror = () => {
+                const fb = normalizarUrlFotoPerfil(photoUrl);
+                if (fb && imgEl.src !== fb) imgEl.src = fb;
+            };
+            imgEl.src = urlFinal;
+            imgEl.alt = nombre || 'Foto de perfil';
+        }
+        if (nameEl) {
+            nameEl.textContent = String(nombre || '').trim() || 'Foto de perfil';
+        }
+        requestAnimationFrame(() => _avatarLightboxEl && _avatarLightboxEl.classList.add('is-open'));
+    }
+
+    if (!window.__pbAvatarLightboxListenerAttached) {
+        window.__pbAvatarLightboxListenerAttached = true;
+        document.addEventListener('click', (ev) => {
+            const target = ev.target && ev.target.closest ? ev.target.closest('[data-pb-photo-url]') : null;
+            if (!target) return;
+            const ses = getSession();
+            const esSelf = target.getAttribute('data-pb-photo-self') === '1';
+            if (!esSelf && (!ses || ses.role !== 'admin')) return;
+            const url = target.getAttribute('data-pb-photo-url') || '';
+            const nombre = target.getAttribute('data-pb-photo-name') || '';
+            if (!url) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            abrirVistaPreviaFotoPerfil(url, nombre);
+        }, true);
     }
 
     function obtenerMapaFotosLocal() {
@@ -1850,13 +2001,19 @@ window.SUPERVISION_AUTH = (function () {
         const showName = opts.showName !== false;
         const iniciales = escapeHtml(obtenerInicialesSup(cleanName));
         const nameEsc = escapeHtml(cleanName);
-        const fotoUrl = normalizarUrlFotoPerfil(opts.photoUrl || obtenerFotoSupervisor(cleanName));
+        const rawUrl = String(opts.photoUrl || obtenerFotoSupervisor(cleanName) || '').trim();
+        const fotoUrl = normalizarUrlFotoPerfil(rawUrl);
+        const ses = getSession();
+        const esClickable = Boolean(fotoUrl && ses && ses.role === 'admin');
 
         const inner = fotoUrl
             ? `<img src="${escapeHtml(fotoUrl)}" alt="${nameEsc}" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="pb-sup-avatar-initials" style="display:none;">${iniciales}</span>`
             : `<span class="pb-sup-avatar-initials">${iniciales}</span>`;
 
-        const avatarSpan = `<span class="pb-sup-inline-avatar is-${size}${extraClass}" title="${nameEsc}">${inner}</span>`;
+        const photoAttrs = esClickable
+            ? ` data-pb-photo-url="${escapeHtml(rawUrl || fotoUrl)}" data-pb-photo-name="${nameEsc}" title="Ver foto de ${nameEsc}"`
+            : ` title="${nameEsc}"`;
+        const avatarSpan = `<span class="pb-sup-inline-avatar is-${size}${esClickable ? ' is-photo-clickable' : ''}${extraClass}"${photoAttrs}>${inner}</span>`;
         if (!showName) return avatarSpan;
         const labelHtml = opts.nameHtml !== undefined && opts.nameHtml !== null && opts.nameHtml !== ''
             ? opts.nameHtml
@@ -1895,6 +2052,7 @@ window.SUPERVISION_AUTH = (function () {
         agregarSupervisorAPI,
         actualizarEmailSupervisorAPI,
         cambiarEstadoSupervisorAPI,
+        cambiarRolSupervisorAPI,
         eliminarSupervisorAPI,
         listarClientesAdminAPI,
         agregarClienteAdminAPI,
@@ -1912,6 +2070,9 @@ window.SUPERVISION_AUTH = (function () {
         abrirModalGestionSupervisores,
         abrirModalGestionClientes,
         normalizarUrlFotoPerfil,
+        obtenerUrlFotoAltaResolucion,
+        abrirVistaPreviaFotoPerfil,
+        cerrarVistaPreviaFotoPerfil,
         obtenerFotoSupervisor,
         sincronizarFotosSupervisoresAdmin,
         renderAvatarSupervisorHtml

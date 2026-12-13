@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.1">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.5.1">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.2">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.5.2">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.5.1"></script>
-    <script src="js/supervision-firebase.js?v=3.5.1"></script>
-    <script src="js/supervision-auth.js?v=3.5.1"></script>
+    <script src="js/supervision-catalogos.js?v=3.5.2"></script>
+    <script src="js/supervision-firebase.js?v=3.5.2"></script>
+    <script src="js/supervision-auth.js?v=3.5.2"></script>
 </head>
 
 <body>
@@ -243,9 +243,9 @@
                 <!-- TAB 1: CUENTA Y APARIENCIA -->
                 <div class="cuenta-panel active" id="cuentaPanel-cuenta" role="tabpanel">
                     <div class="cuenta-profile">
-                        <button type="button" class="cuenta-avatar-picker" id="btnAvatarPicker" onclick="abrirSelectorFotoPerfil()" title="Cambiar foto de perfil" aria-label="Cambiar foto de perfil">
+                        <button type="button" class="cuenta-avatar-picker" id="btnAvatarPicker" onclick="accionClickFotoPerfil()" title="Ver foto de perfil" aria-label="Ver foto de perfil">
                             <div class="cuenta-profile-avatar" id="cuentaModalAvatar">US</div>
-                            <span class="cuenta-avatar-cam" aria-hidden="true"><i class="fas fa-camera"></i></span>
+                            <span class="cuenta-avatar-cam" onclick="event.stopPropagation(); abrirSelectorFotoPerfil();" title="Cambiar foto de perfil" role="button" tabindex="0"><i class="fas fa-camera"></i></span>
                         </button>
                         <input type="file" id="inputFotoPerfilSup" accept="image/*" style="display:none;">
                         <div class="cuenta-profile-info">
@@ -295,15 +295,6 @@
                                 <span class="cuenta-row-copy">
                                     <div class="cuenta-row-title">Cambiar contraseña</div>
                                     <div class="cuenta-row-sub">Actualiza tu clave de acceso</div>
-                                </span>
-                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                            </button>
-
-                            <button type="button" class="cuenta-row-btn" onclick="accionCambiarCuenta()">
-                                <span class="cuenta-row-icon"><i class="fas fa-repeat"></i></span>
-                                <span class="cuenta-row-copy">
-                                    <div class="cuenta-row-title">Cambiar de cuenta</div>
-                                    <div class="cuenta-row-sub">Ingresar con otro correo autorizado</div>
                                 </span>
                                 <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                             </button>
@@ -361,8 +352,8 @@
                             <button type="button" class="cuenta-row-btn" onclick="accionGestionSupervisores()">
                                 <span class="cuenta-row-icon"><i class="fas fa-users-cog"></i></span>
                                 <span class="cuenta-row-copy">
-                                    <div class="cuenta-row-title">Gestionar supervisores</div>
-                                    <div class="cuenta-row-sub">Altas, correos autorizados y estados</div>
+                                    <div class="cuenta-row-title">Gestionar Accesos</div>
+                                    <div class="cuenta-row-sub">Altas, correos autorizados, roles y estados</div>
                                 </span>
                                 <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                             </button>
@@ -518,6 +509,20 @@
             btnQuitar.disabled = Boolean(cargando);
             btnQuitar.style.display = tieneFoto ? 'inline-flex' : 'none';
         }
+    }
+
+    function accionClickFotoPerfil() {
+        if (_subiendoFotoPerfil || !window.SUPERVISION_AUTH) return;
+        const sesion = window.SUPERVISION_AUTH.getSession();
+        const url = String((sesion && sesion.photoUrl) || '').trim();
+        if (url && typeof window.SUPERVISION_AUTH.abrirVistaPreviaFotoPerfil === 'function') {
+            const nombreMostrar = (sesion && sesion.role === 'admin')
+                ? (sesion.displayName || 'Administrador')
+                : ((sesion && sesion.supervisor) || 'Supervisor');
+            window.SUPERVISION_AUTH.abrirVistaPreviaFotoPerfil(url, nombreMostrar);
+            return;
+        }
+        abrirSelectorFotoPerfil();
     }
 
     function abrirSelectorFotoPerfil() {
@@ -1000,28 +1005,6 @@
         cerrarModalCuenta();
         if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalCambiarPassword === 'function') {
             await window.SUPERVISION_AUTH.abrirModalCambiarPassword();
-        }
-    }
-
-    async function accionCambiarCuenta() {
-        cerrarModalCuenta();
-        detenerResumenRapidoMenu(false);
-        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
-            await window.SUPERVISION_AUTH.abrirModalLogin({
-                onSuccess: (nueva) => {
-                    sincronizarEstadoSesionMenu(true);
-                    if (window.Swal) {
-                        Swal.fire({
-                            icon: 'success',
-                            title: nueva.role === 'admin' ? 'Modo Administrador activo' : 'Sesión cambiada a ' + nueva.supervisor,
-                            toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
-                        });
-                    }
-                }
-            });
-            // Si el usuario canceló, reactivar el resumen de la sesión actual
-            const actual = window.SUPERVISION_AUTH.getSession();
-            if (actual) iniciarResumenRapidoMenu(actual, false);
         }
     }
 

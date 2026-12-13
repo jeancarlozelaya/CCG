@@ -15,7 +15,9 @@ window.SUPERVISION_CATALOGOS = (function () {
         { nombre: 'Henry Ávila', email: 'havila@grupomacdel.com' },
         { nombre: 'Mario Hernandez', email: 'mfhernandez@grupomacdel.com' },
         { nombre: 'Marvin Motiño', email: 'mmotino@grupomacdel.com' },
-        { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' }
+        { nombre: 'Nahún Barahona', email: 'nbarahona@grupomacdel.com' },
+        { nombre: 'Noe Izaguirre', email: 'nizaguirre@grupomacdel.com' },
+        { nombre: 'Victor Lara', email: 'vglara@grupomacdel.com' }
     ];
 
     const SUPERVISORES = SUPERVISORES_AUTORIZADOS_BASE.map(s => s.nombre);

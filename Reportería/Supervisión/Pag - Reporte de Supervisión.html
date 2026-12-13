@@ -19,12 +19,12 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.6">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.6">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.7">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.6"></script>
+    <script src="js/supervision-firebase.js?v=3.4.7"></script>
     <script src="js/supervision-auth.js?v=3.4.6"></script>
 </head>
 
@@ -217,155 +217,199 @@
                 </button>
             </div>
 
-            <div class="cuenta-profile">
-                <button type="button" class="cuenta-avatar-picker" id="btnAvatarPicker" onclick="abrirSelectorFotoPerfil()" title="Cambiar foto de perfil" aria-label="Cambiar foto de perfil">
-                    <div class="cuenta-profile-avatar" id="cuentaModalAvatar">US</div>
-                    <span class="cuenta-avatar-cam" aria-hidden="true"><i class="fas fa-camera"></i></span>
+            <div class="cuenta-tabs" role="tablist" aria-label="Secciones de cuenta">
+                <button type="button" class="cuenta-tab active" role="tab" aria-selected="true" data-cuenta-tab="cuenta" onclick="cambiarTabCuenta('cuenta')">
+                    <i class="fas fa-user"></i><span>Cuenta</span>
                 </button>
-                <input type="file" id="inputFotoPerfilSup" accept="image/*" style="display:none;">
-                <div class="cuenta-profile-info">
-                    <div class="cuenta-profile-name" id="cuentaModalNombre">—</div>
-                    <div class="cuenta-profile-role">
-                        <span class="cuenta-role-dot" aria-hidden="true"></span>
-                        <span id="cuentaModalRol">Sesión activa</span>
-                    </div>
-                    <div class="cuenta-profile-email" id="cuentaModalEmail"></div>
-                    <div class="cuenta-photo-actions">
-                        <button type="button" class="cuenta-photo-link" id="btnCambiarFotoPerfil" onclick="abrirSelectorFotoPerfil()">
-                            <i class="fas fa-camera"></i><span>Cambiar foto</span>
-                        </button>
-                        <button type="button" class="cuenta-photo-link is-remove" id="btnQuitarFotoPerfil" onclick="quitarFotoPerfil()" style="display:none;">
-                            <i class="fas fa-trash-alt"></i><span>Quitar</span>
-                        </button>
-                    </div>
-                </div>
+                <button type="button" class="cuenta-tab" role="tab" aria-selected="false" data-cuenta-tab="seguridad" onclick="cambiarTabCuenta('seguridad')">
+                    <i class="fas fa-shield-halved"></i><span>Seguridad</span>
+                </button>
+                <button type="button" class="cuenta-tab" role="tab" aria-selected="false" id="cuentaTabBtnAdmin" data-cuenta-tab="admin" onclick="cambiarTabCuenta('admin')" style="display:none;">
+                    <i class="fas fa-sliders"></i><span>Admin</span>
+                </button>
+                <button type="button" class="cuenta-tab" role="tab" aria-selected="false" id="cuentaTabBtnFirebase" data-cuenta-tab="firebase" onclick="cambiarTabCuenta('firebase')" style="display:none;">
+                    <i class="fas fa-fire"></i><span>Firebase</span>
+                </button>
             </div>
 
-            <!-- Controles exclusivos de Administrador -->
-            <div class="cuenta-section" id="cuentaSeccionAdmin" style="display:none;">
-                <div class="cuenta-section-title">Administración</div>
-
-                <div class="cuenta-gps-row">
-                    <div class="cuenta-gps-text">
-                        <div class="cuenta-gps-title">
-                            <i class="fas fa-location-dot" style="color:var(--sup-brand);"></i>
-                            <span>Ubicación obligatoria en reportes</span>
-                        </div>
-                        <div class="cuenta-gps-state" id="pbAdminGpsState">Consultando...</div>
-                        <div class="cuenta-gps-desc" id="pbAdminGpsDesc">Cargando configuración actual...</div>
-                    </div>
-                    <label class="cuenta-switch" aria-label="Activar o desactivar ubicación obligatoria">
-                        <input type="checkbox" id="pbAdminGpsToggle" disabled>
-                        <span class="cuenta-switch-track"></span>
-                        <span class="cuenta-switch-knob"></span>
-                    </label>
-                </div>
-
-                <div class="cuenta-actions-list" style="margin-top:10px;">
-                    <button type="button" class="cuenta-row-btn" onclick="accionGestionSupervisores()">
-                        <span class="cuenta-row-icon"><i class="fas fa-users-cog"></i></span>
-                        <span class="cuenta-row-copy">
-                            <div class="cuenta-row-title">Gestionar supervisores</div>
-                            <div class="cuenta-row-sub">Altas, correos autorizados y estados</div>
-                        </span>
-                        <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                    </button>
-                </div>
-
-                <!-- Monitor de consumo diario de Firebase (solo Admin) -->
-                <div class="cuenta-quota-card" id="pbAdminQuotaCard">
-                    <div class="cuenta-quota-head">
-                        <div class="cuenta-quota-title-wrap">
-                            <span class="cuenta-quota-icon"><i class="fas fa-fire"></i></span>
-                            <div>
-                                <div class="cuenta-quota-title">Consumo diario de Firebase</div>
-                                <div class="cuenta-quota-sub" id="pbQuotaSub">Consultando consumo de hoy...</div>
+            <div class="cuenta-panels">
+                <!-- TAB 1: CUENTA Y APARIENCIA -->
+                <div class="cuenta-panel active" id="cuentaPanel-cuenta" role="tabpanel">
+                    <div class="cuenta-profile">
+                        <button type="button" class="cuenta-avatar-picker" id="btnAvatarPicker" onclick="abrirSelectorFotoPerfil()" title="Cambiar foto de perfil" aria-label="Cambiar foto de perfil">
+                            <div class="cuenta-profile-avatar" id="cuentaModalAvatar">US</div>
+                            <span class="cuenta-avatar-cam" aria-hidden="true"><i class="fas fa-camera"></i></span>
+                        </button>
+                        <input type="file" id="inputFotoPerfilSup" accept="image/*" style="display:none;">
+                        <div class="cuenta-profile-info">
+                            <div class="cuenta-profile-name" id="cuentaModalNombre">—</div>
+                            <div class="cuenta-profile-role">
+                                <span class="cuenta-role-dot" aria-hidden="true"></span>
+                                <span id="cuentaModalRol">Sesión activa</span>
+                            </div>
+                            <div class="cuenta-profile-email" id="cuentaModalEmail"></div>
+                            <div class="cuenta-photo-actions">
+                                <button type="button" class="cuenta-photo-link" id="btnCambiarFotoPerfil" onclick="abrirSelectorFotoPerfil()">
+                                    <i class="fas fa-camera"></i><span>Cambiar foto</span>
+                                </button>
+                                <button type="button" class="cuenta-photo-link is-remove" id="btnQuitarFotoPerfil" onclick="quitarFotoPerfil()" style="display:none;">
+                                    <i class="fas fa-trash-alt"></i><span>Quitar</span>
+                                </button>
                             </div>
                         </div>
-                        <button type="button" class="cuenta-quota-refresh" id="btnRefrescarQuota" onclick="cargarConsumoFirebaseModal(true)" title="Actualizar consumo">
-                            <i class="fas fa-rotate" id="iconRefrescarQuota"></i>
-                        </button>
                     </div>
 
-                    <div class="cuenta-quota-metric">
-                        <div class="cuenta-quota-row">
-                            <span class="cuenta-quota-label">Lecturas de hoy</span>
-                            <span class="cuenta-quota-nums" id="pbQuotaReadsVal">— <span>/ 50,000</span></span>
+                    <div class="cuenta-section">
+                        <div class="cuenta-section-title">Apariencia</div>
+                        <div class="cuenta-gps-row">
+                            <div class="cuenta-gps-text">
+                                <div class="cuenta-gps-title">
+                                    <i class="fas fa-moon" style="color:var(--sup-brand);"></i>
+                                    <span>Modo oscuro</span>
+                                </div>
+                                <div class="cuenta-gps-desc" id="pbThemeDarkDesc">Aplica en todo el módulo de Supervisión.</div>
+                            </div>
+                            <label class="cuenta-switch" aria-label="Activar o desactivar modo oscuro">
+                                <input type="checkbox" id="pbThemeDarkToggle">
+                                <span class="cuenta-switch-track"></span>
+                                <span class="cuenta-switch-knob"></span>
+                            </label>
                         </div>
-                        <div class="cuenta-quota-bar">
-                            <div class="cuenta-quota-fill is-ok" id="pbQuotaReadsBar"></div>
-                        </div>
-                    </div>
-
-                    <div class="cuenta-quota-metric">
-                        <div class="cuenta-quota-row">
-                            <span class="cuenta-quota-label">Escrituras / borrados</span>
-                            <span class="cuenta-quota-nums" id="pbQuotaWritesVal">— <span>/ 20,000</span></span>
-                        </div>
-                        <div class="cuenta-quota-bar">
-                            <div class="cuenta-quota-fill is-ok" id="pbQuotaWritesBar"></div>
-                        </div>
-                    </div>
-
-                    <div class="cuenta-quota-foot">
-                        <span id="pbQuotaCacheTxt">Ahorro caché: <strong>—</strong></span>
-                        <span id="pbQuotaResetTxt">Reinicio en <strong>—</strong></span>
-                    </div>
-                    <div class="cuenta-quota-note" id="pbQuotaNote">
-                        Estimado acumulado del equipo antes del límite gratuito diario (se reinicia a medianoche hora Pacífico).
                     </div>
                 </div>
-            </div>
 
-            <!-- Apariencia -->
-            <div class="cuenta-section">
-                <div class="cuenta-section-title">Apariencia</div>
-                <div class="cuenta-gps-row">
-                    <div class="cuenta-gps-text">
-                        <div class="cuenta-gps-title">
-                            <i class="fas fa-moon" style="color:var(--sup-brand);"></i>
-                            <span>Modo oscuro</span>
+                <!-- TAB 2: SEGURIDAD Y SESIÓN -->
+                <div class="cuenta-panel" id="cuentaPanel-seguridad" role="tabpanel">
+                    <div class="cuenta-section">
+                        <div class="cuenta-section-title">Seguridad y sesión</div>
+                        <div class="cuenta-actions-list">
+                            <button type="button" class="cuenta-row-btn" onclick="accionCambiarPassword()">
+                                <span class="cuenta-row-icon"><i class="fas fa-key"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Cambiar contraseña</div>
+                                    <div class="cuenta-row-sub">Actualiza tu clave de acceso</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
+
+                            <button type="button" class="cuenta-row-btn" onclick="accionCambiarCuenta()">
+                                <span class="cuenta-row-icon"><i class="fas fa-repeat"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Cambiar de cuenta</div>
+                                    <div class="cuenta-row-sub">Ingresar con otro correo autorizado</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
+
+                            <button type="button" class="cuenta-row-btn is-danger" onclick="accionCerrarSesion()">
+                                <span class="cuenta-row-icon"><i class="fas fa-right-from-bracket"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Cerrar sesión</div>
+                                    <div class="cuenta-row-sub">Salir de este dispositivo</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
                         </div>
-                        <div class="cuenta-gps-desc" id="pbThemeDarkDesc">Aplica en todo el módulo de Supervisión.</div>
                     </div>
-                    <label class="cuenta-switch" aria-label="Activar o desactivar modo oscuro">
-                        <input type="checkbox" id="pbThemeDarkToggle">
-                        <span class="cuenta-switch-track"></span>
-                        <span class="cuenta-switch-knob"></span>
-                    </label>
                 </div>
-            </div>
 
-            <!-- Seguridad y cambio de sesión -->
-            <div class="cuenta-section">
-                <div class="cuenta-section-title">Seguridad y sesión</div>
-                <div class="cuenta-actions-list">
-                    <button type="button" class="cuenta-row-btn" onclick="accionCambiarPassword()">
-                        <span class="cuenta-row-icon"><i class="fas fa-key"></i></span>
-                        <span class="cuenta-row-copy">
-                            <div class="cuenta-row-title">Cambiar contraseña</div>
-                            <div class="cuenta-row-sub">Actualiza tu clave de acceso</div>
-                        </span>
-                        <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                    </button>
+                <!-- TAB 3: ADMINISTRACIÓN (SOLO ADMIN) -->
+                <div class="cuenta-panel" id="cuentaPanel-admin" role="tabpanel">
+                    <div class="cuenta-section" id="cuentaSeccionAdmin">
+                        <div class="cuenta-section-title">Control operativo</div>
 
-                    <button type="button" class="cuenta-row-btn" onclick="accionCambiarCuenta()">
-                        <span class="cuenta-row-icon"><i class="fas fa-repeat"></i></span>
-                        <span class="cuenta-row-copy">
-                            <div class="cuenta-row-title">Cambiar de cuenta</div>
-                            <div class="cuenta-row-sub">Ingresar con otro correo autorizado</div>
-                        </span>
-                        <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                    </button>
+                        <div class="cuenta-gps-row">
+                            <div class="cuenta-gps-text">
+                                <div class="cuenta-gps-title">
+                                    <i class="fas fa-location-dot" style="color:var(--sup-brand);"></i>
+                                    <span>Ubicación obligatoria en reportes</span>
+                                </div>
+                                <div class="cuenta-gps-state" id="pbAdminGpsState">Consultando...</div>
+                                <div class="cuenta-gps-desc" id="pbAdminGpsDesc">Cargando configuración actual...</div>
+                            </div>
+                            <label class="cuenta-switch" aria-label="Activar o desactivar ubicación obligatoria">
+                                <input type="checkbox" id="pbAdminGpsToggle" disabled>
+                                <span class="cuenta-switch-track"></span>
+                                <span class="cuenta-switch-knob"></span>
+                            </label>
+                        </div>
 
-                    <button type="button" class="cuenta-row-btn is-danger" onclick="accionCerrarSesion()">
-                        <span class="cuenta-row-icon"><i class="fas fa-right-from-bracket"></i></span>
-                        <span class="cuenta-row-copy">
-                            <div class="cuenta-row-title">Cerrar sesión</div>
-                            <div class="cuenta-row-sub">Salir de este dispositivo</div>
-                        </span>
-                        <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                    </button>
+                        <div class="cuenta-actions-list" style="margin-top:10px;">
+                            <button type="button" class="cuenta-row-btn" onclick="accionGestionSupervisores()">
+                                <span class="cuenta-row-icon"><i class="fas fa-users-cog"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Gestionar supervisores</div>
+                                    <div class="cuenta-row-sub">Altas, correos autorizados y estados</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- TAB 4: CONSUMO DIARIO DE FIREBASE (SOLO ADMIN) -->
+                <div class="cuenta-panel" id="cuentaPanel-firebase" role="tabpanel">
+                    <div class="cuenta-section">
+                        <div class="cuenta-quota-card" id="pbAdminQuotaCard">
+                            <div class="cuenta-quota-head">
+                                <div class="cuenta-quota-title-wrap">
+                                    <span class="cuenta-quota-icon"><i class="fas fa-fire"></i></span>
+                                    <div>
+                                        <div class="cuenta-quota-title">Consumo global del equipo (hoy)</div>
+                                        <div class="cuenta-quota-sub" id="pbQuotaSub">Consultando consumo de hoy...</div>
+                                    </div>
+                                </div>
+                                <button type="button" class="cuenta-quota-refresh" id="btnRefrescarQuota" onclick="cargarConsumoFirebaseModal(true)" title="Actualizar consumo global">
+                                    <i class="fas fa-rotate" id="iconRefrescarQuota"></i>
+                                </button>
+                            </div>
+
+                            <div class="cuenta-quota-metric">
+                                <div class="cuenta-quota-row">
+                                    <span class="cuenta-quota-label">Lecturas del equipo hoy</span>
+                                    <span class="cuenta-quota-nums" id="pbQuotaReadsVal">— <span>/ 50,000</span></span>
+                                </div>
+                                <div class="cuenta-quota-bar">
+                                    <div class="cuenta-quota-fill is-ok" id="pbQuotaReadsBar"></div>
+                                </div>
+                            </div>
+
+                            <div class="cuenta-quota-metric">
+                                <div class="cuenta-quota-row">
+                                    <span class="cuenta-quota-label">Escrituras / borrados hoy</span>
+                                    <span class="cuenta-quota-nums" id="pbQuotaWritesVal">— <span>/ 20,000</span></span>
+                                </div>
+                                <div class="cuenta-quota-bar">
+                                    <div class="cuenta-quota-fill is-ok" id="pbQuotaWritesBar"></div>
+                                </div>
+                            </div>
+
+                            <div class="cuenta-quota-split">
+                                <div class="cuenta-quota-mini">
+                                    <div class="cuenta-quota-mini-lbl">Solo este dispositivo</div>
+                                    <div class="cuenta-quota-mini-val" id="pbQuotaLocalSplit">—</div>
+                                </div>
+                                <div class="cuenta-quota-mini">
+                                    <div class="cuenta-quota-mini-lbl">Ahorro por caché (equipo)</div>
+                                    <div class="cuenta-quota-mini-val" id="pbQuotaCacheTxt">—</div>
+                                </div>
+                            </div>
+
+                            <div class="cuenta-quota-foot">
+                                <span id="pbQuotaResetTxt">Reinicio en <strong>—</strong></span>
+                                <span>Corte hora Pacífico</span>
+                            </div>
+
+                            <div class="cuenta-quota-note" id="pbQuotaNote">
+                                Suma el uso reportado hoy por todos los dispositivos del módulo de Supervisión sin sumar al refrescar. Para el total oficial facturable del proyecto completo abre la consola de Firebase.
+                            </div>
+
+                            <a id="pbQuotaConsoleLink" class="cuenta-quota-console-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">
+                                <i class="fas fa-arrow-up-right-from-square"></i>
+                                <span>Ver consumo oficial en Firebase Console</span>
+                            </a>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -608,7 +652,56 @@
         }
     }
 
-    function abrirModalCuenta() {
+    let _cuentaTabActual = 'cuenta';
+    let _gpsModalCargado = false;
+
+    function cargarEstadoGpsEnModal() {
+        const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+        if (!sesion || sesion.role !== 'admin') return;
+        if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.obtenerPoliticaGps !== 'function') return;
+
+        const cachedPol = typeof window.SUPERVISION_FB.leerCachePoliticaGps === 'function'
+            ? window.SUPERVISION_FB.leerCachePoliticaGps()
+            : null;
+        if (cachedPol) {
+            pintarEstadoGpsModal(Boolean(cachedPol.gpsObligatorio), false);
+        } else {
+            pintarEstadoGpsModal(false, true);
+        }
+        if (_gpsModalCargado && cachedPol) return;
+        _gpsModalCargado = true;
+        window.SUPERVISION_FB.obtenerPoliticaGps(false).then((pol) => {
+            const info = pol && pol.updatedBy ? `Último cambio: ${pol.updatedBy}` : '';
+            pintarEstadoGpsModal(Boolean(pol && pol.gpsObligatorio), false, info);
+        }).catch(() => {
+            pintarEstadoGpsModal(Boolean(cachedPol && cachedPol.gpsObligatorio), false);
+        });
+    }
+
+    function cambiarTabCuenta(tabId) {
+        const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+        const esAdmin = Boolean(sesion && sesion.role === 'admin');
+        const permitidos = esAdmin ? ['cuenta', 'seguridad', 'admin', 'firebase'] : ['cuenta', 'seguridad'];
+        const destino = permitidos.includes(tabId) ? tabId : 'cuenta';
+        _cuentaTabActual = destino;
+
+        document.querySelectorAll('.cuenta-tab[data-cuenta-tab]').forEach((btn) => {
+            const activo = btn.getAttribute('data-cuenta-tab') === destino;
+            btn.classList.toggle('active', activo);
+            btn.setAttribute('aria-selected', activo ? 'true' : 'false');
+        });
+        document.querySelectorAll('.cuenta-panel').forEach((panel) => {
+            panel.classList.toggle('active', panel.id === `cuentaPanel-${destino}`);
+        });
+
+        if (destino === 'admin' && esAdmin) {
+            cargarEstadoGpsEnModal();
+        } else if (destino === 'firebase' && esAdmin) {
+            cargarConsumoFirebaseModal(false);
+        }
+    }
+
+    function abrirModalCuenta(tabInicial = 'cuenta') {
         if (!window.SUPERVISION_AUTH) return;
         const sesion = window.SUPERVISION_AUTH.getSession();
         if (!sesion) {
@@ -618,13 +711,13 @@
 
         const esAdmin = sesion.role === 'admin';
         const nombreMostrar = esAdmin ? (sesion.displayName || 'Administrador') : (sesion.supervisor || 'Supervisor');
-        const iniciales = obtenerIniciales(nombreMostrar);
 
         const avatarEl = document.getElementById('cuentaModalAvatar');
         const nombreEl = document.getElementById('cuentaModalNombre');
         const rolEl = document.getElementById('cuentaModalRol');
         const emailEl = document.getElementById('cuentaModalEmail');
-        const adminSec = document.getElementById('cuentaSeccionAdmin');
+        const tabBtnAdmin = document.getElementById('cuentaTabBtnAdmin');
+        const tabBtnFirebase = document.getElementById('cuentaTabBtnFirebase');
 
         if (avatarEl) {
             pintarAvatarElemento(avatarEl, nombreMostrar, sesion.photoUrl || '');
@@ -638,28 +731,10 @@
             emailEl.textContent = sesion.email || '';
             emailEl.style.display = sesion.email ? 'block' : 'none';
         }
-        if (adminSec) adminSec.style.display = esAdmin ? 'block' : 'none';
+        if (tabBtnAdmin) tabBtnAdmin.style.display = esAdmin ? 'inline-flex' : 'none';
+        if (tabBtnFirebase) tabBtnFirebase.style.display = esAdmin ? 'inline-flex' : 'none';
 
-        if (esAdmin && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
-            const cachedPol = typeof window.SUPERVISION_FB.leerCachePoliticaGps === 'function'
-                ? window.SUPERVISION_FB.leerCachePoliticaGps()
-                : null;
-            if (cachedPol) {
-                pintarEstadoGpsModal(Boolean(cachedPol.gpsObligatorio), false);
-            } else {
-                pintarEstadoGpsModal(false, true);
-            }
-            window.SUPERVISION_FB.obtenerPoliticaGps(true).then((pol) => {
-                const info = pol && pol.updatedBy ? `Último cambio: ${pol.updatedBy}` : '';
-                pintarEstadoGpsModal(Boolean(pol && pol.gpsObligatorio), false, info);
-            }).catch(() => {
-                pintarEstadoGpsModal(Boolean(cachedPol && cachedPol.gpsObligatorio), false);
-            });
-        }
-
-        if (esAdmin) {
-            cargarConsumoFirebaseModal(false);
-        }
+        cambiarTabCuenta(tabInicial);
 
         document.getElementById('cuentaModalBackdrop')?.classList.add('open');
         document.getElementById('cuentaModalWrap')?.classList.add('open');
@@ -683,7 +758,7 @@
         const subEl = document.getElementById('pbQuotaSub');
         if (btn) btn.disabled = true;
         if (icon) icon.classList.add('fa-spin');
-        if (subEl && forzarRed) subEl.textContent = 'Actualizando consumo...';
+        if (subEl && forzarRed) subEl.textContent = 'Consultando consumo global...';
 
         try {
             const res = await window.SUPERVISION_FB.obtenerResumenConsumoFirebase(forzarRed);
@@ -705,9 +780,16 @@
             pintarBarraConsumo(document.getElementById('pbQuotaReadsBar'), pctR);
             pintarBarraConsumo(document.getElementById('pbQuotaWritesBar'), pctW);
 
+            const localSplitEl = document.getElementById('pbQuotaLocalSplit');
+            if (localSplitEl) {
+                const locR = res.local ? (res.local.lecturas || 0) : 0;
+                const locW = res.local ? (res.local.escriturasTotales || 0) : 0;
+                localSplitEl.textContent = `${fmt(locR)} lect. · ${fmt(locW)} escr.`;
+            }
+
             const cacheEl = document.getElementById('pbQuotaCacheTxt');
             if (cacheEl) {
-                cacheEl.innerHTML = `Ahorro caché: <strong>${fmt(res.totales.ahorroCache || 0)} ops</strong>`;
+                cacheEl.textContent = `${fmt(res.totales.ahorroCache || 0)} ops ahorradas`;
             }
 
             const mins = Number(res.minutosHastaReinicio || 0);
@@ -719,14 +801,18 @@
             }
 
             if (subEl) {
-                const origenTxt = res.fuente === 'local' ? 'Este dispositivo' : 'Equipo completo';
+                const origenTxt = res.fuente === 'local' ? 'Sin conexión (solo local)' : 'Todos los dispositivos';
                 subEl.textContent = `${origenTxt} · Corte ${res.fecha}`;
             }
 
-            const noteEl = document.getElementById('pbQuotaNote');
-            if (noteEl) {
-                const localOps = (res.local ? (res.local.lecturas || 0) : 0);
-                noteEl.textContent = `Este dispositivo hoy: ${fmt(localOps)} lecturas · Plan gratuito cubre 50,000 lecturas y 20,000 escrituras/día.`;
+            const consoleLink = document.getElementById('pbQuotaConsoleLink');
+            if (consoleLink) {
+                if (res.consoleUrl) {
+                    consoleLink.href = res.consoleUrl;
+                    consoleLink.style.display = 'flex';
+                } else {
+                    consoleLink.style.display = 'none';
+                }
             }
         } catch (err) {
             if (subEl) subEl.textContent = 'No se pudo consultar el consumo';

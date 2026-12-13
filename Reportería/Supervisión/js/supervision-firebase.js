@@ -111,8 +111,8 @@ window.SUPERVISION_FB = (function () {
 
     let rawSdk = null;
     const USAGE_STORAGE_KEY = 'pibrisa_fb_usage_v1';
-    const USAGE_FLUSH_INTERVAL_MS = 8 * 60 * 1000;
-    const USAGE_FLUSH_MIN_OPS = 15;
+    const USAGE_FLUSH_INTERVAL_MS = 90 * 1000;
+    const USAGE_FLUSH_MIN_OPS = 5;
     let _usageFlushInFlight = null;
     let _usageFlushTimer = null;
     let _usageTeamCache = null;
@@ -212,7 +212,9 @@ window.SUPERVISION_FB = (function () {
 
         const pendingOps = st.pending.lecturas + st.pending.escrituras + st.pending.eliminaciones;
         const elapsed = Date.now() - (st.lastFlushAt || 0);
-        if (pendingOps >= USAGE_FLUSH_MIN_OPS && elapsed >= USAGE_FLUSH_INTERVAL_MS && auth && auth.currentUser) {
+        const huboEscrituraReal = (w > 0 || d > 0);
+        const debeEnviar = (huboEscrituraReal && elapsed >= 15000) || (pendingOps >= USAGE_FLUSH_MIN_OPS && elapsed >= USAGE_FLUSH_INTERVAL_MS);
+        if (debeEnviar && auth && auth.currentUser) {
             if (_usageFlushTimer) clearTimeout(_usageFlushTimer);
             _usageFlushTimer = setTimeout(() => {
                 forzarEnvioConsumoFirebase({ silent: true }).catch(() => {});
@@ -232,7 +234,7 @@ window.SUPERVISION_FB = (function () {
         const payload = {
             fecha,
             lecturas: rawSdk.increment(p.lecturas),
-            escrituras: rawSdk.increment(p.escrituras + 1),
+            escrituras: rawSdk.increment(p.escrituras),
             eliminaciones: rawSdk.increment(p.eliminaciones),
             ahorroCache: rawSdk.increment(p.ahorroCache),
             updatedAt: rawSdk.serverTimestamp()
@@ -247,7 +249,6 @@ window.SUPERVISION_FB = (function () {
                     latest.pending.escrituras = Math.max(0, latest.pending.escrituras - p.escrituras);
                     latest.pending.eliminaciones = Math.max(0, latest.pending.eliminaciones - p.eliminaciones);
                     latest.pending.ahorroCache = Math.max(0, latest.pending.ahorroCache - p.ahorroCache);
-                    latest.local.escrituras += 1;
                     latest.lastFlushAt = Date.now();
                     guardarEstadoUsoLocal(latest);
                 }
@@ -263,15 +264,21 @@ window.SUPERVISION_FB = (function () {
     }
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        window.addEventListener('pagehide', () => {
+        const intentarFlushPendiente = (minOps) => {
             try {
                 const st = leerEstadoUsoLocal();
-                const ops = st.pending.lecturas + st.pending.escrituras + st.pending.eliminaciones;
-                if (ops >= 5 && db && rawSdk && auth && auth.currentUser) {
+                const ops = st.pending.lecturas + st.pending.escrituras + st.pending.eliminaciones + st.pending.ahorroCache;
+                if (ops >= minOps && db && rawSdk && auth && auth.currentUser) {
                     forzarEnvioConsumoFirebase({ silent: true }).catch(() => {});
                 }
             } catch (e) {}
-        });
+        };
+        window.addEventListener('pagehide', () => intentarFlushPendiente(1));
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'hidden') intentarFlushPendiente(1);
+            });
+        }
     }
 
     async function obtenerResumenConsumoFirebase(forzarRed = false) {
@@ -282,17 +289,20 @@ window.SUPERVISION_FB = (function () {
         let equipo = null;
         let fuenteEquipo = 'local';
         if (user && db && rawSdk) {
-            try {
-                await forzarEnvioConsumoFirebase({ silent: true });
-            } catch (e) {}
+            const pendTotal = stInicial.pending.lecturas + stInicial.pending.escrituras + stInicial.pending.eliminaciones + stInicial.pending.ahorroCache;
+            if (pendTotal > 0) {
+                try {
+                    await forzarEnvioConsumoFirebase({ silent: true });
+                } catch (e) {}
+            }
             const cacheValido = !forzarRed && _usageTeamCache && _usageTeamCache.fecha === fecha && (Date.now() - _usageTeamCacheAt) < 90000;
             if (cacheValido) {
                 equipo = { ..._usageTeamCache };
                 fuenteEquipo = 'cache';
             } else {
                 try {
+                    // Lectura interna de telemetría con rawSdk: no se auto-contabiliza ni provoca escrituras fantasma al refrescar
                     const snap = await rawSdk.getDoc(rawSdk.doc(db, 'sup_metricas_uso', fecha));
-                    registrarOperacionFirebase({ lecturas: 1 });
                     const d = snap.exists() ? (snap.data() || {}) : {};
                     equipo = {
                         fecha,
@@ -330,12 +340,16 @@ window.SUPERVISION_FB = (function () {
             escriturasEnterprise: 40000
         };
         const minsReinicio = calcularMinutosHastaReinicioPacifico();
+        const consoleUrl = (fbConfig && fbConfig.projectId)
+            ? `https://console.firebase.google.com/project/${encodeURIComponent(fbConfig.projectId)}/firestore/databases/${encodeURIComponent(fbConfig.firestoreDatabaseId || '(default)')}/usage`
+            : '';
 
         return {
             fecha,
             fuente: equipo ? fuenteEquipo : 'local',
             limites,
             minutosHastaReinicio: minsReinicio,
+            consoleUrl,
             totales: {
                 lecturas: totalLecturas,
                 escrituras: totalEscrituras,
@@ -343,7 +357,10 @@ window.SUPERVISION_FB = (function () {
                 escriturasTotales: totalEscrituras + totalEliminaciones,
                 ahorroCache: totalAhorroCache
             },
-            local: { ...st.local },
+            local: {
+                ...st.local,
+                escriturasTotales: (st.local.escrituras || 0) + (st.local.eliminaciones || 0)
+            },
             pendienteEnvio: { ...st.pending }
         };
     }

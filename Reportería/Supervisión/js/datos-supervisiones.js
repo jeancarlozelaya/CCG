@@ -3748,6 +3748,8 @@
 
         let mapaVistaModo = 'todos'; // 'todos' | 'ruta'
         let mapaRutaLayer = null;
+        let mapaGeocercaLayer = null;
+        let mapaReportesById = new Map();
         let mapaRutaSupActual = '';
         let mapaRutaFechaActual = '';
 
@@ -3829,8 +3831,100 @@
                 satelite: capaSateliteGrupo
             };
             cambiarTipoMapa(mapaTipoVista);
+            mapaGeocercaLayer = L.layerGroup().addTo(mapaLeaflet);
             mapaRutaLayer = L.layerGroup().addTo(mapaLeaflet);
             mapaMarkersLayer = L.layerGroup().addTo(mapaLeaflet);
+        }
+
+        function formatearDistanciaGeo(metros) {
+            const n = Number(metros);
+            if (!Number.isFinite(n)) return '—';
+            return n >= 1000 ? `${(n / 1000).toFixed(2)} km` : `${Math.round(n)} m`;
+        }
+
+        function evaluarEstadoGeocercaReporte(rep) {
+            if (!rep) return null;
+            const tieneRadio = Number.isFinite(Number(rep.geocercaRadioM)) && Number(rep.geocercaRadioM) > 0;
+            const tieneEval = typeof rep.geocercaFinOk === 'boolean' || typeof rep.geocercaInicioOk === 'boolean';
+            if (!tieneRadio && !tieneEval) return null;
+            const inicioOk = typeof rep.geocercaInicioOk === 'boolean' ? rep.geocercaInicioOk : null;
+            const finOk = typeof rep.geocercaFinOk === 'boolean' ? rep.geocercaFinOk : null;
+            const todoOk = (inicioOk !== false) && (finOk !== false);
+            return {
+                radioM: tieneRadio ? Math.round(Number(rep.geocercaRadioM)) : null,
+                nivel: String(rep.geocercaNivel || ''),
+                nombre: String(rep.geocercaNombre || ''),
+                inicioOk,
+                inicioDistM: Number.isFinite(Number(rep.geocercaInicioDistM)) ? Math.round(Number(rep.geocercaInicioDistM)) : null,
+                finOk,
+                finDistM: Number.isFinite(Number(rep.geocercaFinDistM)) ? Math.round(Number(rep.geocercaFinDistM)) : null,
+                lat: Number.isFinite(Number(rep.geocercaLat)) ? Number(rep.geocercaLat) : null,
+                lng: Number.isFinite(Number(rep.geocercaLng)) ? Number(rep.geocercaLng) : null,
+                todoOk
+            };
+        }
+
+        function construirChipGeocercaMapa(rep) {
+            const geo = evaluarEstadoGeocercaReporte(rep);
+            if (!geo) return '';
+            const cls = geo.todoOk ? 'geo-ok' : 'geo-warn';
+            const ico = geo.todoOk ? 'fa-shield-alt' : 'fa-exclamation-triangle';
+            const distRef = geo.finDistM !== null ? formatearDistanciaGeo(geo.finDistM) : (geo.inicioDistM !== null ? formatearDistanciaGeo(geo.inicioDistM) : '');
+            const lbl = geo.todoOk
+                ? `En sitio${distRef ? ` (${distRef})` : ''}`
+                : `Fuera geocerca${distRef ? ` (${distRef})` : ''}`;
+            const title = `Geocerca ${geo.radioM ? geo.radioM + ' m' : ''}${geo.inicioDistM !== null ? ` · Inicio: ${formatearDistanciaGeo(geo.inicioDistM)}` : ''}${geo.finDistM !== null ? ` · Envío: ${formatearDistanciaGeo(geo.finDistM)}` : ''}`;
+            return `<span class="mapa-meta-chip ${cls}" title="${escapeHtml(title)}"><i class="fas ${ico}"></i>${escapeHtml(lbl)}</span>`;
+        }
+
+        function mostrarGeocercaEnMapa(rep) {
+            if (!mapaLeaflet || !mapaGeocercaLayer) return;
+            mapaGeocercaLayer.clearLayers();
+            if (!rep) return;
+
+            const geo = evaluarEstadoGeocercaReporte(rep);
+            if (geo && geo.lat !== null && geo.lng !== null && geo.radioM) {
+                const color = geo.todoOk ? '#16a34a' : '#dc2626';
+                L.circle([geo.lat, geo.lng], {
+                    radius: geo.radioM,
+                    color,
+                    weight: 2,
+                    dashArray: '6, 5',
+                    fillColor: color,
+                    fillOpacity: 0.14
+                }).addTo(mapaGeocercaLayer);
+
+                L.circleMarker([geo.lat, geo.lng], {
+                    radius: 4.5,
+                    color: '#ffffff',
+                    weight: 2,
+                    fillColor: color,
+                    fillOpacity: 1
+                }).bindTooltip(`Centro geocerca (${geo.radioM} m)`, { direction: 'top' }).addTo(mapaGeocercaLayer);
+            }
+
+            // Mostrar también punto de inicio del reporte si existe y se distingue del punto de envío
+            const tieneIni = Number.isFinite(Number(rep.gpsInicioLat)) && Number.isFinite(Number(rep.gpsInicioLng));
+            if (tieneIni && tieneGpsValido(rep)) {
+                const d = calcularDistanciaMetros(rep.gpsInicioLat, rep.gpsInicioLng, rep.gpsLat, rep.gpsLng);
+                if (d !== null && d >= 5) {
+                    const pIni = [Number(rep.gpsInicioLat), Number(rep.gpsInicioLng)];
+                    const pFin = [Number(rep.gpsLat), Number(rep.gpsLng)];
+                    L.polyline([pIni, pFin], {
+                        color: '#0ea5e9',
+                        weight: 2.5,
+                        opacity: 0.85,
+                        dashArray: '4, 6'
+                    }).addTo(mapaGeocercaLayer);
+                    L.circleMarker(pIni, {
+                        radius: 6,
+                        color: '#ffffff',
+                        weight: 2,
+                        fillColor: '#16a34a',
+                        fillOpacity: 1
+                    }).bindTooltip(`Inicio de supervisión (${formatearDistanciaGeo(d)} hasta envío)`, { direction: 'top' }).addTo(mapaGeocercaLayer);
+                }
+            }
         }
 
         function ajustarVistaMapa() {
@@ -3851,12 +3945,15 @@
 
         function enfocarReporteEnMapa(reporteId) {
             if (!reporteId || !mapaLeaflet) return;
-            const marker = mapaMarkersById.get(String(reporteId));
+            const rid = String(reporteId);
+            const marker = mapaMarkersById.get(rid);
             if (!marker) return;
-            reporteFocusedMapaId = String(reporteId);
+            reporteFocusedMapaId = rid;
             document.querySelectorAll('.mapa-report-item').forEach(el => {
                 el.classList.toggle('is-focused', el.getAttribute('data-rep-id') === reporteFocusedMapaId);
             });
+            const repObj = mapaReportesById.get(rid);
+            if (repObj) mostrarGeocercaEnMapa(repObj);
             const ll = marker.getLatLng();
             if (ll) {
                 mapaLeaflet.flyTo([ll.lat, ll.lng], 17, { duration: 0.65 });
@@ -3929,6 +4026,28 @@
                    </div>`
                 : '';
 
+            const geoInfo = evaluarEstadoGeocercaReporte(rep);
+            let geoPopupHtml = '';
+            if (geoInfo) {
+                const nivelLbl = geoInfo.nivel === 'sububicacion' ? 'Sub-ubicación' : (geoInfo.nivel === 'ubicacion' ? 'Ubicación' : 'Proyecto');
+                const iniSeg = geoInfo.inicioOk !== null
+                    ? `Inicio: <strong class="${geoInfo.inicioOk ? 'text-success' : 'text-danger'}">${geoInfo.inicioOk ? '✓' : '⚠'} ${formatearDistanciaGeo(geoInfo.inicioDistM)}</strong>`
+                    : '';
+                const finSeg = geoInfo.finOk !== null
+                    ? `Envío: <strong class="${geoInfo.finOk ? 'text-success' : 'text-danger'}">${geoInfo.finOk ? '✓' : '⚠'} ${formatearDistanciaGeo(geoInfo.finDistM)}</strong>`
+                    : '';
+                const detalleSeg = [iniSeg, finSeg].filter(Boolean).join(' · ');
+                geoPopupHtml = `
+                    <div class="mapa-popup-geo ${geoInfo.todoOk ? 'is-ok' : 'is-warn'}">
+                        <div class="mapa-popup-geo-head">
+                            <i class="fas ${geoInfo.todoOk ? 'fa-shield-alt' : 'fa-exclamation-triangle'}"></i>
+                            <span>Geocerca ${geoInfo.todoOk ? 'verificada' : 'fuera de radio'}${geoInfo.radioM ? ` (${geoInfo.radioM} m · ${nivelLbl})` : ''}</span>
+                        </div>
+                        ${detalleSeg ? `<div class="mapa-popup-geo-sub">${detalleSeg}</div>` : ''}
+                    </div>
+                `;
+            }
+
             return `
                 <div class="mapa-popup-card">
                     <div class="mapa-popup-title">${pasoPrefix}${proy}</div>
@@ -3938,6 +4057,7 @@
                         <div><i class="far fa-calendar-alt text-muted me-1"></i>${fecha} · ${horario}</div>
                     </div>
                     ${gpsPuntosHtml}
+                    ${geoPopupHtml}
                     <div class="mapa-popup-grid">
                         <div class="mapa-popup-cell">
                             <div class="mapa-popup-cell-lbl">Duración</div>
@@ -4183,7 +4303,9 @@
             if (mapaLeaflet && mapaMarkersLayer) {
                 mapaMarkersLayer.clearLayers();
                 mapaMarkersById.clear();
+                mapaReportesById.clear();
                 if (mapaRutaLayer) mapaRutaLayer.clearLayers();
+                if (mapaGeocercaLayer) mapaGeocercaLayer.clearLayers();
 
                 if (conGps.length === 0) {
                     if (emptyEl) emptyEl.style.display = 'flex';
@@ -4214,8 +4336,10 @@
                         });
                         const marker = L.marker(ll, { icon, zIndexOffset: 100 + paso });
                         marker.bindPopup(construirPopupHtmlMapa(rep, paso), { maxWidth: 300 });
+                        marker.on('popupopen', () => mostrarGeocercaEnMapa(rep));
                         marker.addTo(mapaMarkersLayer);
                         mapaMarkersById.set(rid, marker);
+                        mapaReportesById.set(rid, rep);
                     });
 
                     if (latLngs.length >= 2 && mapaRutaLayer) {
@@ -4277,6 +4401,7 @@
                     const scoreChip = (rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)))
                         ? `<span class="mapa-meta-chip">${Number(rep.puntaje).toFixed(0)}%</span>`
                         : '';
+                    const geoChip = construirChipGeocercaMapa(rep);
                     const clickAttr = hasGps ? `onclick="enfocarReporteEnMapa('${rid.replace(/'/g, "\\'")}')"` : '';
                     const focusCls = reporteFocusedMapaId === rid ? ' is-focused' : '';
 
@@ -4290,7 +4415,7 @@
                                 <span class="small fw-semibold text-primary num-tabular">${escapeHtml(horaTxt)}</span>
                             </div>
                             <div class="mapa-report-sub">${escapeHtml([rep.ubicacion, rep.subUbicacion].filter(Boolean).join(' · ') || 'Ubicación general')}</div>
-                            <div class="mapa-report-meta">${gpsChip}${durChip}${scoreChip}</div>
+                            <div class="mapa-report-meta">${gpsChip}${geoChip}${durChip}${scoreChip}</div>
                         </div>
                     `);
 
@@ -4318,7 +4443,9 @@
             if (!mapaLeaflet || !mapaMarkersLayer) return;
             mapaMarkersLayer.clearLayers();
             mapaMarkersById.clear();
+            mapaReportesById.clear();
             if (mapaRutaLayer) mapaRutaLayer.clearLayers();
+            if (mapaGeocercaLayer) mapaGeocercaLayer.clearLayers();
 
             if (conGps.length === 0) {
                 if (emptyEl) emptyEl.style.display = 'flex';
@@ -4344,8 +4471,10 @@
                 });
                 const marker = L.marker([Number(rep.gpsLat), Number(rep.gpsLng)], { icon });
                 marker.bindPopup(construirPopupHtmlMapa(rep, null), { maxWidth: 300 });
+                marker.on('popupopen', () => mostrarGeocercaEnMapa(rep));
                 marker.addTo(mapaMarkersLayer);
                 mapaMarkersById.set(rid, marker);
+                mapaReportesById.set(rid, rep);
             });
 
             ajustarVistaMapa();
@@ -4387,6 +4516,7 @@
                 const scoreChip = (rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)))
                     ? `<span class="mapa-meta-chip">${Number(rep.puntaje).toFixed(0)}%</span>`
                     : '';
+                const geoChip = construirChipGeocercaMapa(rep);
                 const clickAttr = hasGps ? `onclick="enfocarReporteEnMapa('${rid.replace(/'/g, "\\'")}')"` : '';
                 const focusCls = reporteFocusedMapaId === rid ? ' is-focused' : '';
                 const supAvatarHtml = renderSupAdminHtml(rep.supervisor || 'Sin supervisor', { size: 'xs' });
@@ -4398,7 +4528,7 @@
                             <span>${supAvatarHtml}</span>
                             <span class="num-tabular">${escapeHtml(rep.fecha || '')}${rep.hora ? ' ' + escapeHtml(String(rep.hora).slice(0, 5)) : ''}</span>
                         </div>
-                        <div class="mapa-report-meta">${gpsChip}${durChip}${scoreChip}</div>
+                        <div class="mapa-report-meta">${gpsChip}${geoChip}${durChip}${scoreChip}</div>
                     </div>
                 `;
             }).join('');

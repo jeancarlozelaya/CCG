@@ -491,6 +491,89 @@ window.SUPERVISION_CATALOGOS = (function () {
         return arr;
     }
 
+    const DEFAULT_GEOCERCAS = {};
+
+    function claveGeocerca(proyecto = '', ubicacion = '', subUbicacion = '') {
+        const p = String(proyecto || '').trim();
+        const u = String(ubicacion || '').trim();
+        const s = String(subUbicacion || '').trim();
+        if (!p) return '';
+        if (u && s) return `${p}||${u}||${s}`;
+        if (u) return `${p}||${u}`;
+        return p;
+    }
+
+    function normalizarGeocercaItem(rawItem, keyFallback = '') {
+        if (!rawItem || typeof rawItem !== 'object') return null;
+        const parts = String(keyFallback || '').split('||');
+        const proyecto = String(rawItem.proyecto || parts[0] || '').trim().slice(0, 120);
+        const ubicacion = String(rawItem.ubicacion !== undefined ? rawItem.ubicacion : (parts[1] || '')).trim().slice(0, 160);
+        const subUbicacion = String(rawItem.subUbicacion !== undefined ? rawItem.subUbicacion : (parts[2] || '')).trim().slice(0, 160);
+        const lat = Number(rawItem.lat);
+        const lng = Number(rawItem.lng);
+        const radioRaw = Number(rawItem.radioM);
+        if (!proyecto || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+        const radioM = Number.isFinite(radioRaw) ? Math.round(Math.min(50000, Math.max(25, radioRaw))) : 200;
+        return {
+            proyecto,
+            ubicacion,
+            subUbicacion: ubicacion ? subUbicacion : '',
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            radioM,
+            activo: rawItem.activo !== false,
+            bloquearFuera: Boolean(rawItem.bloquearFuera)
+        };
+    }
+
+    function normalizarMapaGeocercas(rawMap) {
+        const out = {};
+        if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+        Object.keys(rawMap).forEach((k) => {
+            const norm = normalizarGeocercaItem(rawMap[k], k);
+            if (!norm) return;
+            const clave = claveGeocerca(norm.proyecto, norm.ubicacion, norm.subUbicacion);
+            if (clave) out[clave] = norm;
+        });
+        return out;
+    }
+
+    function calcularDistanciaMetros(lat1, lng1, lat2, lng2) {
+        const a1 = Number(lat1), o1 = Number(lng1), a2 = Number(lat2), o2 = Number(lng2);
+        if (![a1, o1, a2, o2].every(Number.isFinite)) return null;
+        const R = 6371000;
+        const toRad = (deg) => (deg * Math.PI) / 180;
+        const dLat = toRad(a2 - a1);
+        const dLng = toRad(o2 - o1);
+        const sinLat = Math.sin(dLat / 2);
+        const sinLng = Math.sin(dLng / 2);
+        const h = sinLat * sinLat + Math.cos(toRad(a1)) * Math.cos(toRad(a2)) * sinLng * sinLng;
+        return Math.round(2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h))));
+    }
+
+    function parsearCoordenadasTexto(texto) {
+        const s = String(texto || '').trim();
+        if (!s) return null;
+        const patrones = [
+            /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+            /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
+            /[?&](?:q|query|ll|destination)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i,
+            /(-?\d{1,2}\.\d{3,})\s*[,;\s]\s*(-?\d{1,3}\.\d{3,})/
+        ];
+        for (const rx of patrones) {
+            const m = s.match(rx);
+            if (m) {
+                const lat = Number(m[1]);
+                const lng = Number(m[2]);
+                if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+                    return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+                }
+            }
+        }
+        return null;
+    }
+
     function getDefaults() {
         return {
             pages: asegurarPaginasFijas(DEFAULT_PAGES_CONFIG),
@@ -498,7 +581,8 @@ window.SUPERVISION_CATALOGOS = (function () {
             proyectos: clonar(DEFAULT_CONFIG_PROYECTOS.proyectos),
             filtros: clonar(DEFAULT_CONFIG_PROYECTOS.filtros),
             subUbicaciones: clonar(DEFAULT_CONFIG_SUB_UBICACIONES),
-            listasEspecificas: clonar(DEFAULT_LISTAS_ESPECIFICAS)
+            listasEspecificas: clonar(DEFAULT_LISTAS_ESPECIFICAS),
+            geocercas: clonar(DEFAULT_GEOCERCAS)
         };
     }
 
@@ -530,7 +614,9 @@ window.SUPERVISION_CATALOGOS = (function () {
             ? clonar(raw.listasEspecificas)
             : def.listasEspecificas;
 
-        return { pages, questions, proyectos, filtros, subUbicaciones, listasEspecificas };
+        const geocercas = normalizarMapaGeocercas(raw.geocercas);
+
+        return { pages, questions, proyectos, filtros, subUbicaciones, listasEspecificas, geocercas };
     }
 
     function replaceArrayInPlace(target, source) {
@@ -548,10 +634,74 @@ window.SUPERVISION_CATALOGOS = (function () {
     const QUESTIONS_CONFIG = clonar(DEFAULT_QUESTIONS_CONFIG);
     const LISTAS_ESPECIFICAS = clonar(DEFAULT_LISTAS_ESPECIFICAS);
     const CONFIG_SUB_UBICACIONES = clonar(DEFAULT_CONFIG_SUB_UBICACIONES);
+    const GEOCERCAS_CONFIG = clonar(DEFAULT_GEOCERCAS);
     const CONFIG_PROYECTOS = {
         proyectos: clonar(DEFAULT_CONFIG_PROYECTOS.proyectos),
         filtros: clonar(DEFAULT_CONFIG_PROYECTOS.filtros)
     };
+
+    function obtenerGeocercaAplicable(proyecto = '', ubicacion = '', subUbicacion = '', geocercasFuente = null) {
+        const mapa = (geocercasFuente && typeof geocercasFuente === 'object') ? geocercasFuente : GEOCERCAS_CONFIG;
+        const p = String(proyecto || '').trim();
+        const u = String(ubicacion || '').trim();
+        const s = String(subUbicacion || '').trim();
+        if (!p || !mapa) return null;
+
+        const candidatos = [];
+        if (u && s) {
+            candidatos.push({
+                clave: claveGeocerca(p, u, s),
+                nivel: 'subUbicacion',
+                etiqueta: `${p} · ${u} · ${s}`
+            });
+        }
+        if (u) {
+            candidatos.push({
+                clave: claveGeocerca(p, u),
+                nivel: 'ubicacion',
+                etiqueta: `${p} · ${u}`
+            });
+        }
+        candidatos.push({
+            clave: claveGeocerca(p),
+            nivel: 'proyecto',
+            etiqueta: `${p} (General)`
+        });
+
+        for (const cand of candidatos) {
+            const item = mapa[cand.clave];
+            if (item && item.activo !== false && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))) {
+                return {
+                    ...item,
+                    clave: cand.clave,
+                    nivel: cand.nivel,
+                    etiqueta: cand.etiqueta
+                };
+            }
+        }
+        return null;
+    }
+
+    function evaluarPuntoEnGeocerca(lat, lng, geocerca) {
+        if (!geocerca || !Number.isFinite(Number(geocerca.lat)) || !Number.isFinite(Number(geocerca.lng))) {
+            return null;
+        }
+        const distM = calcularDistanciaMetros(lat, lng, geocerca.lat, geocerca.lng);
+        if (distM === null) return null;
+        const radioM = Math.max(25, Math.round(Number(geocerca.radioM) || 200));
+        const dentro = distM <= radioM;
+        return {
+            dentro,
+            distanciaM: distM,
+            radioM,
+            excedenteM: Math.max(0, distM - radioM),
+            nivel: geocerca.nivel || (geocerca.subUbicacion ? 'subUbicacion' : (geocerca.ubicacion ? 'ubicacion' : 'proyecto')),
+            etiqueta: geocerca.etiqueta || geocerca.proyecto || '',
+            lat: Number(geocerca.lat),
+            lng: Number(geocerca.lng),
+            bloquearFuera: Boolean(geocerca.bloquearFuera)
+        };
+    }
 
     let configMeta = {
         version: 0,
@@ -566,6 +716,7 @@ window.SUPERVISION_CATALOGOS = (function () {
         replaceObjectInPlace(QUESTIONS_CONFIG, norm.questions);
         replaceObjectInPlace(LISTAS_ESPECIFICAS, norm.listasEspecificas);
         replaceObjectInPlace(CONFIG_SUB_UBICACIONES, norm.subUbicaciones);
+        replaceObjectInPlace(GEOCERCAS_CONFIG, norm.geocercas);
         replaceObjectInPlace(CONFIG_PROYECTOS.proyectos, norm.proyectos);
         replaceObjectInPlace(CONFIG_PROYECTOS.filtros, norm.filtros);
 
@@ -637,7 +788,8 @@ window.SUPERVISION_CATALOGOS = (function () {
             proyectos: clonar(CONFIG_PROYECTOS.proyectos),
             filtros: clonar(CONFIG_PROYECTOS.filtros),
             subUbicaciones: clonar(CONFIG_SUB_UBICACIONES),
-            listasEspecificas: clonar(LISTAS_ESPECIFICAS)
+            listasEspecificas: clonar(LISTAS_ESPECIFICAS),
+            geocercas: clonar(GEOCERCAS_CONFIG)
         };
     }
 
@@ -663,7 +815,15 @@ window.SUPERVISION_CATALOGOS = (function () {
         QUESTIONS_CONFIG,
         LISTAS_ESPECIFICAS,
         CONFIG_SUB_UBICACIONES,
+        GEOCERCAS_CONFIG,
         CONFIG_PROYECTOS,
+        claveGeocerca,
+        normalizarGeocercaItem,
+        normalizarMapaGeocercas,
+        calcularDistanciaMetros,
+        parsearCoordenadasTexto,
+        obtenerGeocercaAplicable,
+        evaluarPuntoEnGeocerca,
         asegurarPaginasFijas,
         normalizarConfig,
         getDefaults,

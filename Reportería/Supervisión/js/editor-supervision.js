@@ -787,6 +787,21 @@
             }
         });
 
+        // 7. Geocercas GPS
+        const bGeos = base.geocercas || {};
+        const dGeos = draft.geocercas || {};
+        const allGeoKeys = new Set([...Object.keys(bGeos), ...Object.keys(dGeos)]);
+        allGeoKeys.forEach(k => {
+            const label = k.replace(/\|\|/g, ' · ');
+            if (!bGeos[k] && dGeos[k]) {
+                cambios.push({ tipo: 'add', cat: 'Geocerca GPS', texto: `Geocerca agregada: ${label} (${dGeos[k].radioM}m)` });
+            } else if (bGeos[k] && !dGeos[k]) {
+                cambios.push({ tipo: 'del', cat: 'Geocerca GPS', texto: `Geocerca eliminada: ${label}` });
+            } else if (JSON.stringify(bGeos[k]) !== JSON.stringify(dGeos[k])) {
+                cambios.push({ tipo: 'mod', cat: 'Geocerca GPS', texto: `Geocerca modificada: ${label} (${dGeos[k].radioM}m)` });
+            }
+        });
+
         const adds = cambios.filter(c => c.tipo === 'add').length;
         const mods = cambios.filter(c => c.tipo === 'mod').length;
         const dels = cambios.filter(c => c.tipo === 'del').length;
@@ -3422,6 +3437,333 @@
         }
     }
 
+    // ==================== TAB 7: GEOCERCAS GPS ====================
+    let geoMap = null;
+    let geoMarker = null;
+    let geoCircle = null;
+    const GEO_DEFAULT_CENTER = [14.0818, -87.2068]; // Tegucigalpa, Honduras
+
+    function ensureGeocercasObj() {
+        if (!configDraft.geocercas || typeof configDraft.geocercas !== 'object') {
+            configDraft.geocercas = {};
+        }
+        return configDraft.geocercas;
+    }
+
+    function obtenerClaveGeoActual() {
+        const p = document.getElementById('geoProyectoSelect')?.value || '';
+        const u = document.getElementById('geoUbicacionSelect')?.value || '';
+        const s = document.getElementById('geoSubUbicacionSelect')?.value || '';
+        if (!p) return '';
+        return window.SUPERVISION_CATALOGOS.claveGeocerca(p, u, u ? s : '');
+    }
+
+    function asegurarMapaGeocerca() {
+        const el = document.getElementById('geoEditorMap');
+        if (!el || typeof window.L === 'undefined') return null;
+        if (geoMap) return geoMap;
+
+        geoMap = window.L.map(el, { zoomControl: true }).setView(GEO_DEFAULT_CENTER, 13);
+        window.L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap &copy; CARTO',
+            maxZoom: 19
+        }).addTo(geoMap);
+
+        geoMap.on('click', (ev) => {
+            if (!ev || !ev.latlng) return;
+            establecerPuntoMapaGeocerca(ev.latlng.lat, ev.latlng.lng, false);
+        });
+        return geoMap;
+    }
+
+    function actualizarCirculoMapaGeocerca(centrar = false) {
+        const lat = Number(document.getElementById('geoLatInput')?.value);
+        const lng = Number(document.getElementById('geoLngInput')?.value);
+        const radio = Math.min(50000, Math.max(25, Math.round(Number(document.getElementById('geoRadioInput')?.value) || 200)));
+        const lbl = document.getElementById('geoRadioLabel');
+        if (lbl) lbl.textContent = radio >= 1000 ? `${(radio / 1000).toFixed(2).replace(/\.00$/, '')} km (${radio} m)` : `${radio} m`;
+
+        const map = asegurarMapaGeocerca();
+        if (!map) return;
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+            if (geoMarker) { map.removeLayer(geoMarker); geoMarker = null; }
+            if (geoCircle) { map.removeLayer(geoCircle); geoCircle = null; }
+            return;
+        }
+
+        const pos = [lat, lng];
+        if (!geoMarker) {
+            geoMarker = window.L.marker(pos, { draggable: true }).addTo(map);
+            geoMarker.on('dragend', () => {
+                const ll = geoMarker.getLatLng();
+                establecerPuntoMapaGeocerca(ll.lat, ll.lng, false);
+            });
+        } else {
+            geoMarker.setLatLng(pos);
+        }
+
+        const bloquear = Boolean(document.getElementById('geoBloquearCheck')?.checked);
+        const color = bloquear ? '#dc2626' : '#2563eb';
+        if (!geoCircle) {
+            geoCircle = window.L.circle(pos, {
+                radius: radio,
+                color: color,
+                fillColor: color,
+                fillOpacity: 0.16,
+                weight: 2
+            }).addTo(map);
+        } else {
+            geoCircle.setLatLng(pos);
+            geoCircle.setRadius(radio);
+            geoCircle.setStyle({ color, fillColor: color });
+        }
+
+        if (centrar) {
+            try {
+                const bounds = geoCircle.getBounds();
+                if (bounds && bounds.isValid()) {
+                    map.fitBounds(bounds.pad(0.35), { maxZoom: 17 });
+                } else {
+                    map.setView(pos, 16);
+                }
+            } catch (e) {
+                map.setView(pos, 16);
+            }
+        }
+    }
+
+    function establecerPuntoMapaGeocerca(lat, lng, centrar = true) {
+        const latInp = document.getElementById('geoLatInput');
+        const lngInp = document.getElementById('geoLngInput');
+        if (latInp) latInp.value = Number(lat).toFixed(6);
+        if (lngInp) lngInp.value = Number(lng).toFixed(6);
+        actualizarCirculoMapaGeocerca(centrar);
+    }
+
+    function cargarFormularioGeocercaActual() {
+        const p = document.getElementById('geoProyectoSelect')?.value || '';
+        const u = document.getElementById('geoUbicacionSelect')?.value || '';
+        const s = u ? (document.getElementById('geoSubUbicacionSelect')?.value || '') : '';
+        const geocercas = ensureGeocercasObj();
+        const clave = window.SUPERVISION_CATALOGOS.claveGeocerca(p, u, s);
+        const exacta = clave ? geocercas[clave] : null;
+        const heredada = (!exacta && p)
+            ? window.SUPERVISION_CATALOGOS.obtenerGeocercaAplicable(p, u, s, geocercas)
+            : null;
+
+        const banner = document.getElementById('geoScopeBanner');
+        const bannerTxt = document.getElementById('geoScopeBannerText');
+        const btnDel = document.getElementById('btnEliminarGeocercaActual');
+        const latInp = document.getElementById('geoLatInput');
+        const lngInp = document.getElementById('geoLngInput');
+        const radInp = document.getElementById('geoRadioInput');
+        const radSld = document.getElementById('geoRadioSlider');
+        const actChk = document.getElementById('geoActivoCheck');
+        const blqChk = document.getElementById('geoBloquearCheck');
+
+        if (banner) {
+            banner.classList.remove('is-configured', 'is-inherited');
+        }
+
+        const nivelLabel = s ? `Sub-Ubicación: ${p} · ${u} · ${s}` : (u ? `Ubicación: ${p} · ${u}` : `Proyecto (General): ${p}`);
+
+        if (exacta) {
+            if (banner) banner.classList.add('is-configured');
+            if (bannerTxt) bannerTxt.textContent = `Geocerca propia configurada para ${nivelLabel} (${exacta.radioM} m · ${exacta.activo !== false ? 'Activa' : 'Pausada'}).`;
+            if (btnDel) btnDel.style.display = 'inline-flex';
+            if (latInp) latInp.value = Number(exacta.lat).toFixed(6);
+            if (lngInp) lngInp.value = Number(exacta.lng).toFixed(6);
+            if (radInp) radInp.value = String(exacta.radioM || 200);
+            if (radSld) radSld.value = String(Math.min(2000, Math.max(25, exacta.radioM || 200)));
+            if (actChk) actChk.checked = exacta.activo !== false;
+            if (blqChk) blqChk.checked = Boolean(exacta.bloquearFuera);
+            actualizarCirculoMapaGeocerca(true);
+        } else {
+            if (btnDel) btnDel.style.display = 'none';
+            if (heredada) {
+                if (banner) banner.classList.add('is-inherited');
+                if (bannerTxt) bannerTxt.textContent = `Sin geocerca propia aquí. Heredará "${heredada.etiqueta}" (${heredada.radioM} m). Haz clic en el mapa si deseas sobrescribirla.`;
+                if (latInp) latInp.value = Number(heredada.lat).toFixed(6);
+                if (lngInp) lngInp.value = Number(heredada.lng).toFixed(6);
+                if (radInp) radInp.value = String(heredada.radioM || 200);
+                if (radSld) radSld.value = String(Math.min(2000, Math.max(25, heredada.radioM || 200)));
+                if (actChk) actChk.checked = true;
+                if (blqChk) blqChk.checked = Boolean(heredada.bloquearFuera);
+                actualizarCirculoMapaGeocerca(true);
+            } else {
+                if (bannerTxt) bannerTxt.textContent = `Sin geocerca configurada para ${nivelLabel}. Haz clic en el mapa o pega coordenadas de Google Maps.`;
+                if (latInp) latInp.value = '';
+                if (lngInp) lngInp.value = '';
+                if (radInp) radInp.value = '200';
+                if (radSld) radSld.value = '200';
+                if (actChk) actChk.checked = true;
+                if (blqChk) blqChk.checked = false;
+                actualizarCirculoMapaGeocerca(false);
+            }
+        }
+    }
+
+    function actualizarSelectGeoSub(subPre = '') {
+        const p = document.getElementById('geoProyectoSelect')?.value || '';
+        const u = document.getElementById('geoUbicacionSelect')?.value || '';
+        const selSub = document.getElementById('geoSubUbicacionSelect');
+        if (!selSub) return;
+        const subs = u ? getSubUbicacionesDe(p, u) : [];
+        selSub.innerHTML = `<option value="">Toda la ubicación</option>` +
+            subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+        selSub.disabled = !u || !subs.length;
+        if (subPre && subs.includes(subPre)) selSub.value = subPre;
+        cargarFormularioGeocercaActual();
+    }
+
+    function actualizarSelectGeoUbi(ubiPre = '', subPre = '') {
+        const p = document.getElementById('geoProyectoSelect')?.value || '';
+        const selUbi = document.getElementById('geoUbicacionSelect');
+        if (!selUbi) return;
+        const ubis = (configDraft && configDraft.proyectos && Array.isArray(configDraft.proyectos[p]))
+            ? configDraft.proyectos[p]
+            : [];
+        selUbi.innerHTML = `<option value="">Todo el proyecto (General)</option>` +
+            ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
+        if (ubiPre && ubis.includes(ubiPre)) selUbi.value = ubiPre;
+        actualizarSelectGeoSub(subPre);
+    }
+
+    function renderResumenGeocercasLista() {
+        const cont = document.getElementById('resumenGeocercasLista');
+        if (!cont) return;
+        const filtroProy = document.getElementById('filtroResumenGeocercasProyecto')?.value || '';
+        const geocercas = ensureGeocercasObj();
+        const items = Object.keys(geocercas)
+            .map(k => ({ clave: k, ...geocercas[k] }))
+            .filter(g => !filtroProy || g.proyecto === filtroProy)
+            .sort((a, b) => a.proyecto.localeCompare(b.proyecto, 'es') || a.ubicacion.localeCompare(b.ubicacion, 'es') || a.subUbicacion.localeCompare(b.subUbicacion, 'es'));
+
+        if (!items.length) {
+            cont.innerHTML = `<div class="empty-state"><i class="fas fa-location-crosshairs"></i>Aún no hay geocercas configuradas${filtroProy ? ` para ${escapeHtml(filtroProy)}` : ''}. Selecciona un proyecto a la izquierda y marca el punto en el mapa.</div>`;
+            return;
+        }
+
+        cont.innerHTML = items.map(g => {
+            const nivelTag = g.subUbicacion
+                ? `<span class="tag-chip tag-purple">Sub-Ubicación</span>`
+                : (g.ubicacion ? `<span class="tag-chip tag-blue">Ubicación</span>` : `<span class="tag-chip tag-slate">Proyecto General</span>`);
+            const estadoTag = g.activo !== false
+                ? `<span class="tag-chip tag-green">Activa</span>`
+                : `<span class="tag-chip tag-amber">Pausada</span>`;
+            const modoTag = g.bloquearFuera
+                ? `<span class="tag-chip tag-amber"><i class="fas fa-lock me-1"></i>Bloquea envío</span>`
+                : `<span class="tag-chip tag-slate"><i class="fas fa-bell me-1"></i>Solo alerta</span>`;
+            const titulo = [g.proyecto, g.ubicacion, g.subUbicacion].filter(Boolean).join(' · ');
+            const keyEsc = escapeHtml(g.clave);
+            return `
+                <div class="item-row">
+                    <div class="item-main">
+                        <div class="item-title">${escapeHtml(titulo)}</div>
+                        <div class="item-meta">
+                            ${nivelTag}
+                            <span class="tag-chip tag-blue geo-num"><i class="fas fa-circle-dot me-1"></i>Radio ${Number(g.radioM)} m</span>
+                            ${estadoTag}
+                            ${modoTag}
+                        </div>
+                        <div class="small text-muted mt-1 geo-num">${Number(g.lat).toFixed(5)}, ${Number(g.lng).toFixed(5)}</div>
+                    </div>
+                    <div class="item-actions">
+                        <button type="button" class="btn-icon" data-edit-geo="${keyEsc}" title="Editar geocerca">
+                            <i class="fas fa-pen"></i>
+                        </button>
+                        <button type="button" class="btn-icon danger" data-del-geo="${keyEsc}" title="Eliminar geocerca">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderGeocercasTab() {
+        const proys = getProyectosOrdenados();
+        const selP = document.getElementById('geoProyectoSelect');
+        const selFiltro = document.getElementById('filtroResumenGeocercasProyecto');
+        if (selP) {
+            const prev = selP.value;
+            selP.innerHTML = proys.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            if (prev && proys.includes(prev)) selP.value = prev;
+        }
+        if (selFiltro) {
+            const prevF = selFiltro.value;
+            selFiltro.innerHTML = `<option value="">Todos los proyectos</option>` +
+                proys.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            if (prevF && proys.includes(prevF)) selFiltro.value = prevF;
+        }
+        const ubiPrev = document.getElementById('geoUbicacionSelect')?.value || '';
+        const subPrev = document.getElementById('geoSubUbicacionSelect')?.value || '';
+        actualizarSelectGeoUbi(ubiPrev, subPrev);
+        renderResumenGeocercasLista();
+    }
+
+    function guardarGeocercaActual() {
+        const p = document.getElementById('geoProyectoSelect')?.value || '';
+        const u = document.getElementById('geoUbicacionSelect')?.value || '';
+        const s = u ? (document.getElementById('geoSubUbicacionSelect')?.value || '') : '';
+        const lat = Number(document.getElementById('geoLatInput')?.value);
+        const lng = Number(document.getElementById('geoLngInput')?.value);
+        const radioM = Math.round(Number(document.getElementById('geoRadioInput')?.value));
+        const activo = Boolean(document.getElementById('geoActivoCheck')?.checked);
+        const bloquearFuera = Boolean(document.getElementById('geoBloquearCheck')?.checked);
+
+        if (!p) {
+            toast('warning', 'Selecciona un proyecto primero');
+            return;
+        }
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+            toast('warning', 'Marca un punto en el mapa o ingresa latitud y longitud válidas');
+            return;
+        }
+        if (!Number.isFinite(radioM) || radioM < 25 || radioM > 50000) {
+            toast('warning', 'El radio debe estar entre 25 y 50,000 metros');
+            return;
+        }
+
+        const geocercas = ensureGeocercasObj();
+        const clave = window.SUPERVISION_CATALOGOS.claveGeocerca(p, u, s);
+        geocercas[clave] = {
+            proyecto: p,
+            ubicacion: u,
+            subUbicacion: s,
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            radioM,
+            activo,
+            bloquearFuera
+        };
+        marcarCambios(true);
+        cargarFormularioGeocercaActual();
+        renderResumenGeocercasLista();
+        toast('success', 'Geocerca guardada en el borrador. Recuerda publicar cambios.');
+    }
+
+    async function eliminarGeocercaPorClave(clave) {
+        const geocercas = ensureGeocercasObj();
+        if (!clave || !geocercas[clave]) return;
+        const label = clave.replace(/\|\|/g, ' · ');
+        const conf = await Swal.fire({
+            icon: 'warning',
+            title: '¿Eliminar geocerca?',
+            text: label,
+            showCancelButton: true,
+            confirmButtonText: 'Sí, eliminar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc2626'
+        });
+        if (!conf.isConfirmed) return;
+        delete geocercas[clave];
+        marcarCambios(true);
+        cargarFormularioGeocercaActual();
+        renderResumenGeocercasLista();
+        toast('info', 'Geocerca eliminada del borrador');
+    }
+
     // ==================== RENDER GLOBAL ====================
     function renderTodo() {
         actualizarBarraPublicacion();
@@ -3433,6 +3775,7 @@
         renderPreguntasTab();
         renderFiltrosTab();
         renderListasTab();
+        renderGeocercasTab();
         renderSimuladorTab();
     }
 
@@ -3444,6 +3787,16 @@
             pane.classList.toggle('active', pane.id === `tab-${tabName}`);
         });
         if (tabName === 'simulador') renderSimuladorTab();
+        if (tabName === 'geocercas') {
+            renderGeocercasTab();
+            setTimeout(() => {
+                const map = asegurarMapaGeocerca();
+                if (map) {
+                    map.invalidateSize();
+                    actualizarCirculoMapaGeocerca(true);
+                }
+            }, 90);
+        }
     }
 
     // ==================== ACCESO Y ARRANQUE ====================
@@ -4033,6 +4386,88 @@
                     });
                     if (conf.isConfirmed) eliminarReglaLista(proy, dest, area);
                 } catch (err) {}
+            }
+        });
+
+        // Tab 7: Geocercas GPS
+        document.getElementById('geoProyectoSelect')?.addEventListener('change', () => actualizarSelectGeoUbi());
+        document.getElementById('geoUbicacionSelect')?.addEventListener('change', () => actualizarSelectGeoSub());
+        document.getElementById('geoSubUbicacionSelect')?.addEventListener('change', cargarFormularioGeocercaActual);
+        document.getElementById('filtroResumenGeocercasProyecto')?.addEventListener('change', renderResumenGeocercasLista);
+
+        document.getElementById('geoLatInput')?.addEventListener('input', () => actualizarCirculoMapaGeocerca(true));
+        document.getElementById('geoLngInput')?.addEventListener('input', () => actualizarCirculoMapaGeocerca(true));
+        document.getElementById('geoRadioInput')?.addEventListener('input', (e) => {
+            const val = Math.min(50000, Math.max(25, Math.round(Number(e.target.value) || 200)));
+            const sld = document.getElementById('geoRadioSlider');
+            if (sld) sld.value = String(Math.min(2000, val));
+            actualizarCirculoMapaGeocerca(false);
+        });
+        document.getElementById('geoRadioSlider')?.addEventListener('input', (e) => {
+            const inp = document.getElementById('geoRadioInput');
+            if (inp) inp.value = String(e.target.value);
+            actualizarCirculoMapaGeocerca(false);
+        });
+        document.getElementById('geoBloquearCheck')?.addEventListener('change', () => actualizarCirculoMapaGeocerca(false));
+
+        document.getElementById('btnGeoParsePaste')?.addEventListener('click', () => {
+            const inp = document.getElementById('geoPasteCoordsInput');
+            const parsed = window.SUPERVISION_CATALOGOS.parsearCoordenadasTexto(inp?.value || '');
+            if (!parsed) {
+                toast('warning', 'No se reconocieron coordenadas. Pega un enlace de Google Maps o "lat, lng".');
+                return;
+            }
+            establecerPuntoMapaGeocerca(parsed.lat, parsed.lng, true);
+            if (inp) inp.value = '';
+            toast('success', `Ubicación fijada: ${parsed.lat}, ${parsed.lng}`);
+        });
+        document.getElementById('geoPasteCoordsInput')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                document.getElementById('btnGeoParsePaste')?.click();
+            }
+        });
+
+        document.getElementById('btnGeoUsarMiUbicacion')?.addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                toast('error', 'Este navegador no soporta geolocalización');
+                return;
+            }
+            const btn = document.getElementById('btnGeoUsarMiUbicacion');
+            if (btn) btn.disabled = true;
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    if (btn) btn.disabled = false;
+                    establecerPuntoMapaGeocerca(pos.coords.latitude, pos.coords.longitude, true);
+                    toast('success', 'Centrado en tu ubicación GPS actual');
+                },
+                () => {
+                    if (btn) btn.disabled = false;
+                    toast('error', 'No se pudo obtener tu ubicación actual');
+                },
+                { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
+            );
+        });
+
+        document.getElementById('btnGuardarGeocerca')?.addEventListener('click', guardarGeocercaActual);
+        document.getElementById('btnEliminarGeocercaActual')?.addEventListener('click', () => {
+            eliminarGeocercaPorClave(obtenerClaveGeoActual());
+        });
+
+        document.getElementById('resumenGeocercasLista')?.addEventListener('click', (e) => {
+            const btnEdit = e.target.closest('[data-edit-geo]');
+            if (btnEdit) {
+                const clave = btnEdit.getAttribute('data-edit-geo') || '';
+                const g = ensureGeocercasObj()[clave];
+                if (!g) return;
+                const selP = document.getElementById('geoProyectoSelect');
+                if (selP) selP.value = g.proyecto;
+                actualizarSelectGeoUbi(g.ubicacion || '', g.subUbicacion || '');
+                return;
+            }
+            const btnDel = e.target.closest('[data-del-geo]');
+            if (btnDel) {
+                eliminarGeocercaPorClave(btnDel.getAttribute('data-del-geo') || '');
             }
         });
 

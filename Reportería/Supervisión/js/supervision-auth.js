@@ -445,6 +445,27 @@ window.SUPERVISION_AUTH = (function () {
         return data;
     }
 
+    async function listarClientesAdminAPI() {
+        if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.listarClientesAdmin !== 'function') return [];
+        return await window.SUPERVISION_FB.listarClientesAdmin();
+    }
+
+    async function agregarClienteAdminAPI(payload) {
+        return await window.SUPERVISION_FB.agregarClienteAdmin(payload);
+    }
+
+    async function actualizarClienteAdminAPI(payload) {
+        return await window.SUPERVISION_FB.actualizarClienteAdmin(payload);
+    }
+
+    async function cambiarEstadoClienteAdminAPI(payload) {
+        return await window.SUPERVISION_FB.cambiarEstadoClienteAdmin(payload);
+    }
+
+    async function eliminarClienteAdminAPI(payload) {
+        return await window.SUPERVISION_FB.eliminarClienteAdmin(payload);
+    }
+
     function obtenerInicialesSup(nombre) {
         const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
         if (!partes.length) return 'US';
@@ -754,7 +775,14 @@ window.SUPERVISION_AUTH = (function () {
                         sesionResultado = getSession();
                         Swal.close();
                     } catch (err) {
-                        showMsg(err?.message || 'No se pudo iniciar sesión.', 'err');
+                        if (err && err.esCuentaCliente && msgEl) {
+                            msgEl.innerHTML = `${escapeHtml(err.message)} <div style="margin-top:8px;"><a href="Portal de Clientes.html" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:0.78rem;text-decoration:none;"><i class="fas fa-arrow-up-right-from-square"></i><span>Ir al Portal de Clientes</span></a></div>`;
+                            msgEl.style.display = 'block';
+                            msgEl.classList.remove('is-ok');
+                            msgEl.classList.add('is-err');
+                        } else {
+                            showMsg(err?.message || 'No se pudo iniciar sesión.', 'err');
+                        }
                         btnSubmit.disabled = false;
                         btnSubmit.innerHTML = '<i class="fas fa-sign-in-alt"></i><span>Ingresar</span>';
                     }
@@ -1205,6 +1233,567 @@ window.SUPERVISION_AUTH = (function () {
         return huboCambios;
     }
 
+    async function abrirModalGestionClientes() {
+        const sesion = getSession();
+        if (!sesion || sesion.role !== 'admin') return false;
+
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+            try { await window.SUPERVISION_FB.sincronizarConfigCatalogos(false); } catch (e) {}
+        }
+
+        const getMapaProyectos = () => {
+            const cfg = window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_PROYECTOS;
+            return (cfg && cfg.proyectos && typeof cfg.proyectos === 'object') ? cfg.proyectos : {};
+        };
+        const getMapaSubUbic = () => {
+            const sub = window.SUPERVISION_CATALOGOS && window.SUPERVISION_CATALOGOS.CONFIG_SUB_UBICACIONES;
+            return (sub && typeof sub === 'object') ? sub : {};
+        };
+        const getProyectosOrdenados = () => Object.keys(getMapaProyectos()).sort((a, b) => a.localeCompare(b, 'es'));
+        const getUbicacionesDeProy = (proy) => {
+            const arr = getMapaProyectos()[proy];
+            return Array.isArray(arr) ? arr.slice().sort((a, b) => a.localeCompare(b, 'es')) : [];
+        };
+        const getSubUbicacionesDe = (proy, ubic) => {
+            const pMap = getMapaSubUbic()[proy];
+            if (!pMap || !ubic) return [];
+            const arr = pMap[ubic];
+            return Array.isArray(arr) ? arr.slice().sort((a, b) => a.localeCompare(b, 'es')) : [];
+        };
+        const construirUrlPortalClientes = () => {
+            try {
+                return new URL('Portal de Clientes.html', window.location.href).href;
+            } catch (e) {
+                return 'Portal de Clientes.html';
+            }
+        };
+
+        let listaClientes = [];
+        let huboCambios = false;
+        let confirmarDeleteEmail = '';
+        let confirmarDeleteTimer = null;
+        let editingEmail = '';
+        const portalUrl = construirUrlPortalClientes();
+
+        const llenarSelectProyectos = (sel, selectedVal = '') => {
+            if (!sel) return;
+            const proys = getProyectosOrdenados();
+            sel.innerHTML = `<option value="">Selecciona un proyecto...</option>` +
+                proys.map(p => `<option value="${escapeHtml(p)}"${p === selectedVal ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('');
+            if (selectedVal && !proys.includes(selectedVal)) {
+                sel.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(selectedVal)}" selected>${escapeHtml(selectedVal)}</option>`);
+            }
+        };
+
+        const llenarSelectUbicaciones = (selUbic, selSub, proy, selectedUbic = '', selectedSub = '') => {
+            if (!selUbic) return;
+            const ubics = proy ? getUbicacionesDeProy(proy) : [];
+            selUbic.innerHTML = `<option value="">Todas las ubicaciones del proyecto</option>` +
+                ubics.map(u => `<option value="${escapeHtml(u)}"${u === selectedUbic ? ' selected' : ''}>${escapeHtml(u)}</option>`).join('');
+            if (selectedUbic && !ubics.includes(selectedUbic)) {
+                selUbic.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(selectedUbic)}" selected>${escapeHtml(selectedUbic)}</option>`);
+            }
+            selUbic.disabled = !proy;
+            llenarSelectSubUbicaciones(selSub, proy, selUbic.value || '', selectedSub);
+        };
+
+        const llenarSelectSubUbicaciones = (selSub, proy, ubic, selectedSub = '') => {
+            if (!selSub) return;
+            const subs = (proy && ubic) ? getSubUbicacionesDe(proy, ubic) : [];
+            selSub.innerHTML = `<option value="">Todas las sub-ubicaciones</option>` +
+                subs.map(s => `<option value="${escapeHtml(s)}"${s === selectedSub ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('');
+            if (selectedSub && !subs.includes(selectedSub)) {
+                selSub.insertAdjacentHTML('beforeend', `<option value="${escapeHtml(selectedSub)}" selected>${escapeHtml(selectedSub)}</option>`);
+            }
+            selSub.disabled = !proy || !ubic || subs.length === 0;
+        };
+
+        await Swal.fire({
+            title: '',
+            width: '760px',
+            customClass: { popup: 'pb-swal-sheet' },
+            html: `
+                <div class="pb-modal-header">
+                    <div class="pb-modal-head-left">
+                        <span class="pb-modal-head-icon"><i class="fas fa-building-user"></i></span>
+                        <div>
+                            <h3 class="pb-modal-head-title">Portal de Clientes</h3>
+                            <p class="pb-modal-head-sub">Administra accesos de solo lectura por proyecto y ubicación (cualquier correo)</p>
+                        </div>
+                    </div>
+                    <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+
+                <div class="pb-modal-body">
+                    <div class="pb-sup-section-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;">
+                        <div style="min-width:0;">
+                            <div style="font-size:0.78rem;font-weight:700;color:inherit;">Enlace del Portal para Clientes</div>
+                            <div style="font-size:0.74rem;opacity:0.75;word-break:break-all;">${escapeHtml(portalUrl)}</div>
+                        </div>
+                        <div style="display:flex;gap:8px;flex-shrink:0;">
+                            <button type="button" id="pbCliCopyUrl" class="pb-sup-act-btn is-brand">
+                                <i class="fas fa-copy"></i><span>Copiar enlace</span>
+                            </button>
+                            <a href="Portal de Clientes.html" target="_blank" rel="noopener noreferrer" class="pb-sup-act-btn is-ok" style="text-decoration:none;">
+                                <i class="fas fa-arrow-up-right-from-square"></i><span>Abrir</span>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="pb-sup-section-card">
+                        <div class="pb-sup-kicker">Agregar cliente autorizado</div>
+                        <div class="pb-sup-grid-2">
+                            <input id="pbNewCliNombre" class="pb-sup-input" type="text" maxlength="80" placeholder="Nombre del contacto *">
+                            <input id="pbNewCliEmpresa" class="pb-sup-input" type="text" maxlength="100" placeholder="Empresa / Cliente (opcional)">
+                        </div>
+                        <div class="pb-sup-grid-2" style="margin-top:8px;">
+                            <input id="pbNewCliEmail" class="pb-sup-input" type="email" maxlength="120" placeholder="Correo (ej. gerente@cliente.com) *">
+                            <div class="pb-sup-pwd-box">
+                                <input id="pbNewCliPass" class="pb-sup-input" type="password" maxlength="64" placeholder="Contraseña inicial (mín. 6 car.) *">
+                                <button type="button" id="pbToggleNewCliPass" class="pb-sup-eye-btn" aria-label="Mostrar contraseña">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="pb-sup-grid-2" style="margin-top:8px;">
+                            <select id="pbNewCliProy" class="pb-sup-input"></select>
+                            <select id="pbNewCliUbic" class="pb-sup-input" disabled></select>
+                        </div>
+                        <div class="pb-sup-grid-pass" style="margin-top:8px;">
+                            <select id="pbNewCliSub" class="pb-sup-input" disabled></select>
+                            <button type="button" id="pbBtnAddCli" class="pb-sup-btn-primary">
+                                <i class="fas fa-user-plus"></i>
+                                <span>Agregar cliente</span>
+                            </button>
+                        </div>
+                        <div class="pb-sup-hint">
+                            Acepta cualquier dominio de correo. Si dejas Ubicación en "Todas", el cliente verá todo el proyecto asignado; si eliges una Ubicación o Sub-ubicación, su acceso quedará restringido únicamente a ese sitio.
+                        </div>
+                    </div>
+
+                    <div id="pbGestCliMsg" class="pb-sup-alert" role="status"></div>
+
+                    <div class="pb-sup-list-head">
+                        <span class="pb-sup-kicker" style="margin:0;">Clientes con acceso configurado</span>
+                        <span id="pbGestCliCount" class="pb-sup-list-count">Cargando...</span>
+                    </div>
+
+                    <div id="pbGestCliLista" class="pb-sup-list">
+                        <div class="pb-sup-state-msg">
+                            <i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Cargando clientes...
+                        </div>
+                    </div>
+                </div>
+            `,
+            showConfirmButton: false,
+            showCancelButton: false,
+            didOpen: () => {
+                const msgEl = document.getElementById('pbGestCliMsg');
+                const listaEl = document.getElementById('pbGestCliLista');
+                const countEl = document.getElementById('pbGestCliCount');
+                const inpNombre = document.getElementById('pbNewCliNombre');
+                const inpEmpresa = document.getElementById('pbNewCliEmpresa');
+                const inpEmail = document.getElementById('pbNewCliEmail');
+                const inpPass = document.getElementById('pbNewCliPass');
+                const selProy = document.getElementById('pbNewCliProy');
+                const selUbic = document.getElementById('pbNewCliUbic');
+                const selSub = document.getElementById('pbNewCliSub');
+                const btnAdd = document.getElementById('pbBtnAddCli');
+                const btnCopy = document.getElementById('pbCliCopyUrl');
+                const btnTogglePass = document.getElementById('pbToggleNewCliPass');
+
+                document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
+
+                llenarSelectProyectos(selProy, '');
+                llenarSelectUbicaciones(selUbic, selSub, '', '', '');
+
+                selProy?.addEventListener('change', () => {
+                    llenarSelectUbicaciones(selUbic, selSub, selProy.value, '', '');
+                });
+                selUbic?.addEventListener('change', () => {
+                    llenarSelectSubUbicaciones(selSub, selProy.value, selUbic.value, '');
+                });
+
+                btnTogglePass?.addEventListener('click', () => {
+                    if (!inpPass) return;
+                    const show = inpPass.type === 'password';
+                    inpPass.type = show ? 'text' : 'password';
+                    btnTogglePass.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+                });
+
+                function mostrarMsg(texto, tipo = 'ok') {
+                    if (!msgEl) return;
+                    msgEl.textContent = texto;
+                    msgEl.style.display = 'block';
+                    msgEl.classList.remove('is-ok', 'is-err');
+                    msgEl.classList.add(tipo === 'err' ? 'is-err' : 'is-ok');
+                }
+
+                function ocultarMsg() {
+                    if (msgEl) {
+                        msgEl.style.display = 'none';
+                        msgEl.classList.remove('is-ok', 'is-err');
+                    }
+                }
+
+                btnCopy?.addEventListener('click', async () => {
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(portalUrl);
+                        }
+                        mostrarMsg('Enlace del Portal de Clientes copiado al portapapeles.', 'ok');
+                    } catch (e) {
+                        mostrarMsg('Copia el enlace manualmente desde la parte superior.', 'ok');
+                    }
+                });
+
+                function renderLista() {
+                    if (!listaEl) return;
+                    const activosCnt = listaClientes.filter(c => c.estado === 'Activo').length;
+                    const deshabCnt = listaClientes.length - activosCnt;
+                    if (countEl) {
+                        countEl.textContent = `${activosCnt} activo${activosCnt === 1 ? '' : 's'}` +
+                            (deshabCnt > 0 ? ` · ${deshabCnt} deshabilitado${deshabCnt === 1 ? '' : 's'}` : '');
+                    }
+                    if (!listaClientes.length) {
+                        listaEl.innerHTML = `<div class="pb-sup-state-msg">Aún no has registrado clientes para el portal.</div>`;
+                        return;
+                    }
+
+                    listaEl.innerHTML = listaClientes.map((cli, idx) => {
+                        const activo = cli.estado === 'Activo';
+                        const nomEsc = escapeHtml(cli.nombre);
+                        const empEsc = escapeHtml(cli.empresa || '');
+                        const emailEsc = escapeHtml(cli.email);
+                        const scopeTxt = [cli.proyecto, cli.ubicacion || 'Todas las ubicaciones', cli.subUbicacion].filter(Boolean).join(' · ');
+                        const scopeEsc = escapeHtml(scopeTxt);
+                        const iniciales = escapeHtml(obtenerInicialesSup(cli.nombre));
+                        const isConfirmDel = confirmarDeleteEmail === cli.email;
+                        const isEditing = editingEmail === cli.email;
+
+                        const editBox = isEditing ? `
+                            <div class="pb-sup-edit-box" data-edit-idx="${idx}">
+                                <div class="pb-sup-grid-2" style="margin-bottom:8px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Nombre del contacto</label>
+                                        <input type="text" id="pbEditCliNom_${idx}" class="pb-sup-input" value="${nomEsc}" maxlength="80">
+                                    </div>
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Empresa (opcional)</label>
+                                        <input type="text" id="pbEditCliEmp_${idx}" class="pb-sup-input" value="${empEsc}" maxlength="100">
+                                    </div>
+                                </div>
+                                <div class="pb-sup-grid-2" style="margin-bottom:8px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Correo del cliente</label>
+                                        <input type="email" id="pbEditCliEmail_${idx}" class="pb-sup-input" value="${emailEsc}" maxlength="120">
+                                    </div>
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Nueva clave inicial (solo si cambia correo)</label>
+                                        <input type="password" id="pbEditCliPass_${idx}" class="pb-sup-input" placeholder="Opcional (mín. 6 car.)" maxlength="64">
+                                    </div>
+                                </div>
+                                <div class="pb-sup-grid-2" style="margin-bottom:8px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Proyecto asignado</label>
+                                        <select id="pbEditCliProy_${idx}" class="pb-sup-input"></select>
+                                    </div>
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Ubicación (opcional)</label>
+                                        <select id="pbEditCliUbic_${idx}" class="pb-sup-input"></select>
+                                    </div>
+                                </div>
+                                <div class="pb-sup-field" style="margin-bottom:8px;">
+                                    <label>Sub-ubicación (opcional)</label>
+                                    <select id="pbEditCliSub_${idx}" class="pb-sup-input"></select>
+                                </div>
+                                <div class="pb-sup-edit-footer">
+                                    <div class="pb-sup-edit-footer-left">
+                                        <button type="button" class="pb-sup-btn-primary" style="padding:6px 12px; font-size:0.78rem;" data-cli-action="save-edit" data-idx="${idx}" data-email="${emailEsc}">
+                                            <i class="fas fa-save"></i><span>Guardar cambios</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-act-btn" data-cli-action="cancel-edit">
+                                            Cancelar
+                                        </button>
+                                    </div>
+                                    <button type="button" class="pb-sup-act-btn is-brand" data-cli-action="reset-pwd" data-email="${emailEsc}">
+                                        <i class="fas fa-paper-plane"></i><span>Enviar enlace de clave</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ` : '';
+
+                        return `
+                            <div class="pb-sup-row">
+                                <div class="pb-sup-row-main">
+                                    <div class="pb-sup-person">
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}"><span class="pb-sup-avatar-initials">${iniciales}</span></span>
+                                        <div class="pb-sup-person-info">
+                                            <div class="pb-sup-person-top">
+                                                <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nomEsc}${empEsc ? ` <span style="font-weight:500;opacity:0.75;">(${empEsc})</span>` : ''}</span>
+                                                <span class="pb-sup-status-txt ${activo ? 'is-active' : 'is-disabled'}">· ${activo ? 'Activo' : 'Deshabilitado'}</span>
+                                            </div>
+                                            <div class="pb-sup-person-email">${emailEsc}</div>
+                                            <div style="font-size:0.72rem;font-weight:600;color:#2563eb;margin-top:2px;"><i class="fas fa-building" style="margin-right:4px;"></i>${scopeEsc}</div>
+                                        </div>
+                                    </div>
+                                    <div class="pb-sup-row-actions">
+                                        <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-cli-action="edit" data-email="${emailEsc}">
+                                            <i class="fas fa-pen"></i><span>Editar</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-cli-action="toggle" data-email="${emailEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}">
+                                            <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-act-btn is-danger ${isConfirmDel ? 'is-confirm' : ''}" data-cli-action="delete" data-email="${emailEsc}" data-nombre="${nomEsc}">
+                                            <i class="fas fa-trash-alt"></i><span>${isConfirmDel ? 'Confirmar' : 'Eliminar'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                ${editBox}
+                            </div>
+                        `;
+                    }).join('');
+
+                    // Hidratar selects del panel en edición si existe
+                    if (editingEmail) {
+                        const idx = listaClientes.findIndex(c => c.email === editingEmail);
+                        if (idx >= 0) {
+                            const cli = listaClientes[idx];
+                            const eProy = document.getElementById(`pbEditCliProy_${idx}`);
+                            const eUbic = document.getElementById(`pbEditCliUbic_${idx}`);
+                            const eSub = document.getElementById(`pbEditCliSub_${idx}`);
+                            llenarSelectProyectos(eProy, cli.proyecto || '');
+                            llenarSelectUbicaciones(eUbic, eSub, cli.proyecto || '', cli.ubicacion || '', cli.subUbicacion || '');
+                            eProy?.addEventListener('change', () => llenarSelectUbicaciones(eUbic, eSub, eProy.value, '', ''));
+                            eUbic?.addEventListener('change', () => llenarSelectSubUbicaciones(eSub, eProy.value, eUbic.value, ''));
+                        }
+                    }
+                }
+
+                async function cargarListaInicial() {
+                    try {
+                        listaClientes = await listarClientesAdminAPI();
+                        renderLista();
+                    } catch (err) {
+                        if (countEl) countEl.textContent = 'Error';
+                        if (listaEl) listaEl.innerHTML = `<div class="pb-sup-state-msg is-err">${escapeHtml(err?.message || 'No se pudo cargar la lista de clientes.')}</div>`;
+                    }
+                }
+
+                async function manejarAgregar() {
+                    ocultarMsg();
+                    const nombre = (inpNombre?.value || '').trim();
+                    const empresa = (inpEmpresa?.value || '').trim();
+                    const email = (inpEmail?.value || '').trim();
+                    const passwordInicial = inpPass?.value || '';
+                    const proyecto = (selProy?.value || '').trim();
+                    const ubicacion = (selUbic?.value || '').trim();
+                    const subUbicacion = (selSub?.value || '').trim();
+
+                    if (nombre.length < 2) {
+                        mostrarMsg('Ingresa el nombre del contacto (mínimo 2 caracteres).', 'err');
+                        inpNombre?.focus();
+                        return;
+                    }
+                    if (!email || !email.includes('@')) {
+                        mostrarMsg('Ingresa un correo electrónico válido para el cliente.', 'err');
+                        inpEmail?.focus();
+                        return;
+                    }
+                    if (!passwordInicial || passwordInicial.length < 6) {
+                        mostrarMsg('Define una contraseña inicial de al menos 6 caracteres.', 'err');
+                        inpPass?.focus();
+                        return;
+                    }
+                    if (!proyecto) {
+                        mostrarMsg('Selecciona el proyecto que podrá consultar este cliente.', 'err');
+                        selProy?.focus();
+                        return;
+                    }
+
+                    btnAdd.disabled = true;
+                    const orig = btnAdd.innerHTML;
+                    btnAdd.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                    try {
+                        const res = await agregarClienteAdminAPI({
+                            nombre, empresa, email, passwordInicial, proyecto, ubicacion, subUbicacion
+                        });
+                        listaClientes = res.clientes || [];
+                        huboCambios = true;
+                        inpNombre.value = '';
+                        inpEmpresa.value = '';
+                        inpEmail.value = '';
+                        inpPass.value = '';
+                        selProy.value = '';
+                        llenarSelectUbicaciones(selUbic, selSub, '', '', '');
+                        renderLista();
+                        if (res.provision && res.provision.created) {
+                            mostrarMsg(`Cliente "${nombre}" creado. Ya puede ingresar al Portal de Clientes con su correo y contraseña.`, 'ok');
+                        } else if (res.provision && res.provision.alreadyExists) {
+                            mostrarMsg(`Acceso asignado a "${nombre}". Ese correo ya tenía contraseña registrada; puede usarla o restablecerla.`, 'ok');
+                        } else {
+                            mostrarMsg(`Cliente "${nombre}" autorizado en el Portal de Clientes.`, 'ok');
+                        }
+                    } catch (err) {
+                        mostrarMsg(err?.message || 'No se pudo agregar el cliente.', 'err');
+                    } finally {
+                        btnAdd.disabled = false;
+                        btnAdd.innerHTML = orig;
+                    }
+                }
+
+                btnAdd?.addEventListener('click', manejarAgregar);
+
+                listaEl?.addEventListener('click', async (ev) => {
+                    const btn = ev.target.closest('button[data-cli-action]');
+                    if (!btn) return;
+                    const action = btn.getAttribute('data-cli-action');
+                    const email = btn.getAttribute('data-email') || '';
+                    const nombre = btn.getAttribute('data-nombre') || '';
+                    ocultarMsg();
+
+                    if (action === 'edit') {
+                        editingEmail = (editingEmail === email) ? '' : email;
+                        renderLista();
+                        return;
+                    }
+                    if (action === 'cancel-edit') {
+                        editingEmail = '';
+                        renderLista();
+                        return;
+                    }
+                    if (action === 'reset-pwd') {
+                        btn.disabled = true;
+                        const orig = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                        try {
+                            await restablecerPasswordCorreo(email);
+                            mostrarMsg(`Enlace de restablecimiento enviado a ${email}.`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo enviar el enlace.', 'err');
+                        } finally {
+                            btn.disabled = false;
+                            btn.innerHTML = orig;
+                        }
+                        return;
+                    }
+                    if (action === 'save-edit') {
+                        const idx = btn.getAttribute('data-idx');
+                        const cliActual = listaClientes.find(c => c.email === email) || {};
+                        const nomNuevo = (document.getElementById(`pbEditCliNom_${idx}`)?.value || '').trim();
+                        const empNueva = (document.getElementById(`pbEditCliEmp_${idx}`)?.value || '').trim();
+                        const emailNuevo = (document.getElementById(`pbEditCliEmail_${idx}`)?.value || '').trim();
+                        const passNueva = document.getElementById(`pbEditCliPass_${idx}`)?.value || '';
+                        const proyNuevo = (document.getElementById(`pbEditCliProy_${idx}`)?.value || '').trim();
+                        const ubicNueva = (document.getElementById(`pbEditCliUbic_${idx}`)?.value || '').trim();
+                        const subNueva = (document.getElementById(`pbEditCliSub_${idx}`)?.value || '').trim();
+
+                        if (nomNuevo.length < 2) {
+                            mostrarMsg('Ingresa un nombre válido.', 'err');
+                            return;
+                        }
+                        if (!emailNuevo || !emailNuevo.includes('@')) {
+                            mostrarMsg('Ingresa un correo electrónico válido.', 'err');
+                            return;
+                        }
+                        if (!proyNuevo) {
+                            mostrarMsg('Selecciona un proyecto asignado.', 'err');
+                            return;
+                        }
+                        if (passNueva && passNueva.length < 6) {
+                            mostrarMsg('La contraseña inicial debe tener al menos 6 caracteres.', 'err');
+                            return;
+                        }
+
+                        btn.disabled = true;
+                        const orig = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+                        try {
+                            const res = await actualizarClienteAdminAPI({
+                                emailActual: email,
+                                emailNuevo,
+                                nombre: nomNuevo,
+                                empresa: empNueva,
+                                proyecto: proyNuevo,
+                                ubicacion: ubicNueva,
+                                subUbicacion: subNueva,
+                                estado: cliActual.estado || 'Activo',
+                                passwordInicial: passNueva
+                            });
+                            listaClientes = res.clientes || [];
+                            huboCambios = true;
+                            editingEmail = '';
+                            renderLista();
+                            mostrarMsg(`Cambios guardados para ${nomNuevo}.`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudieron guardar los cambios.', 'err');
+                            btn.disabled = false;
+                            btn.innerHTML = orig;
+                        }
+                        return;
+                    }
+                    if (action === 'toggle') {
+                        const nextEstado = btn.getAttribute('data-next');
+                        btn.disabled = true;
+                        try {
+                            const res = await cambiarEstadoClienteAdminAPI({ email, estado: nextEstado });
+                            listaClientes = res.clientes || [];
+                            huboCambios = true;
+                            confirmarDeleteEmail = '';
+                            renderLista();
+                            mostrarMsg(
+                                nextEstado === 'Deshabilitado'
+                                    ? `Acceso deshabilitado para ${email}.`
+                                    : `Acceso habilitado nuevamente para ${email}.`,
+                                'ok'
+                            );
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo cambiar el estado.', 'err');
+                            btn.disabled = false;
+                        }
+                        return;
+                    }
+                    if (action === 'delete') {
+                        if (confirmarDeleteEmail !== email) {
+                            confirmarDeleteEmail = email;
+                            if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+                            confirmarDeleteTimer = setTimeout(() => {
+                                confirmarDeleteEmail = '';
+                                if (document.body.contains(listaEl)) renderLista();
+                            }, 4500);
+                            renderLista();
+                            mostrarMsg(`Haz clic nuevamente en "Confirmar" para eliminar el acceso de ${nombre || email}.`, 'err');
+                            return;
+                        }
+                        if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+                        btn.disabled = true;
+                        try {
+                            const res = await eliminarClienteAdminAPI({ email });
+                            listaClientes = res.clientes || [];
+                            huboCambios = true;
+                            confirmarDeleteEmail = '';
+                            if (editingEmail === email) editingEmail = '';
+                            renderLista();
+                            mostrarMsg(`Cliente "${nombre || email}" eliminado y acceso revocado.`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo eliminar el cliente.', 'err');
+                            btn.disabled = false;
+                        }
+                    }
+                });
+
+                cargarListaInicial();
+            },
+            willClose: () => {
+                if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+            }
+        });
+
+        return huboCambios;
+    }
+
     // ==================== FOTOS DE PERFIL DE SUPERVISORES (VISTA ADMIN) ====================
     function normalizarUrlFotoPerfil(url) {
         const u = String(url || '').trim();
@@ -1307,6 +1896,11 @@ window.SUPERVISION_AUTH = (function () {
         actualizarEmailSupervisorAPI,
         cambiarEstadoSupervisorAPI,
         eliminarSupervisorAPI,
+        listarClientesAdminAPI,
+        agregarClienteAdminAPI,
+        actualizarClienteAdminAPI,
+        cambiarEstadoClienteAdminAPI,
+        eliminarClienteAdminAPI,
         getCachedAgenda,
         setCachedAgenda,
         clearAgendaCache,
@@ -1316,6 +1910,7 @@ window.SUPERVISION_AUTH = (function () {
         abrirModalLogin,
         abrirModalCambiarPassword,
         abrirModalGestionSupervisores,
+        abrirModalGestionClientes,
         normalizarUrlFotoPerfil,
         obtenerFotoSupervisor,
         sincronizarFotosSupervisoresAdmin,

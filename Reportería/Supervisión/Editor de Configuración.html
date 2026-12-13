@@ -25,12 +25,14 @@
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js" defer></script>
 
-    <link rel="stylesheet" href="css/editor-supervision.css?v=3.4.7">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.6">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="css/editor-supervision.css?v=3.4.9">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.9">
+    <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.8"></script>
-    <script src="js/supervision-auth.js?v=3.4.8"></script>
+    <script src="js/supervision-catalogos.js?v=3.4.9"></script>
+    <script src="js/supervision-firebase.js?v=3.4.9"></script>
+    <script src="js/supervision-auth.js?v=3.4.9"></script>
 </head>
 <body>
     <!-- Overlay de carga -->
@@ -194,6 +196,9 @@
                     </button>
                     <button type="button" class="editor-tab-btn" data-tab="listas">
                         <i class="fas fa-sliders"></i>Listas y Modo Múltiple
+                    </button>
+                    <button type="button" class="editor-tab-btn" data-tab="geocercas">
+                        <i class="fas fa-location-crosshairs"></i>Geocercas GPS
                     </button>
                     <button type="button" class="editor-tab-btn" data-tab="simulador">
                         <i class="fas fa-eye"></i>Simulador
@@ -457,7 +462,112 @@
                 </div>
             </div>
 
-            <!-- ==================== TAB 7: SIMULADOR DE FILTROS ==================== -->
+            <!-- ==================== TAB 7: GEOCERCAS GPS ==================== -->
+            <div class="editor-tab-pane" id="tab-geocercas">
+                <div class="editor-grid-2">
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <div>
+                                <h2 class="editor-card-title"><i class="fas fa-location-crosshairs"></i>Configurar Geocerca GPS</h2>
+                                <div class="small text-muted mt-1">
+                                    Define un radio GPS general por <strong>Proyecto</strong> o específico por <strong>Ubicación</strong> / <strong>Sub-Ubicación</strong>. Siempre prevalece la regla más específica.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="row g-2 mb-2">
+                            <div class="col-sm-4">
+                                <label class="form-label small fw-bold" for="geoProyectoSelect">Proyecto</label>
+                                <select class="form-select form-select-sm" id="geoProyectoSelect"></select>
+                            </div>
+                            <div class="col-sm-4">
+                                <label class="form-label small fw-bold" for="geoUbicacionSelect">Ubicación</label>
+                                <select class="form-select form-select-sm" id="geoUbicacionSelect"></select>
+                            </div>
+                            <div class="col-sm-4">
+                                <label class="form-label small fw-bold" for="geoSubUbicacionSelect">Sub-Ubicación</label>
+                                <select class="form-select form-select-sm" id="geoSubUbicacionSelect"></select>
+                            </div>
+                        </div>
+
+                        <div class="geo-scope-banner mb-3" id="geoScopeBanner">
+                            <i class="fas fa-circle-info"></i>
+                            <span id="geoScopeBannerText">Selecciona un proyecto para configurar su geocerca.</span>
+                        </div>
+
+                        <div class="geo-paste-row mb-2">
+                            <input type="text" class="form-control form-control-sm" id="geoPasteCoordsInput" placeholder="Pegar enlace de Google Maps o coordenadas (ej. 14.0818, -87.2068)">
+                            <button type="button" class="btn btn-sm btn-outline-primary flex-shrink-0" id="btnGeoParsePaste" title="Extraer latitud y longitud">
+                                <i class="fas fa-paste me-1"></i>Ubicar
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" id="btnGeoUsarMiUbicacion" title="Centrar en mi ubicación GPS actual">
+                                <i class="fas fa-crosshairs me-1"></i>Mi GPS
+                            </button>
+                        </div>
+
+                        <div id="geoEditorMap" class="geo-editor-map mb-3"></div>
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-4">
+                                <label class="form-label small fw-bold" for="geoLatInput">Latitud</label>
+                                <input type="number" step="0.000001" min="-90" max="90" class="form-control form-control-sm geo-num" id="geoLatInput" placeholder="14.081800">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small fw-bold" for="geoLngInput">Longitud</label>
+                                <input type="number" step="0.000001" min="-180" max="180" class="form-control form-control-sm geo-num" id="geoLngInput" placeholder="-87.206800">
+                            </div>
+                            <div class="col-4">
+                                <label class="form-label small fw-bold" for="geoRadioInput">Radio (metros)</label>
+                                <input type="number" step="10" min="25" max="50000" class="form-control form-control-sm geo-num" id="geoRadioInput" value="200">
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label small fw-bold mb-0" for="geoRadioSlider">Ajuste visual del radio</label>
+                                <span class="small fw-semibold text-primary geo-num" id="geoRadioLabel">200 m</span>
+                            </div>
+                            <input type="range" class="form-range" id="geoRadioSlider" min="25" max="2000" step="25" value="200">
+                        </div>
+
+                        <div class="geo-options-box mb-3">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="geoActivoCheck" checked>
+                                <label class="form-check-label small fw-semibold" for="geoActivoCheck">Geocerca activa en campo</label>
+                            </div>
+                            <div class="form-check form-switch mt-2">
+                                <input class="form-check-input" type="checkbox" id="geoBloquearCheck">
+                                <label class="form-check-label small fw-semibold" for="geoBloquearCheck">Bloquear envío si el supervisor está fuera del radio</label>
+                            </div>
+                            <div class="small text-muted mt-1">
+                                Si no marcas bloqueo, el supervisor podrá enviar el reporte pero quedará registrada la alerta de distancia en inicio y envío.
+                            </div>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <button type="button" class="btn btn-primary fw-bold" id="btnGuardarGeocerca">
+                                <i class="fas fa-check me-1"></i>Guardar geocerca en borrador
+                            </button>
+                            <button type="button" class="btn btn-outline-danger btn-sm" id="btnEliminarGeocercaActual" style="display:none;">
+                                <i class="fas fa-trash me-1"></i>Eliminar esta geocerca
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="editor-card">
+                        <div class="editor-card-head">
+                            <h2 class="editor-card-title"><i class="fas fa-map-pin"></i>Geocercas configuradas</h2>
+                            <select class="form-select form-select-sm" id="filtroResumenGeocercasProyecto" style="width:auto; min-width:170px;"></select>
+                        </div>
+                        <p class="helper-text">
+                            Prioridad de validación en reportes: <strong>Sub-Ubicación</strong> &gt; <strong>Ubicación</strong> &gt; <strong>Proyecto (General)</strong>. Se verifica tanto al iniciar como al presionar <em>Enviar supervisión</em>.
+                        </p>
+                        <div class="item-list scrollable" id="resumenGeocercasLista"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ==================== TAB 8: SIMULADOR DE FILTROS ==================== -->
             <div class="editor-tab-pane" id="tab-simulador">
                 <div class="editor-card">
                     <div class="editor-card-head">
@@ -711,6 +821,6 @@
     </div>
 
     <!-- Script principal del Editor -->
-    <script src="js/editor-supervision.js?v=3.3.3" defer></script>
+    <script src="js/editor-supervision.js?v=3.4.9" defer></script>
 </body>
 </html>

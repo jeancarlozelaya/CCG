@@ -86,6 +86,24 @@ service cloud.firestore {
       );
     }
 
+    function isAuthorizedClient() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/sup_clientes_accesos/$(authEmailLower())) &&
+        get(/databases/$(database)/documents/sup_clientes_accesos/$(authEmailLower())).data.estado == 'Activo';
+    }
+
+    function clientAccessData() {
+      return get(/databases/$(database)/documents/sup_clientes_accesos/$(authEmailLower())).data;
+    }
+
+    function clientMatchesScope(data) {
+      return isAuthorizedClient() &&
+        data.proyecto == clientAccessData().proyecto &&
+        (clientAccessData().ubicacion == '' || data.ubicacion == clientAccessData().ubicacion) &&
+        (clientAccessData().subUbicacion == '' || data.subUbicacion == clientAccessData().subUbicacion);
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -144,6 +162,27 @@ service cloud.firestore {
         isValidEmailId(data.email) &&
         isValidString(data.nombre, 2, 100) &&
         isValidId(data.supervisorId) &&
+        data.estado in ['Activo', 'Deshabilitado'] &&
+        (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupClienteAcceso(data) {
+      return data.keys().hasAll([
+          'email', 'nombre', 'empresa', 'proyecto', 'ubicacion',
+          'subUbicacion', 'estado', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'nombre', 'empresa', 'proyecto', 'ubicacion',
+          'subUbicacion', 'estado', 'linkedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEmailId(data.email) &&
+        isValidString(data.nombre, 2, 100) &&
+        isValidString(data.empresa, 0, 120) &&
+        isValidString(data.proyecto, 2, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        isValidString(data.subUbicacion, 0, 160) &&
         data.estado in ['Activo', 'Deshabilitado'] &&
         (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
         data.createdAt is timestamp &&
@@ -259,6 +298,10 @@ service cloud.firestore {
           'gpsLat', 'gpsLng', 'gpsPrecisionM',
           'gpsInicioLat', 'gpsInicioLng', 'gpsInicioPrecisionM',
           'gpsCapturadoEn', 'gpsObligatorioActivo',
+          'geocercaInicioOk', 'geocercaInicioDistM',
+          'geocercaFinOk', 'geocercaFinDistM',
+          'geocercaRadioM', 'geocercaNivel', 'geocercaNombre',
+          'geocercaLat', 'geocercaLng',
           'createdAt', 'updatedAt'
         ]) &&
         data.reporteId is string && data.reporteId.size() >= 1 && data.reporteId.size() <= 128 &&
@@ -292,6 +335,15 @@ service cloud.firestore {
         (!('gpsInicioPrecisionM' in data) || data.gpsInicioPrecisionM == null || (data.gpsInicioPrecisionM is number && data.gpsInicioPrecisionM >= 0 && data.gpsInicioPrecisionM <= 100000)) &&
         (!('gpsCapturadoEn' in data) || data.gpsCapturadoEn == null || (data.gpsCapturadoEn is string && data.gpsCapturadoEn.size() <= 30)) &&
         (!('gpsObligatorioActivo' in data) || data.gpsObligatorioActivo == null || data.gpsObligatorioActivo is bool) &&
+        (!('geocercaInicioOk' in data) || data.geocercaInicioOk == null || data.geocercaInicioOk is bool) &&
+        (!('geocercaInicioDistM' in data) || data.geocercaInicioDistM == null || (data.geocercaInicioDistM is number && data.geocercaInicioDistM >= 0 && data.geocercaInicioDistM <= 25000000)) &&
+        (!('geocercaFinOk' in data) || data.geocercaFinOk == null || data.geocercaFinOk is bool) &&
+        (!('geocercaFinDistM' in data) || data.geocercaFinDistM == null || (data.geocercaFinDistM is number && data.geocercaFinDistM >= 0 && data.geocercaFinDistM <= 25000000)) &&
+        (!('geocercaRadioM' in data) || data.geocercaRadioM == null || (data.geocercaRadioM is number && data.geocercaRadioM >= 10 && data.geocercaRadioM <= 50000)) &&
+        (!('geocercaNivel' in data) || data.geocercaNivel == null || (data.geocercaNivel is string && data.geocercaNivel.size() <= 20)) &&
+        (!('geocercaNombre' in data) || data.geocercaNombre == null || (data.geocercaNombre is string && data.geocercaNombre.size() <= 180)) &&
+        (!('geocercaLat' in data) || data.geocercaLat == null || (data.geocercaLat is number && data.geocercaLat >= -90 && data.geocercaLat <= 90)) &&
+        (!('geocercaLng' in data) || data.geocercaLng == null || (data.geocercaLng is number && data.geocercaLng >= -180 && data.geocercaLng <= 180)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -561,15 +613,24 @@ service cloud.firestore {
       allow delete: if isValidId(progId) && isAdmin() && existing().estado != 'Realizada';
     }
 
-    // 7. Supervision Reports (Owner/Admin Scoped + Soft-Delete Recycle Bin + Allowlist Gated)
+    // 7. Supervision Reports (Owner/Admin Scoped + Scoped Read-Only Client Portal + Soft-Delete Recycle Bin)
     match /sup_reportes/{reporteId} {
-      allow get: if isValidId(reporteId) &&
-        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
+      allow get: if isValidId(reporteId) && (
+        isAdmin() ||
+        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())) ||
+        (resource != null && existing().eliminado == false && clientMatchesScope(existing()))
+      );
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
           resource.data.supervisor == authorizedSupervisorName()
         )
+      ) || (
+        isAuthorizedClient() &&
+        resource.data.eliminado == false &&
+        resource.data.proyecto == clientAccessData().proyecto &&
+        (clientAccessData().ubicacion == '' || resource.data.ubicacion == clientAccessData().ubicacion) &&
+        (clientAccessData().subUbicacion == '' || resource.data.subUbicacion == clientAccessData().subUbicacion)
       );
       allow create: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
         incoming().reporteId == reporteId &&
@@ -597,15 +658,23 @@ service cloud.firestore {
       allow delete: if isValidId(reporteId) && isAdmin();
     }
 
-    // 8. Hallazgos / Tickets (Owner/Admin Scoped + Mandatory After Photo on Close + Allowlist Gated)
+    // 8. Hallazgos / Tickets (Owner/Admin Scoped + Scoped Read-Only Client Portal + Mandatory After Photo on Close)
     match /sup_hallazgos/{hallazgoId} {
-      allow get: if isValidId(hallazgoId) &&
-        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
+      allow get: if isValidId(hallazgoId) && (
+        isAdmin() ||
+        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())) ||
+        (resource != null && (!('eliminado' in existing()) || existing().eliminado != true) && clientMatchesScope(existing()))
+      );
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
           resource.data.supervisor == authorizedSupervisorName()
         )
+      ) || (
+        isAuthorizedClient() &&
+        resource.data.proyecto == clientAccessData().proyecto &&
+        (clientAccessData().ubicacion == '' || resource.data.ubicacion == clientAccessData().ubicacion) &&
+        (clientAccessData().subUbicacion == '' || resource.data.subUbicacion == clientAccessData().subUbicacion)
       );
       allow create: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
         incoming().createdAt == request.time &&
@@ -678,6 +747,36 @@ service cloud.firestore {
         incoming().ahorroCache >= existing().ahorroCache &&
         (isAdmin() || isActiveUser());
       allow delete: if isValidDateId(fecha) && isAdmin();
+    }
+
+    // 11. External Client Portal Allowlist (Admin Full Control, Client Own-Doc Read & UID Link Only)
+    match /sup_clientes_accesos/{email} {
+      allow get: if isValidEmailId(email) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email is string && authEmailLower() == email)
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isAdmin() && isValidEmailId(email) &&
+        isValidSupClienteAcceso(incoming()) &&
+        incoming().email == email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidEmailId(email) && isValidSupClienteAcceso(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isSignedIn() &&
+            request.auth.token.email is string &&
+            authEmailLower() == email &&
+            existing().estado == 'Activo' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
+            incoming().linkedUid == request.auth.uid
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidEmailId(email);
     }
   }
 }

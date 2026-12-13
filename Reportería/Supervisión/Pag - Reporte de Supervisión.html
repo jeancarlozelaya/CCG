@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.6">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.7">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.9">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.9">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.8"></script>
-    <script src="js/supervision-auth.js?v=3.4.8"></script>
+    <script src="js/supervision-catalogos.js?v=3.4.9"></script>
+    <script src="js/supervision-firebase.js?v=3.4.9"></script>
+    <script src="js/supervision-auth.js?v=3.4.9"></script>
 </head>
 
 <body>
@@ -94,6 +94,13 @@
                         <span>Ingresar</span>
                     </button>
                 </form>
+
+                <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--sup-border,#e2e8f0);text-align:center;font-size:0.8rem;">
+                    <a href="Portal de Clientes.html" style="color:var(--sup-brand,#1d4ed8);font-weight:600;text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
+                        <i class="fas fa-building-user"></i>
+                        <span>¿Eres cliente? Ir al Portal de Clientes</span>
+                    </a>
+                </div>
             </div>
         </section>
 
@@ -343,6 +350,24 @@
                                 </span>
                                 <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                             </button>
+
+                            <button type="button" class="cuenta-row-btn" onclick="accionGestionClientes()">
+                                <span class="cuenta-row-icon"><i class="fas fa-building-user"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Gestionar clientes (Portal)</div>
+                                    <div class="cuenta-row-sub">Accesos por proyecto / ubicación con cualquier correo</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
+
+                            <a class="cuenta-row-btn" href="Portal de Clientes.html" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+                                <span class="cuenta-row-icon"><i class="fas fa-arrow-up-right-from-square"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Abrir Portal de Clientes</div>
+                                    <div class="cuenta-row-sub">Vista ejecutiva de solo lectura para clientes</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </a>
                         </div>
                     </div>
                 </div>
@@ -621,7 +646,18 @@
                 }
             }
         } catch (err) {
-            mostrarErrorGate(err?.message || 'No se pudo iniciar sesión.');
+            if (err && err.esCuentaCliente) {
+                const el = document.getElementById('gateErrorMsg');
+                const ok = document.getElementById('gateSuccessMsg');
+                if (ok) { ok.textContent = ''; ok.style.display = 'none'; }
+                if (el) {
+                    const safeTxt = String(err.message || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    el.innerHTML = `${safeTxt}<div style="margin-top:8px;"><a href="Portal de Clientes.html" style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#1d4ed8;color:#fff;font-weight:700;font-size:0.78rem;text-decoration:none;"><i class="fas fa-arrow-up-right-from-square"></i><span>Abrir Portal de Clientes</span></a></div>`;
+                    el.style.display = 'block';
+                }
+            } else {
+                mostrarErrorGate(err?.message || 'No se pudo iniciar sesión.');
+            }
         } finally {
             if (btnSubmit) {
                 btnSubmit.disabled = false;
@@ -895,6 +931,13 @@
         cerrarModalCuenta();
         if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalGestionSupervisores === 'function') {
             await window.SUPERVISION_AUTH.abrirModalGestionSupervisores();
+        }
+    }
+
+    async function accionGestionClientes() {
+        cerrarModalCuenta();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalGestionClientes === 'function') {
+            await window.SUPERVISION_AUTH.abrirModalGestionClientes();
         }
     }
 

@@ -729,11 +729,29 @@ window.SUPERVISION_FB = (function () {
         } catch (e) {}
     }
 
+    async function obtenerAccesoClientePorEmail(email) {
+        await ensureInit();
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio)) return null;
+        try {
+            const snap = await sdk.getDoc(sdk.doc(db, 'sup_clientes_accesos', emailLimpio));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        } catch (err) {
+            return null;
+        }
+    }
+
     async function validarYResolverSupervisorAutorizado(user) {
         const emailLimpio = normalizarEmail(user && user.email);
         const acceso = await obtenerAccesoPorEmail(emailLimpio);
         if (!acceso) {
+            const accesoCliente = await obtenerAccesoClientePorEmail(emailLimpio);
             await sdk.signOut(auth);
+            if (accesoCliente) {
+                const errCliente = new Error('Esta cuenta pertenece al Portal de Clientes. Ingresa desde el Portal de Clientes.');
+                errCliente.esCuentaCliente = true;
+                throw errCliente;
+            }
             throw new Error('Acceso restringido: este correo no está autorizado en el sistema. Solicita acceso al administrador.');
         }
         if (acceso.estado === 'Deshabilitado') {
@@ -3075,6 +3093,30 @@ window.SUPERVISION_FB = (function () {
         if (typeof reporte.gpsObligatorioActivo === 'boolean') {
             reporteDocData.gpsObligatorioActivo = reporte.gpsObligatorioActivo;
         }
+        if (typeof reporte.geocercaInicioOk === 'boolean') {
+            reporteDocData.geocercaInicioOk = reporte.geocercaInicioOk;
+        }
+        const geoIniDist = numEnRango(reporte.geocercaInicioDistM, 0, 25000000, 0);
+        if (geoIniDist !== null) reporteDocData.geocercaInicioDistM = geoIniDist;
+        if (typeof reporte.geocercaFinOk === 'boolean') {
+            reporteDocData.geocercaFinOk = reporte.geocercaFinOk;
+        }
+        const geoFinDist = numEnRango(reporte.geocercaFinDistM, 0, 25000000, 0);
+        if (geoFinDist !== null) reporteDocData.geocercaFinDistM = geoFinDist;
+        const geoRadio = numEnRango(reporte.geocercaRadioM, 10, 50000, 0);
+        if (geoRadio !== null) reporteDocData.geocercaRadioM = geoRadio;
+        if (reporte.geocercaNivel) {
+            reporteDocData.geocercaNivel = truncar(reporte.geocercaNivel, 20);
+        }
+        if (reporte.geocercaNombre) {
+            reporteDocData.geocercaNombre = truncar(reporte.geocercaNombre, 180);
+        }
+        const geoLat = numEnRango(reporte.geocercaLat, -90, 90, 6);
+        const geoLng = numEnRango(reporte.geocercaLng, -180, 180, 6);
+        if (geoLat !== null && geoLng !== null) {
+            reporteDocData.geocercaLat = geoLat;
+            reporteDocData.geocercaLng = geoLng;
+        }
 
         const path = `sup_reportes/${reporteId}`;
         const reporteRef = sdk.doc(db, 'sup_reportes', reporteId);
@@ -4512,6 +4554,404 @@ window.SUPERVISION_FB = (function () {
         return { photoUrl: uploadedUrl };
     }
 
+    // =========================================================================
+    // PORTAL DE CLIENTES (GESTIÓN ADMIN + AUTENTICACIÓN Y CONSULTA SCOPED)
+    // =========================================================================
+    let _adminClientesCache = null;
+    let _adminClientesCacheAt = 0;
+
+    function mapDocClienteAcceso(d) {
+        const x = typeof d.data === 'function' ? (d.data() || {}) : (d || {});
+        return {
+            id: d.id || x.email || '',
+            email: normalizarEmail(x.email || d.id || ''),
+            nombre: truncar(x.nombre || '', 100),
+            empresa: truncar(x.empresa || '', 120),
+            proyecto: truncar(x.proyecto || '', 120),
+            ubicacion: truncar(x.ubicacion || '', 160),
+            subUbicacion: truncar(x.subUbicacion || '', 160),
+            estado: x.estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+            linkedUid: truncar(x.linkedUid || '', 128),
+            updatedAtMs: extraerUpdatedAtMs(x.updatedAt) || extraerUpdatedAtMs(x.createdAt) || 0
+        };
+    }
+
+    async function listarClientesAdmin(forzarRed = true) {
+        await ensureInit();
+        if (!forzarRed && Array.isArray(_adminClientesCache) && (Date.now() - _adminClientesCacheAt) < 60000) {
+            return [..._adminClientesCache];
+        }
+        const path = 'sup_clientes_accesos';
+        try {
+            const snap = await sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(300)));
+            const lista = snap.docs
+                .map(mapDocClienteAcceso)
+                .sort((a, b) => (a.proyecto || '').localeCompare(b.proyecto || '', 'es') || (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+            _adminClientesCache = lista;
+            _adminClientesCacheAt = Date.now();
+            return lista;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function agregarClienteAdmin({
+        nombre = '',
+        empresa = '',
+        email = '',
+        passwordInicial = '',
+        proyecto = '',
+        ubicacion = '',
+        subUbicacion = ''
+    } = {}) {
+        await ensureInit();
+        const nombreLimpio = truncar(nombre, 100);
+        const empresaLimpia = truncar(empresa, 120);
+        const emailNorm = normalizarEmail(email);
+        const proyectoLimpio = truncar(proyecto, 120);
+        const ubicacionLimpia = truncar(ubicacion, 160);
+        const subUbicacionLimpia = ubicacionLimpia ? truncar(subUbicacion, 160) : '';
+        const pass = String(passwordInicial || '');
+
+        if (nombreLimpio.length < 2) throw new Error('Ingresa el nombre del contacto (mínimo 2 caracteres).');
+        if (!esEmailValido(emailNorm)) throw new Error('Ingresa un correo electrónico válido (cualquier dominio).');
+        if (proyectoLimpio.length < 2) throw new Error('Selecciona el proyecto asignado al cliente.');
+        if (pass.length < 6) throw new Error('Define una contraseña inicial de al menos 6 caracteres para el cliente.');
+        if (esEmailAdminBootstrap(emailNorm)) {
+            throw new Error('Ese correo pertenece a un administrador interno y no puede registrarse como cliente.');
+        }
+
+        const path = `sup_clientes_accesos/${emailNorm}`;
+        try {
+            const [existCliente, existSup] = await Promise.all([
+                sdk.getDoc(sdk.doc(db, 'sup_clientes_accesos', emailNorm)),
+                sdk.getDoc(sdk.doc(db, 'sup_accesos', emailNorm))
+            ]);
+            if (existCliente.exists()) {
+                throw new Error('Ese correo ya está registrado en el Portal de Clientes.');
+            }
+            if (existSup.exists()) {
+                throw new Error('Ese correo ya está registrado como supervisor interno.');
+            }
+
+            const provisionRes = await provisionarCuentaSupervisorAdmin({
+                email: emailNorm,
+                password: pass,
+                nombre: nombreLimpio
+            });
+
+            await sdk.setDoc(sdk.doc(db, 'sup_clientes_accesos', emailNorm), {
+                email: emailNorm,
+                nombre: nombreLimpio,
+                empresa: empresaLimpia,
+                proyecto: proyectoLimpio,
+                ubicacion: ubicacionLimpia,
+                subUbicacion: subUbicacionLimpia,
+                estado: 'Activo',
+                linkedUid: (provisionRes && provisionRes.uid) || '',
+                createdAt: sdk.serverTimestamp(),
+                updatedAt: sdk.serverTimestamp()
+            });
+
+            const lista = await listarClientesAdmin(true);
+            return { clientes: lista, provision: provisionRes };
+        } catch (err) {
+            if (/correo|contraseña|nombre|proyecto|registrado|administrador|supervisor/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.CREATE, path);
+        }
+    }
+
+    async function actualizarClienteAdmin({
+        emailActual = '',
+        emailNuevo = '',
+        nombre = '',
+        empresa = '',
+        proyecto = '',
+        ubicacion = '',
+        subUbicacion = '',
+        passwordInicial = '',
+        estado = 'Activo'
+    } = {}) {
+        await ensureInit();
+        const viejoNorm = normalizarEmail(emailActual);
+        const nuevoNorm = normalizarEmail(emailNuevo || emailActual);
+        const nombreLimpio = truncar(nombre, 100);
+        const empresaLimpia = truncar(empresa, 120);
+        const proyectoLimpio = truncar(proyecto, 120);
+        const ubicacionLimpia = truncar(ubicacion, 160);
+        const subUbicacionLimpia = ubicacionLimpia ? truncar(subUbicacion, 160) : '';
+        const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const pass = String(passwordInicial || '');
+
+        if (!esEmailValido(viejoNorm) || !esEmailValido(nuevoNorm)) {
+            throw new Error('Ingresa un correo electrónico válido.');
+        }
+        if (nombreLimpio.length < 2) throw new Error('Ingresa un nombre válido (mínimo 2 caracteres).');
+        if (proyectoLimpio.length < 2) throw new Error('Selecciona el proyecto asignado.');
+        if (pass && pass.length < 6) throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
+
+        const path = `sup_clientes_accesos/${nuevoNorm}`;
+        try {
+            if (nuevoNorm !== viejoNorm) {
+                const [existNuevo, existSup] = await Promise.all([
+                    sdk.getDoc(sdk.doc(db, 'sup_clientes_accesos', nuevoNorm)),
+                    sdk.getDoc(sdk.doc(db, 'sup_accesos', nuevoNorm))
+                ]);
+                if (existNuevo.exists()) throw new Error('El nuevo correo ya está asignado a otro cliente.');
+                if (existSup.exists()) throw new Error('El nuevo correo ya pertenece a un supervisor interno.');
+            }
+
+            let provisionRes = null;
+            if (pass) {
+                provisionRes = await provisionarCuentaSupervisorAdmin({
+                    email: nuevoNorm,
+                    password: pass,
+                    nombre: nombreLimpio
+                });
+            }
+
+            const batch = sdk.writeBatch(db);
+            if (nuevoNorm !== viejoNorm) {
+                batch.delete(sdk.doc(db, 'sup_clientes_accesos', viejoNorm));
+                batch.set(sdk.doc(db, 'sup_clientes_accesos', nuevoNorm), {
+                    email: nuevoNorm,
+                    nombre: nombreLimpio,
+                    empresa: empresaLimpia,
+                    proyecto: proyectoLimpio,
+                    ubicacion: ubicacionLimpia,
+                    subUbicacion: subUbicacionLimpia,
+                    estado: estadoNorm,
+                    linkedUid: (provisionRes && provisionRes.uid) || '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else {
+                const ref = sdk.doc(db, 'sup_clientes_accesos', nuevoNorm);
+                const snap = await sdk.getDoc(ref);
+                const linkedUidPrev = snap.exists() ? String(snap.data()?.linkedUid || '') : '';
+                batch.update(ref, {
+                    nombre: nombreLimpio,
+                    empresa: empresaLimpia,
+                    proyecto: proyectoLimpio,
+                    ubicacion: ubicacionLimpia,
+                    subUbicacion: subUbicacionLimpia,
+                    estado: estadoNorm,
+                    linkedUid: (provisionRes && provisionRes.uid) || linkedUidPrev,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+            await batch.commit();
+
+            const lista = await listarClientesAdmin(true);
+            return { clientes: lista, provision: provisionRes };
+        } catch (err) {
+            if (/correo|contraseña|nombre|proyecto|asignado|pertenece/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function cambiarEstadoClienteAdmin({ email = '', estado = 'Activo' } = {}) {
+        await ensureInit();
+        const emailNorm = normalizarEmail(email);
+        if (!esEmailValido(emailNorm)) throw new Error('Correo de cliente inválido.');
+        const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const path = `sup_clientes_accesos/${emailNorm}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_clientes_accesos', emailNorm), {
+                estado: estadoNorm,
+                updatedAt: sdk.serverTimestamp()
+            });
+            const lista = await listarClientesAdmin(true);
+            return { clientes: lista };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarClienteAdmin({ email = '' } = {}) {
+        await ensureInit();
+        const emailNorm = normalizarEmail(email);
+        if (!esEmailValido(emailNorm)) throw new Error('Correo de cliente inválido.');
+        const path = `sup_clientes_accesos/${emailNorm}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_clientes_accesos', emailNorm));
+            const lista = await listarClientesAdmin(true);
+            return { clientes: lista };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    async function iniciarSesionClienteCorreo({ email = '', password = '' } = {}) {
+        await ensureInit();
+        const emailLimpio = normalizarEmail(email);
+        const pass = String(password || '');
+        if (!esEmailValido(emailLimpio)) {
+            throw new Error('Ingresa un correo electrónico válido.');
+        }
+        if (pass.length < 6) {
+            throw new Error('Ingresa tu contraseña (mínimo 6 caracteres).');
+        }
+
+        let cred;
+        try {
+            cred = await sdk.signInWithEmailAndPassword(auth, emailLimpio, pass);
+        } catch (err) {
+            throw new Error(traducirErrorAuth(err));
+        }
+        const user = cred && cred.user;
+        if (!user) throw new Error('No se pudo iniciar sesión.');
+
+        const acceso = await obtenerAccesoClientePorEmail(emailLimpio);
+        if (!acceso) {
+            await sdk.signOut(auth);
+            throw new Error('Este correo no está autorizado en el Portal de Clientes. Solicita acceso a Pisos Brillantes.');
+        }
+        if (acceso.estado === 'Deshabilitado') {
+            await sdk.signOut(auth);
+            throw new Error('Tu acceso al Portal de Clientes está deshabilitado. Contacta al administrador.');
+        }
+        if (String(acceso.linkedUid || '') !== String(user.uid || '')) {
+            try {
+                await sdk.updateDoc(sdk.doc(db, 'sup_clientes_accesos', emailLimpio), {
+                    linkedUid: user.uid,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } catch (e) {}
+        }
+
+        return {
+            uid: user.uid,
+            role: 'cliente',
+            email: emailLimpio,
+            nombre: truncar(acceso.nombre || user.displayName || 'Cliente', 100),
+            empresa: truncar(acceso.empresa || '', 120),
+            proyecto: truncar(acceso.proyecto || '', 120),
+            ubicacion: truncar(acceso.ubicacion || '', 160),
+            subUbicacion: truncar(acceso.subUbicacion || '', 160),
+            estado: 'Activo'
+        };
+    }
+
+    async function resolverSesionClienteActualFirebase() {
+        const user = await waitForAuthReady();
+        if (!user || !user.email) return null;
+        const emailLimpio = normalizarEmail(user.email);
+        const acceso = await obtenerAccesoClientePorEmail(emailLimpio);
+        if (acceso && acceso.estado === 'Activo') {
+            return {
+                uid: user.uid,
+                role: 'cliente',
+                email: emailLimpio,
+                nombre: truncar(acceso.nombre || user.displayName || 'Cliente', 100),
+                empresa: truncar(acceso.empresa || '', 120),
+                proyecto: truncar(acceso.proyecto || '', 120),
+                ubicacion: truncar(acceso.ubicacion || '', 160),
+                subUbicacion: truncar(acceso.subUbicacion || '', 160),
+                estado: 'Activo'
+            };
+        }
+        // Si está logueado como admin o supervisor interno en otra pestaña, no cerrarle su sesión interna;
+        // devolver un indicador para que el Portal de Clientes muestre el acceso sin destruir su sesión interna.
+        const esAdmin = await verificarEsAdmin(user);
+        const accesoSup = esAdmin ? null : await obtenerAccesoPorEmail(emailLimpio);
+        if (esAdmin || (accesoSup && accesoSup.estado === 'Activo')) {
+            return {
+                role: 'interno',
+                email: emailLimpio,
+                nombre: user.displayName || (accesoSup && accesoSup.nombre) || 'Usuario interno'
+            };
+        }
+        try { await sdk.signOut(auth); } catch (e) {}
+        return null;
+    }
+
+    const CLIENT_PORTAL_CACHE_TTL_MS = 5 * 60 * 1000;
+
+    async function consultarDatosPortalCliente(clienteSesion, { forzarRed = false } = {}) {
+        const user = await waitForAuthReady();
+        if (!user || !clienteSesion || clienteSesion.role !== 'cliente' || !clienteSesion.proyecto) {
+            return { reportes: [], hallazgos: [], fromCache: false };
+        }
+        const cacheKey = `client_${user.uid}_${clienteSesion.proyecto}_${clienteSesion.ubicacion || 'ALL'}_${clienteSesion.subUbicacion || 'ALL'}`;
+        if (!forzarRed) {
+            const cached = await leerBucket(cacheKey);
+            if (cached && cached.savedAt && (Date.now() - cached.savedAt) < CLIENT_PORTAL_CACHE_TTL_MS) {
+                const countOps = (cached.reportes?.length || 0) + (cached.hallazgos?.length || 0);
+                if (countOps > 0) registrarOperacionFirebase({ ahorroCache: countOps });
+                return {
+                    reportes: Array.isArray(cached.reportes) ? cached.reportes : [],
+                    hallazgos: Array.isArray(cached.hallazgos) ? cached.hallazgos : [],
+                    fromCache: true,
+                    savedAt: cached.savedAt
+                };
+            }
+        }
+
+        const repFilters = [
+            sdk.where('eliminado', '==', false),
+            sdk.where('proyecto', '==', clienteSesion.proyecto)
+        ];
+        const halFilters = [
+            sdk.where('proyecto', '==', clienteSesion.proyecto)
+        ];
+        if (clienteSesion.ubicacion) {
+            repFilters.push(sdk.where('ubicacion', '==', clienteSesion.ubicacion));
+            halFilters.push(sdk.where('ubicacion', '==', clienteSesion.ubicacion));
+        }
+        if (clienteSesion.subUbicacion) {
+            repFilters.push(sdk.where('subUbicacion', '==', clienteSesion.subUbicacion));
+            halFilters.push(sdk.where('subUbicacion', '==', clienteSesion.subUbicacion));
+        }
+
+        const [repSnap, halSnap] = await Promise.all([
+            sdk.getDocs(sdk.query(sdk.collection(db, 'sup_reportes'), ...repFilters, sdk.limit(600))),
+            sdk.getDocs(sdk.query(sdk.collection(db, 'sup_hallazgos'), ...halFilters, sdk.limit(600)))
+        ]);
+
+        const reportes = repSnap.docs
+            .map(mapDocReporte)
+            .filter(r => !r.eliminado)
+            .sort((a, b) => String(b.fechaIso || '').localeCompare(String(a.fechaIso || '')) || String(b.hora || '').localeCompare(String(a.hora || '')));
+
+        const hallazgos = halSnap.docs
+            .map((d) => {
+                const x = d.data() || {};
+                return {
+                    id: d.id,
+                    idHallazgo: x.idHallazgo || d.id,
+                    reporteId: x.reporteId || '',
+                    supervisor: x.supervisor || '',
+                    proyecto: x.proyecto || '',
+                    ubicacion: x.ubicacion || '',
+                    subUbicacion: x.subUbicacion || '',
+                    area: x.area || 'General',
+                    hallazgo: x.hallazgo || '',
+                    observacion: x.observacion || '',
+                    prioridad: x.prioridad || 'Media',
+                    estado: x.estado || 'Abierto',
+                    responsable: x.responsable || '',
+                    fechaCreacion: x.fechaCreacion || '',
+                    fechaCreacionIso: x.fechaCreacionIso || '',
+                    hora: x.hora || '',
+                    fechaLimite: x.fechaLimite || '',
+                    fechaCierre: x.fechaCierre || '',
+                    horasResolucion: x.horasResolucion !== undefined ? x.horasResolucion : null,
+                    accionCorrectiva: x.accionCorrectiva || '',
+                    cerradoPor: x.cerradoPor || '',
+                    fotoAntesUrl: x.fotoAntesUrl || '',
+                    fotoDespuesUrl: x.fotoDespuesUrl || '',
+                    eliminado: Boolean(x.eliminado)
+                };
+            })
+            .filter(h => !h.eliminado)
+            .sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')));
+
+        const savedAt = Date.now();
+        await guardarBucket({ key: cacheKey, reportes, hallazgos, savedAt });
+        return { reportes, hallazgos, fromCache: false, savedAt };
+    }
+
     return {
         OperationType,
         ensureInit,
@@ -4538,6 +4978,14 @@ window.SUPERVISION_FB = (function () {
         actualizarEmailSupervisor,
         cambiarEstadoSupervisor,
         eliminarSupervisor,
+        listarClientesAdmin,
+        agregarClienteAdmin,
+        actualizarClienteAdmin,
+        cambiarEstadoClienteAdmin,
+        eliminarClienteAdmin,
+        iniciarSesionClienteCorreo,
+        resolverSesionClienteActualFirebase,
+        consultarDatosPortalCliente,
         suscribirProgramaciones,
         consultarProgramacionesMes,
         guardarProgramacionesLote,

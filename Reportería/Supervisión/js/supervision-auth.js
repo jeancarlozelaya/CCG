@@ -429,9 +429,9 @@ window.SUPERVISION_AUTH = (function () {
         return data;
     }
 
-    async function actualizarEmailSupervisorAPI({ id, nombre, emailActual = '', emailNuevo = '', passwordInicial = '', estado = 'Activo' }) {
+    async function actualizarEmailSupervisorAPI({ id, nombre, nombreNuevo = '', emailActual = '', emailNuevo = '', passwordInicial = '', estado = 'Activo', linkedUid = '' }) {
         const data = await window.SUPERVISION_FB.actualizarEmailSupervisor({
-            id, nombre, emailActual, emailNuevo, passwordInicial, estado
+            id, nombre, nombreNuevo, emailActual, emailNuevo, passwordInicial, estado, linkedUid
         });
         if (Array.isArray(data.supervisoresActivos)) setCachedSupervisores(data.supervisoresActivos);
         return data;
@@ -846,7 +846,7 @@ window.SUPERVISION_AUTH = (function () {
                         <span class="pb-modal-head-icon"><i class="fas fa-users-cog"></i></span>
                         <div>
                             <h3 class="pb-modal-head-title">Gestionar Accesos</h3>
-                            <p class="pb-modal-head-sub">${esSuperAdmin ? 'Controla correos autorizados, estados y permisos de administrador' : 'Controla quién tiene acceso autorizado al módulo de supervisión'}</p>
+                            <p class="pb-modal-head-sub">${esSuperAdmin ? 'Controla nombres, correos autorizados, estados y permisos de administrador' : 'Controla quién tiene acceso autorizado al módulo de supervisión'}</p>
                         </div>
                     </div>
                     <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
@@ -966,6 +966,11 @@ window.SUPERVISION_AUTH = (function () {
 
                         const editPanel = isEditing ? `
                             <div class="pb-sup-edit-box">
+                                ${esSuperAdmin ? `
+                                <div class="pb-sup-field" style="margin-bottom:8px;">
+                                    <label for="pbEditNombre_${idEsc}">Nombre completo</label>
+                                    <input type="text" id="pbEditNombre_${idEsc}" class="pb-sup-input" maxlength="100" value="${nomEsc}" placeholder="Nombre completo">
+                                </div>` : ''}
                                 <div class="pb-sup-grid-2" style="margin-bottom:0;">
                                     <div class="pb-sup-field" style="margin-bottom:0;">
                                         <label for="pbEditEmail_${idEsc}">Correo autorizado</label>
@@ -983,8 +988,8 @@ window.SUPERVISION_AUTH = (function () {
                                 </div>
                                 <div class="pb-sup-edit-footer">
                                     <div class="pb-sup-edit-footer-left">
-                                        <button type="button" class="pb-sup-btn-primary" style="padding:6px 12px; font-size:0.78rem;" data-action="save-edit" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-estado="${activo ? 'Activo' : 'Deshabilitado'}">
-                                            <i class="fas fa-save"></i><span>Guardar acceso</span>
+                                        <button type="button" class="pb-sup-btn-primary" style="padding:6px 12px; font-size:0.78rem;" data-action="save-edit" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-estado="${activo ? 'Activo' : 'Deshabilitado'}">
+                                            <i class="fas fa-save"></i><span>Guardar cambios</span>
                                         </button>
                                         <button type="button" class="pb-sup-act-btn" data-action="cancel-edit">
                                             Cancelar
@@ -1018,11 +1023,15 @@ window.SUPERVISION_AUTH = (function () {
                             : '';
 
                         const puedeGestionarFila = esSuperAdmin || !esDesignadoAdmin;
+                        const etiquetaEditar = esSuperAdmin
+                            ? (sup.email ? 'Editar' : 'Editar / Correo')
+                            : (sup.email ? 'Correo / Clave' : 'Asignar correo');
+                        const iconoEditar = esSuperAdmin ? 'fa-pen' : 'fa-key';
                         const accionesFilaHtml = puedeGestionarFila
                             ? `
                                 ${botonRolAdmin}
                                 <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-action="edit" data-id="${idEsc}">
-                                    <i class="fas fa-key"></i><span>${sup.email ? 'Correo / Clave' : 'Asignar correo'}</span>
+                                    <i class="fas ${iconoEditar}"></i><span>${etiquetaEditar}</span>
                                 </button>
                                 <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-action="toggle" data-id="${idEsc}" data-nombre="${nomEsc}" data-email="${emailEsc}" data-uid="${uidEsc}" data-next="${activo ? 'Deshabilitado' : 'Activo'}">
                                     <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
@@ -1134,7 +1143,12 @@ window.SUPERVISION_AUTH = (function () {
                         editingId = (editingId === id) ? '' : id;
                         renderLista();
                         if (editingId) {
-                            setTimeout(() => document.getElementById(`pbEditEmail_${id}`)?.focus(), 40);
+                            setTimeout(() => {
+                                const targetFocus = esSuperAdmin
+                                    ? (document.getElementById(`pbEditNombre_${id}`) || document.getElementById(`pbEditEmail_${id}`))
+                                    : document.getElementById(`pbEditEmail_${id}`);
+                                targetFocus?.focus();
+                            }, 40);
                         }
                         return;
                     }
@@ -1172,10 +1186,18 @@ window.SUPERVISION_AUTH = (function () {
                     }
 
                     if (action === 'save-edit') {
+                        const nombreNuevo = esSuperAdmin
+                            ? (document.getElementById(`pbEditNombre_${id}`)?.value || '').trim()
+                            : nombre;
                         const emailNuevo = (document.getElementById(`pbEditEmail_${id}`)?.value || '').trim();
                         const passwordInicial = document.getElementById(`pbEditPass_${id}`)?.value || '';
                         const estado = btn.getAttribute('data-estado') || 'Activo';
-                        if (!emailNuevo || !emailNuevo.includes('@')) {
+                        if (esSuperAdmin && nombreNuevo.length < 2) {
+                            mostrarMsg('Ingresa un nombre válido (mínimo 2 caracteres).', 'err');
+                            return;
+                        }
+                        const soloCambioNombre = Boolean(esSuperAdmin && nombreNuevo !== nombre && !email && !emailNuevo);
+                        if (!soloCambioNombre && (!emailNuevo || !emailNuevo.includes('@'))) {
                             mostrarMsg('Ingresa un correo electrónico válido.', 'err');
                             return;
                         }
@@ -1188,17 +1210,29 @@ window.SUPERVISION_AUTH = (function () {
                         btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                         try {
                             const data = await actualizarEmailSupervisorAPI({
-                                id, nombre, emailActual: email, emailNuevo, passwordInicial, estado
+                                id,
+                                nombre,
+                                nombreNuevo,
+                                emailActual: email,
+                                emailNuevo,
+                                passwordInicial,
+                                estado,
+                                linkedUid
                             });
                             rosterActual = data.supervisores || [];
                             editingId = '';
                             renderLista();
-                            if (data.provision && data.provision.created) {
-                                mostrarMsg(`Acceso y contraseña inicial activados para ${nombre} (${emailNuevo}).`, 'ok');
+                            const nombreMostrado = nombreNuevo || nombre;
+                            if (soloCambioNombre) {
+                                mostrarMsg(`Nombre actualizado a "${nombreMostrado}".`, 'ok');
+                            } else if (data.provision && data.provision.created) {
+                                mostrarMsg(`Acceso y contraseña inicial activados para ${nombreMostrado} (${emailNuevo}).`, 'ok');
                             } else if (data.provision && data.provision.alreadyExists) {
-                                mostrarMsg(`Correo guardado para ${nombre}. Esa cuenta ya existía; si necesita cambiar clave, usa "Enviar enlace de clave".`, 'ok');
+                                mostrarMsg(`Datos guardados para ${nombreMostrado}. Esa cuenta ya existía; si necesita cambiar clave, usa "Enviar enlace de clave".`, 'ok');
+                            } else if (data.nombreActualizado) {
+                                mostrarMsg(`Nombre y correo actualizados para ${nombreMostrado} (${emailNuevo}).`, 'ok');
                             } else {
-                                mostrarMsg(`Correo autorizado actualizado para ${nombre} (${emailNuevo}).`, 'ok');
+                                mostrarMsg(`Correo autorizado actualizado para ${nombreMostrado} (${emailNuevo}).`, 'ok');
                             }
                             notificarCambio(data.supervisoresActivos);
                         } catch (err) {

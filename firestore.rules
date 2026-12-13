@@ -429,17 +429,21 @@ service cloud.firestore {
 
     // ==================== COLLECTION RULES ====================
 
-    // 1. Trusted Admins Registry (Only Super-Admin can grant or revoke admin privileges)
+    // 1. Trusted Admins Registry (Only Super-Admin can grant, rename, or revoke admin privileges)
     match /sup_admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isVerifiedUser() && isValidId(uid) && isValidSupAdmin(incoming()) &&
         incoming().uid == uid && incoming().createdAt == request.time && isSuperAdmin();
-      allow update: if false;
+      allow update: if isVerifiedUser() && isValidId(uid) && isValidSupAdmin(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nombre']) &&
+        isSuperAdmin();
       allow delete: if isValidId(uid) && isSuperAdmin();
     }
 
-    // 2. Strict Authorized Email Allowlist (PII isolated to Admin + Self; role elevation restricted to Super-Admin)
+    // 2. Strict Authorized Email Allowlist (PII isolated to Admin + Self; role elevation & renaming restricted to Super-Admin)
     match /sup_accesos/{email} {
       allow get: if isValidEmailId(email) && (
         isAdmin() ||
@@ -452,7 +456,14 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isSuperAdmin() ||
-          (isAdmin() && (!('rol' in incoming()) || incoming().rol == 'supervisor'))
+          (
+            isAdmin() &&
+            (!('rol' in incoming()) || incoming().rol == 'supervisor') &&
+            (
+              !exists(/databases/$(database)/documents/sup_supervisores/$(incoming().supervisorId)) ||
+              incoming().nombre == get(/databases/$(database)/documents/sup_supervisores/$(incoming().supervisorId)).data.nombre
+            )
+          )
         );
       allow update: if isSignedIn() && isValidEmailId(email) && isValidSupAcceso(incoming()) &&
         incoming().email == existing().email &&
@@ -463,7 +474,8 @@ service cloud.firestore {
           (
             isAdmin() &&
             (!('rol' in existing()) || existing().rol != 'admin') &&
-            (!('rol' in incoming()) || incoming().rol == 'supervisor')
+            (!('rol' in incoming()) || incoming().rol == 'supervisor') &&
+            incoming().nombre == existing().nombre
           ) ||
           (
             isAuthorizedSupervisor() &&
@@ -553,8 +565,20 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           isSuperAdmin() ||
-          (isOwner(uid) && isAdmin() && incoming().role == 'admin' && incoming().estado == 'Activo') ||
-          (isAdmin() && existing().role != 'admin' && incoming().role == existing().role) ||
+          (
+            isOwner(uid) &&
+            isAdmin() &&
+            incoming().role == 'admin' &&
+            incoming().estado == 'Activo' &&
+            (
+              incoming().nombre == existing().nombre ||
+              (
+                exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower())) &&
+                incoming().nombre == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre
+              )
+            )
+          ) ||
+          (isAdmin() && existing().role != 'admin' && incoming().role == existing().role && incoming().nombre == existing().nombre) ||
           (
             isOwner(uid) &&
             isAuthorizedSupervisor() &&
@@ -587,14 +611,18 @@ service cloud.firestore {
       }
     }
 
-    // 5. Supervisor Roster (Admin-managed, no PII, Allowlist Gated)
+    // 5. Supervisor Roster (Admin-managed, no PII, Allowlist Gated; renaming restricted to Super-Admin)
     match /sup_supervisores/{supervisorId} {
       allow get: if isValidId(supervisorId) && (isAdmin() || (isAuthorizedSupervisor() && existing().estado == 'Activo'));
       allow list: if isAdmin() || (isAuthorizedSupervisor() && resource.data.estado == 'Activo');
       allow create: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time && isAdmin();
       allow update: if isVerifiedUser() && isValidId(supervisorId) && isValidSupSupervisor(incoming()) &&
-        incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time && isAdmin();
+        incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (isAdmin() && incoming().nombre == existing().nombre)
+        );
       allow delete: if isValidId(supervisorId) && isAdmin();
     }
 

@@ -648,8 +648,9 @@ window.SUPERVISION_FB = (function () {
                     createdAt: sdk.serverTimestamp(),
                     updatedAt: sdk.serverTimestamp()
                 });
-            } else if (snap.data().role !== 'admin' || snap.data().estado !== 'Activo') {
+            } else if (snap.data().role !== 'admin' || snap.data().estado !== 'Activo' || (nombre && snap.data().nombre !== nombre)) {
                 await sdk.updateDoc(ref, {
+                    nombre: nombre,
                     role: 'admin',
                     estado: 'Activo',
                     updatedAt: sdk.serverTimestamp()
@@ -2034,21 +2035,47 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function actualizarEmailSupervisor({ id, nombre, emailActual = '', emailNuevo = '', passwordInicial = '', estado = 'Activo' }) {
+    async function actualizarEmailSupervisor({ id, nombre, nombreNuevo = '', emailActual = '', emailNuevo = '', passwordInicial = '', estado = 'Activo', linkedUid = '' }) {
         await ensureInit();
+        const curUser = auth && auth.currentUser;
+        const esSuper = Boolean(curUser && esEmailSuperAdmin(curUser.email));
         const docId = id || slugId(nombre, 'sup');
+        const nombreOrig = truncar(nombre, 100);
+        const nombreSol = truncar(nombreNuevo || nombreOrig, 100);
+        const cambiaNombre = Boolean(nombreSol && nombreSol !== nombreOrig);
+        if (cambiaNombre && !esSuper) {
+            throw new Error('Solo el administrador principal puede modificar los nombres de acceso.');
+        }
+        if (cambiaNombre && nombreSol.length < 2) {
+            throw new Error('Ingresa un nombre válido (mínimo 2 caracteres).');
+        }
+        const nombreFinal = cambiaNombre ? nombreSol : nombreOrig;
+
         const viejoNorm = normalizarEmail(emailActual);
         const nuevoNorm = normalizarEmail(emailNuevo);
-        if (!esEmailValido(nuevoNorm)) {
+        const soloCambioNombreSinCorreo = Boolean(cambiaNombre && !viejoNorm && !nuevoNorm);
+
+        if (!soloCambioNombreSinCorreo && !esEmailValido(nuevoNorm)) {
             throw new Error('Ingresa un correo electrónico válido (ejemplo: usuario@grupomacdel.com).');
         }
         if (passwordInicial && String(passwordInicial).length < 6) {
             throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
         }
 
-        const path = `sup_accesos/${nuevoNorm}`;
+        const path = soloCambioNombreSinCorreo ? `sup_supervisores/${docId}` : `sup_accesos/${nuevoNorm}`;
         try {
-            if (nuevoNorm !== viejoNorm) {
+            if (cambiaNombre) {
+                const supListSnap = await sdk.getDocs(sdk.query(sdk.collection(db, 'sup_supervisores'), sdk.limit(200)));
+                const duplicado = supListSnap.docs.find(d =>
+                    d.id !== docId &&
+                    String(d.data()?.nombre || '').trim().toLowerCase() === nombreFinal.toLowerCase()
+                );
+                if (duplicado) {
+                    throw new Error('Ya existe otro acceso registrado con ese mismo nombre.');
+                }
+            }
+
+            if (!soloCambioNombreSinCorreo && nuevoNorm !== viejoNorm) {
                 const existsNew = await sdk.getDoc(sdk.doc(db, 'sup_accesos', nuevoNorm));
                 if (existsNew.exists() && existsNew.data().supervisorId !== docId) {
                     throw new Error('Ese correo ya está asignado a otro supervisor.');
@@ -2056,57 +2083,94 @@ window.SUPERVISION_FB = (function () {
             }
 
             let provisionRes = null;
-            if (passwordInicial) {
+            if (!soloCambioNombreSinCorreo && passwordInicial) {
                 provisionRes = await provisionarCuentaSupervisorAdmin({
                     email: nuevoNorm,
                     password: passwordInicial,
-                    nombre: nombre
+                    nombre: nombreFinal
                 });
             }
 
             const batch = sdk.writeBatch(db);
-            let rolPreservado = 'supervisor';
-            if (viejoNorm && viejoNorm !== nuevoNorm) {
-                const viejoSnap = await sdk.getDoc(sdk.doc(db, 'sup_accesos', viejoNorm));
-                if (viejoSnap.exists() && viejoSnap.data().rol === 'admin') {
-                    rolPreservado = 'admin';
-                }
-                batch.delete(sdk.doc(db, 'sup_accesos', viejoNorm));
-            }
-            const accRef = sdk.doc(db, 'sup_accesos', nuevoNorm);
-            const accSnap = await sdk.getDoc(accRef);
-            if (accSnap.exists()) {
-                const rolActual = accSnap.data().rol === 'admin' ? 'admin' : rolPreservado;
-                batch.update(accRef, {
-                    nombre: truncar(nombre, 100),
-                    supervisorId: docId,
-                    estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
-                    rol: rolActual,
-                    linkedUid: (provisionRes && provisionRes.uid) || accSnap.data().linkedUid || '',
-                    updatedAt: sdk.serverTimestamp()
-                });
-            } else {
-                batch.set(accRef, {
-                    email: nuevoNorm,
-                    nombre: truncar(nombre, 100),
-                    supervisorId: docId,
-                    estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
-                    rol: rolPreservado,
-                    linkedUid: (provisionRes && provisionRes.uid) || '',
-                    createdAt: sdk.serverTimestamp(),
-                    updatedAt: sdk.serverTimestamp()
-                });
-            }
-            await batch.commit();
+            const supRef = sdk.doc(db, 'sup_supervisores', docId);
+            const supSnap = await sdk.getDoc(supRef);
+            let uidEfectivo = String(linkedUid || (supSnap.exists() ? supSnap.data().linkedUid : '') || '').trim();
 
-            const lista = await listarSupervisoresAdmin();
+            if (cambiaNombre && supSnap.exists()) {
+                batch.update(supRef, {
+                    nombre: nombreFinal,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+
+            if (!soloCambioNombreSinCorreo) {
+                let rolPreservado = 'supervisor';
+                if (viejoNorm && viejoNorm !== nuevoNorm) {
+                    const viejoSnap = await sdk.getDoc(sdk.doc(db, 'sup_accesos', viejoNorm));
+                    if (viejoSnap.exists()) {
+                        if (viejoSnap.data().rol === 'admin') rolPreservado = 'admin';
+                        if (!uidEfectivo && viejoSnap.data().linkedUid) uidEfectivo = String(viejoSnap.data().linkedUid).trim();
+                    }
+                    batch.delete(sdk.doc(db, 'sup_accesos', viejoNorm));
+                }
+                const accRef = sdk.doc(db, 'sup_accesos', nuevoNorm);
+                const accSnap = await sdk.getDoc(accRef);
+                if (accSnap.exists()) {
+                    const rolActual = accSnap.data().rol === 'admin' ? 'admin' : rolPreservado;
+                    if (!uidEfectivo && accSnap.data().linkedUid) uidEfectivo = String(accSnap.data().linkedUid).trim();
+                    batch.update(accRef, {
+                        nombre: nombreFinal,
+                        supervisorId: docId,
+                        estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                        rol: rolActual,
+                        linkedUid: (provisionRes && provisionRes.uid) || accSnap.data().linkedUid || uidEfectivo || '',
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                } else {
+                    batch.set(accRef, {
+                        email: nuevoNorm,
+                        nombre: nombreFinal,
+                        supervisorId: docId,
+                        estado: estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+                        rol: rolPreservado,
+                        linkedUid: (provisionRes && provisionRes.uid) || uidEfectivo || '',
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+            }
+
+            if (cambiaNombre && uidEfectivo) {
+                const usrRef = sdk.doc(db, 'sup_usuarios', uidEfectivo);
+                const usrSnap = await sdk.getDoc(usrRef);
+                if (usrSnap.exists()) {
+                    batch.update(usrRef, {
+                        nombre: nombreFinal,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                }
+                const admRef = sdk.doc(db, 'sup_admins', uidEfectivo);
+                const admSnap = await sdk.getDoc(admRef);
+                if (admSnap.exists()) {
+                    batch.update(admRef, {
+                        nombre: nombreFinal
+                    });
+                }
+            }
+
+            await batch.commit();
+            _adminRosterCache = null;
+            try { localStorage.removeItem(SUP_ACTIVOS_CACHE_KEY); } catch (e) {}
+
+            const lista = await listarSupervisoresAdmin(true);
             return {
                 supervisores: lista,
                 supervisoresActivos: lista.filter(s => s.estado === 'Activo').map(s => s.nombre),
-                provision: provisionRes
+                provision: provisionRes,
+                nombreActualizado: cambiaNombre ? nombreFinal : ''
             };
         } catch (err) {
-            if (/correo|contraseña|asignado/i.test(String(err.message || ''))) throw err;
+            if (/correo|contraseña|asignado|nombre|administrador principal/i.test(String(err.message || ''))) throw err;
             handleFirestoreError(err, OperationType.WRITE, path);
         }
     }

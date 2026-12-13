@@ -1535,7 +1535,9 @@ function openCameraModal() {
     $loading.removeClass('hidden').show();
     $('#camera-message').hide();
     $('#foto-capturada-preview').hide();
+    $('.camera-container').removeClass('preview-mode');
     $('#camera-controls-captura').show();
+    $('.flash-control, .zoom-controls').show();
     $('#fotoPreviewControls').hide();
     $('#flash-toggle').removeClass('active').prop('disabled', false);
 
@@ -1731,7 +1733,9 @@ async function capturePhoto() {
     const imgPreview = document.getElementById('foto-capturada-preview');
     imgPreview.src = dataUrl;
     imgPreview.style.display = 'block';
+    $('.camera-container').addClass('preview-mode');
     $('#camera-controls-captura').hide();
+    $('.flash-control, .zoom-controls').hide();
     $('#fotoPreviewControls').css('display', 'flex');
 
     visualCaptureEffect();
@@ -1804,8 +1808,10 @@ function resetFotoPreviewState() {
     fotoPendientePreview = null;
     const imgPreview = document.getElementById('foto-capturada-preview');
     if (imgPreview) { imgPreview.src = ''; imgPreview.style.display = 'none'; }
+    $('.camera-container').removeClass('preview-mode');
     $('#fotoPreviewControls').hide();
     $('#camera-controls-captura').show();
+    $('.flash-control, .zoom-controls').show();
 }
 
 async function aceptarFotoCapturada() {
@@ -1856,8 +1862,10 @@ async function reintentarFotoCapturada() {
     $('#fotoPreviewControls').hide();
 
     $('#camera-loading-overlay').removeClass('hidden').show();
+    $('.camera-container').removeClass('preview-mode');
     await initializeCamera();
     $('#camera-controls-captura').show();
+    $('.flash-control, .zoom-controls').show();
 }
 
 async function toggleFlash() {

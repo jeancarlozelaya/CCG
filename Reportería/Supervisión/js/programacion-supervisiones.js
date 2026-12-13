@@ -1127,6 +1127,12 @@ function renderizarDetalleDia() {
             `;
         }
 
+        const supAvatarHtml = esAdmin
+            ? ((window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function')
+                ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(item.colaborador, { size: 'xs' })
+                : `<i class="far fa-user me-1"></i>${escapeHtml(item.colaborador)}`)
+            : '';
+
         return `
             <div class="${cardCls}">
                 <div class="agenda-item-top">
@@ -1135,7 +1141,7 @@ function renderizarDetalleDia() {
                 </div>
                 <div class="agenda-title">${escapeHtml(item.proyecto)}</div>
                 <div class="agenda-sub">${escapeHtml(ubicTexto)}</div>
-                ${esAdmin ? `<div class="agenda-sub"><i class="far fa-user me-1"></i>${escapeHtml(item.colaborador)}</div>` : ''}
+                ${esAdmin ? `<div class="agenda-sub mt-1">${supAvatarHtml}</div>` : ''}
                 ${item.notas ? `<div class="agenda-sub"><i class="far fa-sticky-note me-1"></i>${escapeHtml(item.notas)}</div>` : ''}
                 ${est === 'Cancelada' && item.motivoCancelacion ? `<div class="agenda-cancel-reason"><strong>Motivo:</strong> ${escapeHtml(item.motivoCancelacion)}</div>` : ''}
                 ${accionesHtml}
@@ -1239,13 +1245,19 @@ function renderizarPlanSemanal() {
                     `;
                 }
 
+                const supSemHtml = esAdmin
+                    ? ((window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function')
+                        ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(item.colaborador, { size: 'xs' })
+                        : escapeHtml(item.colaborador))
+                    : '';
+
                 return `
                     <div class="${slotCls}">
                         <div class="agenda-time">${escapeHtml(rango)}</div>
                         <div>
                             <div class="agenda-title">${escapeHtml(item.proyecto)} <span class="fw-normal text-muted">· ${escapeHtml(ubicTexto)}</span></div>
                             <div class="agenda-sub">
-                                ${esAdmin ? `${escapeHtml(item.colaborador)}${item.notas ? ' · ' : ''}` : ''}${escapeHtml(item.notas || '')}
+                                ${esAdmin ? `${supSemHtml}${item.notas ? ' · ' : ''}` : ''}${escapeHtml(item.notas || '')}
                             </div>
                             ${est === 'Cancelada' && item.motivoCancelacion ? `<div class="agenda-cancel-reason mt-1"><strong>Motivo:</strong> ${escapeHtml(item.motivoCancelacion)}</div>` : ''}
                         </div>
@@ -1296,9 +1308,13 @@ function renderizarTablaEquipo() {
         const halAbiertos = (Number(row.hallazgosAbiertos) || 0) + (Number(row.hallazgosEnProceso) || 0);
         const halCerrados = Number(row.hallazgosCerrados) || 0;
 
+        const supEquipoHtml = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function')
+            ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(row.supervisor, { size: 'sm' })
+            : supEsc;
+
         return `
             <tr>
-                <td class="fw-semibold">${supEsc}</td>
+                <td class="fw-semibold">${supEquipoHtml}</td>
                 <td class="text-end num-tabular fw-semibold">${row.programadas || 0}</td>
                 <td class="text-end num-tabular">
                     <strong>${row.realizadasProgramadas || 0}</strong>
@@ -1427,7 +1443,7 @@ function renderizarHallazgosProg() {
                 <td>
                     <div class="fw-semibold">${escapeHtml(h.proyecto || '')}</div>
                     <div class="small text-muted">${escapeHtml(h.ubicacion || 'General')}${h.subUbicacion ? ' · ' + escapeHtml(h.subUbicacion) : ''}</div>
-                    ${esAdmin && h.supervisor ? `<div class="small text-muted"><i class="far fa-user me-1"></i>${escapeHtml(h.supervisor)}</div>` : ''}
+                    ${esAdmin && h.supervisor ? `<div class="small text-muted mt-1">${(window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function') ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(h.supervisor, { size: 'xs' }) : `<i class="far fa-user me-1"></i>${escapeHtml(h.supervisor)}`}</div>` : ''}
                 </td>
                 <td>
                     <div class="fw-semibold">${escapeHtml(h.hallazgo || '')}</div>
@@ -2046,6 +2062,9 @@ window.addEventListener('DOMContentLoaded', async () => {
                 const cambio = !sesionActual || sesionActual.uid !== fbSes.uid || sesionActual.role !== fbSes.role;
                 sesionActual = fbSes;
                 if (cambio) activarWorkspaceConSesion();
+                if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin === 'function') {
+                    window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin().then(() => renderizarTodo()).catch(() => {});
+                }
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
@@ -2061,6 +2080,9 @@ window.addEventListener('DOMContentLoaded', async () => {
             if (fbSes) {
                 sesionActual = fbSes;
                 await activarWorkspaceConSesion();
+                if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin === 'function') {
+                    window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin().then(() => renderizarTodo()).catch(() => {});
+                }
                 if (typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                     window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                         refrescarSelectsSupervisores(activos);
@@ -2070,4 +2092,8 @@ window.addEventListener('DOMContentLoaded', async () => {
             }
         }
     }
+
+    window.addEventListener('pibrisa:fotos-supervisores-actualizadas', () => {
+        if (sesionActual && sesionActual.role === 'admin') renderizarTodo();
+    });
 });

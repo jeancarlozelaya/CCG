@@ -339,12 +339,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDateId(fecha) {
+      return fecha is string &&
+        fecha.size() == 10 &&
+        fecha.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     function isValidSupCambio(data) {
       return data.keys().hasAll(['col', 'docId', 'eliminado', 'updatedAt']) &&
         data.keys().hasOnly(['col', 'docId', 'eliminado', 'updatedAt']) &&
         data.col in ['sup_programaciones', 'sup_reportes', 'sup_hallazgos'] &&
         isValidId(data.docId) &&
         data.eliminado is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupMetricaUso(data) {
+      return data.keys().hasAll(['fecha', 'lecturas', 'escrituras', 'eliminaciones', 'ahorroCache', 'updatedAt']) &&
+        data.keys().hasOnly(['fecha', 'lecturas', 'escrituras', 'eliminaciones', 'ahorroCache', 'updatedAt']) &&
+        isValidDateId(data.fecha) &&
+        data.lecturas is int && data.lecturas >= 0 && data.lecturas <= 5000000 &&
+        data.escrituras is int && data.escrituras >= 0 && data.escrituras <= 5000000 &&
+        data.eliminaciones is int && data.eliminaciones >= 0 && data.eliminaciones <= 5000000 &&
+        data.ahorroCache is int && data.ahorroCache >= 0 && data.ahorroCache <= 50000000 &&
         data.updatedAt is timestamp;
     }
 
@@ -640,6 +657,27 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
       allow delete: if isValidString(supNombre, 2, 100) && isValidId(cambioId) && isAdmin();
+    }
+
+    // 10. Daily Aggregated Firestore Usage Metrics (Admin Read, Monotonic Team Increment)
+    match /sup_metricas_uso/{fecha} {
+      allow get: if isValidDateId(fecha) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidDateId(fecha) &&
+        isValidSupMetricaUso(incoming()) &&
+        incoming().fecha == fecha &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isActiveUser());
+      allow update: if isValidDateId(fecha) &&
+        isValidSupMetricaUso(incoming()) &&
+        incoming().fecha == existing().fecha &&
+        incoming().updatedAt == request.time &&
+        incoming().lecturas >= existing().lecturas &&
+        incoming().escrituras >= existing().escrituras &&
+        incoming().eliminaciones >= existing().eliminaciones &&
+        incoming().ahorroCache >= existing().ahorroCache &&
+        (isAdmin() || isActiveUser());
+      allow delete: if isValidDateId(fecha) && isAdmin();
     }
   }
 }

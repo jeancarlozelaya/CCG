@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.0">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.0">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.6">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.6">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.5"></script>
-    <script src="js/supervision-auth.js?v=3.3.9"></script>
+    <script src="js/supervision-firebase.js?v=3.4.6"></script>
+    <script src="js/supervision-auth.js?v=3.4.6"></script>
 </head>
 
 <body>
@@ -270,6 +270,50 @@
                         </span>
                         <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                     </button>
+                </div>
+
+                <!-- Monitor de consumo diario de Firebase (solo Admin) -->
+                <div class="cuenta-quota-card" id="pbAdminQuotaCard">
+                    <div class="cuenta-quota-head">
+                        <div class="cuenta-quota-title-wrap">
+                            <span class="cuenta-quota-icon"><i class="fas fa-fire"></i></span>
+                            <div>
+                                <div class="cuenta-quota-title">Consumo diario de Firebase</div>
+                                <div class="cuenta-quota-sub" id="pbQuotaSub">Consultando consumo de hoy...</div>
+                            </div>
+                        </div>
+                        <button type="button" class="cuenta-quota-refresh" id="btnRefrescarQuota" onclick="cargarConsumoFirebaseModal(true)" title="Actualizar consumo">
+                            <i class="fas fa-rotate" id="iconRefrescarQuota"></i>
+                        </button>
+                    </div>
+
+                    <div class="cuenta-quota-metric">
+                        <div class="cuenta-quota-row">
+                            <span class="cuenta-quota-label">Lecturas de hoy</span>
+                            <span class="cuenta-quota-nums" id="pbQuotaReadsVal">— <span>/ 50,000</span></span>
+                        </div>
+                        <div class="cuenta-quota-bar">
+                            <div class="cuenta-quota-fill is-ok" id="pbQuotaReadsBar"></div>
+                        </div>
+                    </div>
+
+                    <div class="cuenta-quota-metric">
+                        <div class="cuenta-quota-row">
+                            <span class="cuenta-quota-label">Escrituras / borrados</span>
+                            <span class="cuenta-quota-nums" id="pbQuotaWritesVal">— <span>/ 20,000</span></span>
+                        </div>
+                        <div class="cuenta-quota-bar">
+                            <div class="cuenta-quota-fill is-ok" id="pbQuotaWritesBar"></div>
+                        </div>
+                    </div>
+
+                    <div class="cuenta-quota-foot">
+                        <span id="pbQuotaCacheTxt">Ahorro caché: <strong>—</strong></span>
+                        <span id="pbQuotaResetTxt">Reinicio en <strong>—</strong></span>
+                    </div>
+                    <div class="cuenta-quota-note" id="pbQuotaNote">
+                        Estimado acumulado del equipo antes del límite gratuito diario (se reinicia a medianoche hora Pacífico).
+                    </div>
                 </div>
             </div>
 
@@ -613,9 +657,83 @@
             });
         }
 
+        if (esAdmin) {
+            cargarConsumoFirebaseModal(false);
+        }
+
         document.getElementById('cuentaModalBackdrop')?.classList.add('open');
         document.getElementById('cuentaModalWrap')?.classList.add('open');
         document.body.style.overflow = 'hidden';
+    }
+
+    function pintarBarraConsumo(fillEl, pct) {
+        if (!fillEl) return;
+        const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+        fillEl.style.width = `${clamped > 0 ? Math.max(2, clamped) : 0}%`;
+        fillEl.classList.remove('is-ok', 'is-warn', 'is-danger');
+        if (clamped >= 80) fillEl.classList.add('is-danger');
+        else if (clamped >= 55) fillEl.classList.add('is-warn');
+        else fillEl.classList.add('is-ok');
+    }
+
+    async function cargarConsumoFirebaseModal(forzarRed = false) {
+        if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.obtenerResumenConsumoFirebase !== 'function') return;
+        const btn = document.getElementById('btnRefrescarQuota');
+        const icon = document.getElementById('iconRefrescarQuota');
+        const subEl = document.getElementById('pbQuotaSub');
+        if (btn) btn.disabled = true;
+        if (icon) icon.classList.add('fa-spin');
+        if (subEl && forzarRed) subEl.textContent = 'Actualizando consumo...';
+
+        try {
+            const res = await window.SUPERVISION_FB.obtenerResumenConsumoFirebase(forzarRed);
+            if (!res || !res.totales) return;
+
+            const fmt = (n) => Number(n || 0).toLocaleString('es-HN');
+            const reads = res.totales.lecturas || 0;
+            const writes = res.totales.escriturasTotales || 0;
+            const limR = (res.limites && res.limites.lecturas) || 50000;
+            const limW = (res.limites && res.limites.escrituras) || 20000;
+            const pctR = Math.min(100, (reads / limR) * 100);
+            const pctW = Math.min(100, (writes / limW) * 100);
+
+            const rValEl = document.getElementById('pbQuotaReadsVal');
+            const wValEl = document.getElementById('pbQuotaWritesVal');
+            if (rValEl) rValEl.innerHTML = `${fmt(reads)} <span>/ ${fmt(limR)} (${pctR.toFixed(1)}%)</span>`;
+            if (wValEl) wValEl.innerHTML = `${fmt(writes)} <span>/ ${fmt(limW)} (${pctW.toFixed(1)}%)</span>`;
+
+            pintarBarraConsumo(document.getElementById('pbQuotaReadsBar'), pctR);
+            pintarBarraConsumo(document.getElementById('pbQuotaWritesBar'), pctW);
+
+            const cacheEl = document.getElementById('pbQuotaCacheTxt');
+            if (cacheEl) {
+                cacheEl.innerHTML = `Ahorro caché: <strong>${fmt(res.totales.ahorroCache || 0)} ops</strong>`;
+            }
+
+            const mins = Number(res.minutosHastaReinicio || 0);
+            const hh = Math.floor(mins / 60);
+            const mm = mins % 60;
+            const resetEl = document.getElementById('pbQuotaResetTxt');
+            if (resetEl) {
+                resetEl.innerHTML = `Reinicio en <strong>${hh}h ${String(mm).padStart(2, '0')}m</strong>`;
+            }
+
+            if (subEl) {
+                const origenTxt = res.fuente === 'local' ? 'Este dispositivo' : 'Equipo completo';
+                subEl.textContent = `${origenTxt} · Corte ${res.fecha}`;
+            }
+
+            const noteEl = document.getElementById('pbQuotaNote');
+            if (noteEl) {
+                const localOps = (res.local ? (res.local.lecturas || 0) : 0);
+                noteEl.textContent = `Este dispositivo hoy: ${fmt(localOps)} lecturas · Plan gratuito cubre 50,000 lecturas y 20,000 escrituras/día.`;
+            }
+        } catch (err) {
+            if (subEl) subEl.textContent = 'No se pudo consultar el consumo';
+        } finally {
+            if (btn) btn.disabled = false;
+            setTimeout(() => { if (icon) icon.classList.remove('fa-spin'); }, 260);
+        }
     }
 
     function cerrarModalCuenta() {
@@ -834,7 +952,13 @@
             const p0 = hoyPendientes[0];
             const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             const extra = hoyPendientes.length > 1 ? ` (+${hoyPendientes.length - 1} más hoy)` : '';
-            const supPref = sesion.role === 'admin' && p0.supervisor ? `${esc(p0.supervisor.split(' ')[0])}: ` : '';
+            let supPref = '';
+            if (sesion.role === 'admin' && p0.supervisor) {
+                const avatarHtml = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function')
+                    ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(p0.supervisor, { size: 'xs', showName: false })
+                    : '';
+                supPref = `${avatarHtml ? avatarHtml + ' ' : ''}${esc(p0.supervisor.split(' ')[0])}: `;
+            }
             proximaTexto = `<strong>Próxima hoy (${esc(p0.horaProgramada || '')}):</strong> ${supPref}${esc(p0.proyecto)}${p0.ubicacion ? ' · ' + esc(p0.ubicacion) : ''}${extra}`;
         }
 
@@ -970,6 +1094,12 @@
                 if (roleLbl) roleLbl.textContent = esAdmin ? 'Administrador' : 'Supervisor';
                 if (avatarEl) pintarAvatarElemento(avatarEl, nombreCompleto, sesion.photoUrl || '');
                 btn.title = `Cuenta y seguridad · ${nombreCompleto}`;
+            }
+
+            if (esAdmin && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin === 'function') {
+                window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin().then(() => {
+                    if (_menuProgsRaw.length || _menuHalsRaw.length) _recalcularResumenMenu(sesion);
+                }).catch(() => {});
             }
 
             iniciarResumenRapidoMenu(sesion, forzarResumen);

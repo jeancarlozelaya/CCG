@@ -109,6 +109,245 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    let rawSdk = null;
+    const USAGE_STORAGE_KEY = 'pibrisa_fb_usage_v1';
+    const USAGE_FLUSH_INTERVAL_MS = 8 * 60 * 1000;
+    const USAGE_FLUSH_MIN_OPS = 15;
+    let _usageFlushInFlight = null;
+    let _usageFlushTimer = null;
+    let _usageTeamCache = null;
+    let _usageTeamCacheAt = 0;
+
+    function obtenerFechaPacificoIso(fecha = new Date()) {
+        try {
+            const out = new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'America/Los_Angeles',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(fecha);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(out)) return out;
+        } catch (e) {}
+        const d = new Date(fecha.getTime() - 8 * 3600 * 1000);
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    }
+
+    function calcularMinutosHastaReinicioPacifico(ahora = new Date()) {
+        try {
+            const parts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/Los_Angeles',
+                hour12: false,
+                hour: '2-digit',
+                minute: '2-digit'
+            }).formatToParts(ahora);
+            const hh = Number((parts.find(p => p.type === 'hour') || {}).value || 0) % 24;
+            const mm = Number((parts.find(p => p.type === 'minute') || {}).value || 0);
+            return Math.max(1, 24 * 60 - (hh * 60 + mm));
+        } catch (e) {
+            return 60;
+        }
+    }
+
+    function crearEstadoUsoVacio(fecha) {
+        return {
+            fecha: fecha || obtenerFechaPacificoIso(),
+            local: { lecturas: 0, escrituras: 0, eliminaciones: 0, ahorroCache: 0 },
+            pending: { lecturas: 0, escrituras: 0, eliminaciones: 0, ahorroCache: 0 },
+            lastFlushAt: 0
+        };
+    }
+
+    function leerEstadoUsoLocal() {
+        const hoyPac = obtenerFechaPacificoIso();
+        try {
+            const raw = localStorage.getItem(USAGE_STORAGE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.fecha === hoyPac && parsed.local && parsed.pending) {
+                    return {
+                        fecha: hoyPac,
+                        local: {
+                            lecturas: Math.max(0, Math.floor(Number(parsed.local.lecturas) || 0)),
+                            escrituras: Math.max(0, Math.floor(Number(parsed.local.escrituras) || 0)),
+                            eliminaciones: Math.max(0, Math.floor(Number(parsed.local.eliminaciones) || 0)),
+                            ahorroCache: Math.max(0, Math.floor(Number(parsed.local.ahorroCache) || 0))
+                        },
+                        pending: {
+                            lecturas: Math.max(0, Math.floor(Number(parsed.pending.lecturas) || 0)),
+                            escrituras: Math.max(0, Math.floor(Number(parsed.pending.escrituras) || 0)),
+                            eliminaciones: Math.max(0, Math.floor(Number(parsed.pending.eliminaciones) || 0)),
+                            ahorroCache: Math.max(0, Math.floor(Number(parsed.pending.ahorroCache) || 0))
+                        },
+                        lastFlushAt: Number(parsed.lastFlushAt) || 0
+                    };
+                }
+            }
+        } catch (e) {}
+        return crearEstadoUsoVacio(hoyPac);
+    }
+
+    function guardarEstadoUsoLocal(st) {
+        try {
+            localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(st));
+        } catch (e) {}
+    }
+
+    function registrarOperacionFirebase({ lecturas = 0, escrituras = 0, eliminaciones = 0, ahorroCache = 0 } = {}) {
+        const r = Math.max(0, Math.floor(Number(lecturas) || 0));
+        const w = Math.max(0, Math.floor(Number(escrituras) || 0));
+        const d = Math.max(0, Math.floor(Number(eliminaciones) || 0));
+        const c = Math.max(0, Math.floor(Number(ahorroCache) || 0));
+        if (!r && !w && !d && !c) return;
+
+        const st = leerEstadoUsoLocal();
+        st.local.lecturas += r;
+        st.local.escrituras += w;
+        st.local.eliminaciones += d;
+        st.local.ahorroCache += c;
+        st.pending.lecturas += r;
+        st.pending.escrituras += w;
+        st.pending.eliminaciones += d;
+        st.pending.ahorroCache += c;
+        guardarEstadoUsoLocal(st);
+
+        const pendingOps = st.pending.lecturas + st.pending.escrituras + st.pending.eliminaciones;
+        const elapsed = Date.now() - (st.lastFlushAt || 0);
+        if (pendingOps >= USAGE_FLUSH_MIN_OPS && elapsed >= USAGE_FLUSH_INTERVAL_MS && auth && auth.currentUser) {
+            if (_usageFlushTimer) clearTimeout(_usageFlushTimer);
+            _usageFlushTimer = setTimeout(() => {
+                forzarEnvioConsumoFirebase({ silent: true }).catch(() => {});
+            }, 2500);
+        }
+    }
+
+    async function forzarEnvioConsumoFirebase({ silent = true } = {}) {
+        if (_usageFlushInFlight) return _usageFlushInFlight;
+        if (!db || !rawSdk || !auth || !auth.currentUser) return { flushed: false };
+        const st = leerEstadoUsoLocal();
+        const p = st.pending;
+        const total = p.lecturas + p.escrituras + p.eliminaciones + p.ahorroCache;
+        if (total <= 0) return { flushed: false };
+
+        const fecha = st.fecha;
+        const payload = {
+            fecha,
+            lecturas: rawSdk.increment(p.lecturas),
+            escrituras: rawSdk.increment(p.escrituras + 1),
+            eliminaciones: rawSdk.increment(p.eliminaciones),
+            ahorroCache: rawSdk.increment(p.ahorroCache),
+            updatedAt: rawSdk.serverTimestamp()
+        };
+
+        _usageFlushInFlight = (async () => {
+            try {
+                await rawSdk.setDoc(rawSdk.doc(db, 'sup_metricas_uso', fecha), payload, { merge: true });
+                const latest = leerEstadoUsoLocal();
+                if (latest.fecha === fecha) {
+                    latest.pending.lecturas = Math.max(0, latest.pending.lecturas - p.lecturas);
+                    latest.pending.escrituras = Math.max(0, latest.pending.escrituras - p.escrituras);
+                    latest.pending.eliminaciones = Math.max(0, latest.pending.eliminaciones - p.eliminaciones);
+                    latest.pending.ahorroCache = Math.max(0, latest.pending.ahorroCache - p.ahorroCache);
+                    latest.local.escrituras += 1;
+                    latest.lastFlushAt = Date.now();
+                    guardarEstadoUsoLocal(latest);
+                }
+                return { flushed: true, fecha };
+            } catch (err) {
+                if (!silent) throw err;
+                return { flushed: false };
+            } finally {
+                _usageFlushInFlight = null;
+            }
+        })();
+        return _usageFlushInFlight;
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', () => {
+            try {
+                const st = leerEstadoUsoLocal();
+                const ops = st.pending.lecturas + st.pending.escrituras + st.pending.eliminaciones;
+                if (ops >= 5 && db && rawSdk && auth && auth.currentUser) {
+                    forzarEnvioConsumoFirebase({ silent: true }).catch(() => {});
+                }
+            } catch (e) {}
+        });
+    }
+
+    async function obtenerResumenConsumoFirebase(forzarRed = false) {
+        const user = await waitForAuthReady();
+        const fecha = obtenerFechaPacificoIso();
+        const stInicial = leerEstadoUsoLocal();
+
+        let equipo = null;
+        let fuenteEquipo = 'local';
+        if (user && db && rawSdk) {
+            try {
+                await forzarEnvioConsumoFirebase({ silent: true });
+            } catch (e) {}
+            const cacheValido = !forzarRed && _usageTeamCache && _usageTeamCache.fecha === fecha && (Date.now() - _usageTeamCacheAt) < 90000;
+            if (cacheValido) {
+                equipo = { ..._usageTeamCache };
+                fuenteEquipo = 'cache';
+            } else {
+                try {
+                    const snap = await rawSdk.getDoc(rawSdk.doc(db, 'sup_metricas_uso', fecha));
+                    registrarOperacionFirebase({ lecturas: 1 });
+                    const d = snap.exists() ? (snap.data() || {}) : {};
+                    equipo = {
+                        fecha,
+                        lecturas: Math.max(0, Number(d.lecturas) || 0),
+                        escrituras: Math.max(0, Number(d.escrituras) || 0),
+                        eliminaciones: Math.max(0, Number(d.eliminaciones) || 0),
+                        ahorroCache: Math.max(0, Number(d.ahorroCache) || 0)
+                    };
+                    _usageTeamCache = { ...equipo };
+                    _usageTeamCacheAt = Date.now();
+                    fuenteEquipo = 'nube';
+                } catch (e) {
+                    equipo = null;
+                }
+            }
+        }
+
+        const st = leerEstadoUsoLocal();
+        const totalLecturas = equipo
+            ? Math.max(equipo.lecturas + st.pending.lecturas, st.local.lecturas)
+            : st.local.lecturas;
+        const totalEscrituras = equipo
+            ? Math.max(equipo.escrituras + st.pending.escrituras, st.local.escrituras)
+            : st.local.escrituras;
+        const totalEliminaciones = equipo
+            ? Math.max(equipo.eliminaciones + st.pending.eliminaciones, st.local.eliminaciones)
+            : st.local.eliminaciones;
+        const totalAhorroCache = equipo
+            ? Math.max(equipo.ahorroCache + st.pending.ahorroCache, st.local.ahorroCache)
+            : st.local.ahorroCache;
+
+        const limites = {
+            lecturas: 50000,
+            escrituras: 20000,
+            escriturasEnterprise: 40000
+        };
+        const minsReinicio = calcularMinutosHastaReinicioPacifico();
+
+        return {
+            fecha,
+            fuente: equipo ? fuenteEquipo : 'local',
+            limites,
+            minutosHastaReinicio: minsReinicio,
+            totales: {
+                lecturas: totalLecturas,
+                escrituras: totalEscrituras,
+                eliminaciones: totalEliminaciones,
+                escriturasTotales: totalEscrituras + totalEliminaciones,
+                ahorroCache: totalAhorroCache
+            },
+            local: { ...st.local },
+            pendienteEnvio: { ...st.pending }
+        };
+    }
+
     async function ensureInit() {
         if (initPromise) return initPromise;
         initPromise = (async () => {
@@ -122,6 +361,77 @@ window.SUPERVISION_FB = (function () {
                 throw new Error('No se pudo cargar firebase-applet-config.json.');
             }
             fbConfig = await cfgResp.json();
+            rawSdk = {
+                doc: fsMod.doc,
+                getDoc: fsMod.getDoc,
+                getDocFromServer: fsMod.getDocFromServer,
+                getDocs: fsMod.getDocs,
+                setDoc: fsMod.setDoc,
+                updateDoc: fsMod.updateDoc,
+                deleteDoc: fsMod.deleteDoc,
+                writeBatch: fsMod.writeBatch,
+                increment: fsMod.increment,
+                serverTimestamp: fsMod.serverTimestamp
+            };
+
+            const trackedGetDoc = async (ref) => {
+                const snap = await fsMod.getDoc(ref);
+                if (snap && snap.metadata && snap.metadata.fromCache) {
+                    registrarOperacionFirebase({ ahorroCache: 1 });
+                } else {
+                    registrarOperacionFirebase({ lecturas: 1 });
+                }
+                return snap;
+            };
+            const trackedGetDocFromServer = async (ref) => {
+                const snap = await fsMod.getDocFromServer(ref);
+                registrarOperacionFirebase({ lecturas: 1 });
+                return snap;
+            };
+            const trackedGetDocs = async (qRef) => {
+                const snap = await fsMod.getDocs(qRef);
+                const count = Math.max(1, (snap && snap.docs) ? snap.docs.length : 0);
+                if (snap && snap.metadata && snap.metadata.fromCache) {
+                    registrarOperacionFirebase({ ahorroCache: count });
+                } else {
+                    registrarOperacionFirebase({ lecturas: count });
+                }
+                return snap;
+            };
+            const trackedSetDoc = async (...args) => {
+                const res = await fsMod.setDoc(...args);
+                registrarOperacionFirebase({ escrituras: 1 });
+                return res;
+            };
+            const trackedUpdateDoc = async (...args) => {
+                const res = await fsMod.updateDoc(...args);
+                registrarOperacionFirebase({ escrituras: 1 });
+                return res;
+            };
+            const trackedDeleteDoc = async (...args) => {
+                const res = await fsMod.deleteDoc(...args);
+                registrarOperacionFirebase({ eliminaciones: 1 });
+                return res;
+            };
+            const trackedWriteBatch = (database) => {
+                const batch = fsMod.writeBatch(database);
+                let wCount = 0;
+                let dCount = 0;
+                const origSet = batch.set.bind(batch);
+                const origUpdate = batch.update.bind(batch);
+                const origDelete = batch.delete.bind(batch);
+                const origCommit = batch.commit.bind(batch);
+                batch.set = (...args) => { wCount += 1; return origSet(...args); };
+                batch.update = (...args) => { wCount += 1; return origUpdate(...args); };
+                batch.delete = (...args) => { dCount += 1; return origDelete(...args); };
+                batch.commit = async (...args) => {
+                    const res = await origCommit(...args);
+                    registrarOperacionFirebase({ escrituras: wCount, eliminaciones: dCount });
+                    return res;
+                };
+                return batch;
+            };
+
             sdk = {
                 initializeApp: appMod.initializeApp,
                 deleteApp: appMod.deleteApp,
@@ -144,13 +454,14 @@ window.SUPERVISION_FB = (function () {
                 initializeFirestore: fsMod.initializeFirestore,
                 collection: fsMod.collection,
                 doc: fsMod.doc,
-                getDoc: fsMod.getDoc,
-                getDocFromServer: fsMod.getDocFromServer,
-                getDocs: fsMod.getDocs,
-                setDoc: fsMod.setDoc,
-                updateDoc: fsMod.updateDoc,
-                deleteDoc: fsMod.deleteDoc,
-                writeBatch: fsMod.writeBatch,
+                getDoc: trackedGetDoc,
+                getDocFromServer: trackedGetDocFromServer,
+                getDocs: trackedGetDocs,
+                setDoc: trackedSetDoc,
+                updateDoc: trackedUpdateDoc,
+                deleteDoc: trackedDeleteDoc,
+                writeBatch: trackedWriteBatch,
+                increment: fsMod.increment,
                 query: fsMod.query,
                 where: fsMod.where,
                 orderBy: fsMod.orderBy,
@@ -940,6 +1251,8 @@ window.SUPERVISION_FB = (function () {
                 return { bucket, applied: 0, reset: false };
             }
             if (!forzarRed && (now - (bucket.lastDeltaSyncAt || 0)) < DELTA_COOLDOWN_MS) {
+                const cachedCount = Object.keys(bucket.docs || {}).length;
+                if (cachedCount > 0) registrarOperacionFirebase({ ahorroCache: cachedCount });
                 return { bucket, applied: 0, reset: false };
             }
             const MAX_PAGES = 4;
@@ -987,6 +1300,8 @@ window.SUPERVISION_FB = (function () {
                 bucket.deltaCursorMs = maxCursor;
                 bucket.lastDeltaSyncAt = Date.now();
                 await guardarBucket(bucket);
+                const ahorrados = Math.max(0, Object.keys(bucket.docs || {}).length - totalAplicados);
+                if (ahorrados > 0) registrarOperacionFirebase({ ahorroCache: ahorrados });
                 if (totalAplicados > 0) {
                     limpiarResumenMenuSession();
                 }
@@ -1137,6 +1452,7 @@ window.SUPERVISION_FB = (function () {
                 return { applied: 0, reset: false };
             }
             if (!forzarRed && (now - (meta.lastDeltaSyncAt || 0)) < DELTA_COOLDOWN_MS) {
+                registrarOperacionFirebase({ ahorroCache: 15 });
                 return { applied: 0, reset: false };
             }
             const MAX_PAGES = 4;
@@ -1449,12 +1765,22 @@ window.SUPERVISION_FB = (function () {
             });
 
             const uidPorNombre = {};
+            const mapaFotos = {};
             usrSnap.docs.forEach(d => {
                 const u = d.data();
+                const nomKey = String(u.nombre || '').trim().toLowerCase();
+                if (nomKey && u.photoUrl) {
+                    mapaFotos[nomKey] = String(u.photoUrl).trim();
+                }
                 if (u.role === 'supervisor' && u.nombre) {
-                    uidPorNombre[String(u.nombre).trim().toLowerCase()] = { uid: d.id, estado: u.estado };
+                    uidPorNombre[nomKey] = {
+                        uid: d.id,
+                        estado: u.estado,
+                        photoUrl: String(u.photoUrl || '').trim()
+                    };
                 }
             });
+            guardarCacheFotosSupervisores(mapaFotos);
 
             const lista = supSnap.docs.map(d => {
                 const data = d.data();
@@ -1466,7 +1792,8 @@ window.SUPERVISION_FB = (function () {
                     nombre: data.nombre || '',
                     email: acc ? acc.email : '',
                     estado: data.estado || 'Activo',
-                    linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : '')
+                    linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : ''),
+                    photoUrl: (matchUsr && matchUsr.photoUrl) || mapaFotos[nomKey] || ''
                 };
             }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
             _adminRosterCache = lista;
@@ -4025,6 +4352,71 @@ window.SUPERVISION_FB = (function () {
         });
     }
 
+    const SUP_PHOTOS_CACHE_KEY = 'pibrisa_sup_photos_v1';
+    const SUP_PHOTOS_TTL_MS = 15 * 60 * 1000;
+    let _supPhotosMem = null;
+    let _supPhotosMemAt = 0;
+
+    function leerCacheFotosSupervisores() {
+        if (_supPhotosMem && (Date.now() - _supPhotosMemAt) < SUP_PHOTOS_TTL_MS) {
+            return { ..._supPhotosMem };
+        }
+        try {
+            const raw = localStorage.getItem(SUP_PHOTOS_CACHE_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.map && typeof parsed.map === 'object') {
+                    _supPhotosMem = { ...parsed.map };
+                    _supPhotosMemAt = Number(parsed.ts) || 0;
+                    return { ..._supPhotosMem };
+                }
+            }
+        } catch (e) {}
+        return {};
+    }
+
+    function guardarCacheFotosSupervisores(mapa = {}) {
+        const limpio = {};
+        Object.keys(mapa || {}).forEach((k) => {
+            const keyNorm = String(k || '').trim().toLowerCase();
+            const val = String(mapa[k] || '').trim();
+            if (keyNorm && val) limpio[keyNorm] = val;
+        });
+        _supPhotosMem = limpio;
+        _supPhotosMemAt = Date.now();
+        try {
+            localStorage.setItem(SUP_PHOTOS_CACHE_KEY, JSON.stringify({ ts: _supPhotosMemAt, map: limpio }));
+        } catch (e) {}
+        try {
+            window.dispatchEvent(new CustomEvent('pibrisa:fotos-supervisores-actualizadas', { detail: { map: limpio } }));
+        } catch (e) {}
+        return limpio;
+    }
+
+    async function obtenerMapaFotosSupervisores(forzarRed = false) {
+        const user = await waitForAuthReady();
+        if (!user) return leerCacheFotosSupervisores();
+        const cached = leerCacheFotosSupervisores();
+        if (!forzarRed && _supPhotosMemAt > 0 && (Date.now() - _supPhotosMemAt) < SUP_PHOTOS_TTL_MS) {
+            return cached;
+        }
+        try {
+            const esAdmin = await verificarEsAdmin(user);
+            if (!esAdmin) return cached;
+            const snap = await sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(200)));
+            const mapa = {};
+            snap.docs.forEach((d) => {
+                const u = d.data() || {};
+                const nomKey = String(u.nombre || '').trim().toLowerCase();
+                const url = String(u.photoUrl || '').trim();
+                if (nomKey && url) mapa[nomKey] = url;
+            });
+            return guardarCacheFotosSupervisores(mapa);
+        } catch (e) {
+            return cached;
+        }
+    }
+
     async function actualizarFotoPerfil(photoUrl = '') {
         const user = await waitForAuthReady();
         if (!user) throw new Error('Debes iniciar sesión para actualizar tu foto de perfil.');
@@ -4039,6 +4431,15 @@ window.SUPERVISION_FB = (function () {
             try {
                 await sdk.updateProfile(user, { photoURL: urlLimpia });
             } catch (eAuth) {}
+            try {
+                const nom = String(user.displayName || '').trim().toLowerCase();
+                if (nom) {
+                    const currentMap = leerCacheFotosSupervisores();
+                    if (urlLimpia) currentMap[nom] = urlLimpia;
+                    else delete currentMap[nom];
+                    guardarCacheFotosSupervisores(currentMap);
+                }
+            } catch (eMap) {}
             return { photoUrl: urlLimpia };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
@@ -4142,6 +4543,11 @@ window.SUPERVISION_FB = (function () {
         guardarPoliticaGps,
         leerCachePoliticaGps,
         actualizarFotoPerfil,
-        subirYGuardarFotoPerfil
+        subirYGuardarFotoPerfil,
+        leerCacheFotosSupervisores,
+        obtenerMapaFotosSupervisores,
+        obtenerResumenConsumoFirebase,
+        forzarEnvioConsumoFirebase,
+        registrarOperacionFirebase
     };
 })();

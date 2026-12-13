@@ -30,14 +30,15 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
-    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.4.2">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.0">
+    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.4.6">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.6">
     <script src="../../js/endpoints.js"></script>
     <script src="js/supervision-catalogos.js?v=3.1.0"></script>
-    <script src="js/supervision-firebase.js?v=3.4.5"></script>
-    <script src="js/supervision-auth.js?v=3.4.0"></script>
+    <script src="js/supervision-firebase.js?v=3.4.6"></script>
+    <script src="js/supervision-auth.js?v=3.4.6"></script>
 </head>
 <body>
 
@@ -248,6 +249,14 @@
                     </button>
                     <button type="button" class="seg-tab" id="tabBtnMapa" data-tab="mapa" role="tab" aria-selected="false" style="display: none;" onclick="cambiarTabDashboard('mapa')">
                         <i class="fas fa-map-marked-alt me-2"></i>Mapa y Tiempos
+                    </button>
+                </div>
+                <div class="rev-export-actions" aria-label="Exportar reporte ejecutivo">
+                    <button type="button" class="btn-export-chip is-excel" id="btnExportarExcel" onclick="exportarExcelEjecutivo()" title="Exportar datos filtrados a Excel (.xlsx)">
+                        <i class="fas fa-file-excel"></i><span>Excel</span>
+                    </button>
+                    <button type="button" class="btn-export-chip is-pdf" id="btnExportarPdfEjecutivo" onclick="exportarPdfEjecutivo()" title="Generar informe ejecutivo consolidado en PDF">
+                        <i class="fas fa-file-pdf"></i><span>PDF Ejecutivo</span>
                     </button>
                 </div>
             </div>
@@ -594,15 +603,42 @@
                                     <div class="small text-muted" id="mapaSubtitulo">Ubicación GPS registrada al enviar cada reporte</div>
                                 </div>
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                                    <div class="btn-group btn-group-sm" role="group" aria-label="Color de marcadores">
-                                        <button type="button" class="btn btn-outline-primary active" id="btnMapaColorScore" onclick="cambiarModoColorMapa('score')">
+                                    <div class="btn-group btn-group-sm" role="group" aria-label="Modo de mapa">
+                                        <button type="button" class="btn btn-outline-primary active" id="btnMapaVistaTodos" onclick="cambiarVistaMapa('todos')">
+                                            <i class="fas fa-map-pin me-1"></i>Todos
+                                        </button>
+                                        <button type="button" class="btn btn-outline-primary" id="btnMapaVistaRuta" onclick="cambiarVistaMapa('ruta')">
+                                            <i class="fas fa-route me-1"></i>Ruta del día
+                                        </button>
+                                    </div>
+                                    <div class="btn-group btn-group-sm" id="wrapMapaColorBtns" role="group" aria-label="Color de marcadores">
+                                        <button type="button" class="btn btn-outline-secondary active" id="btnMapaColorScore" onclick="cambiarModoColorMapa('score')">
                                             Por puntaje
                                         </button>
-                                        <button type="button" class="btn btn-outline-primary" id="btnMapaColorSup" onclick="cambiarModoColorMapa('supervisor')">
+                                        <button type="button" class="btn btn-outline-secondary" id="btnMapaColorSup" onclick="cambiarModoColorMapa('supervisor')">
                                             Por supervisor
                                         </button>
                                     </div>
                                 </div>
+                            </div>
+
+                            <!-- Barra de filtros y resumen para Ruta del Día -->
+                            <div id="mapaRutaToolbar" class="mapa-route-toolbar mb-3" style="display: none;">
+                                <div class="mapa-route-controls">
+                                    <div class="mapa-route-field">
+                                        <label for="mapaRutaSupervisor">Supervisor</label>
+                                        <select id="mapaRutaSupervisor" class="form-select form-select-sm" onchange="onCambioSupervisorRutaDia()"></select>
+                                    </div>
+                                    <div class="mapa-route-field">
+                                        <label for="mapaRutaDiasSelect">Días con visitas</label>
+                                        <select id="mapaRutaDiasSelect" class="form-select form-select-sm" onchange="onCambioDiaRapidoRuta()"></select>
+                                    </div>
+                                    <div class="mapa-route-field mapa-route-field--date">
+                                        <label for="mapaRutaFecha">Fecha exacta</label>
+                                        <input type="date" id="mapaRutaFecha" class="form-control form-control-sm" onchange="onCambioFechaExactaRuta()">
+                                    </div>
+                                </div>
+                                <div id="mapaRutaResumen" class="mapa-route-summary"></div>
                             </div>
 
                             <div class="mapa-stage-wrap" id="mapaStageWrap">
@@ -626,7 +662,7 @@
                                 <div id="mapaEmptyState" class="mapa-empty-overlay" style="display: none;">
                                     <div class="mapa-empty-box">
                                         <i class="fas fa-map-pin fa-2x mb-2 text-primary opacity-75"></i>
-                                        <div class="fw-bold mb-1">Sin ubicaciones GPS en este periodo</div>
+                                        <div class="fw-bold mb-1" id="mapaEmptyStateTitle">Sin ubicaciones GPS en este periodo</div>
                                         <div class="small text-muted" id="mapaEmptyStateDesc">
                                             Los reportes enviados con el GPS obligatorio activado aparecerán aquí con su pin exacto y duración.
                                         </div>
@@ -646,12 +682,12 @@
                     <div class="col-lg-4">
                         <div class="card-custom h-100 d-flex flex-column">
                             <div class="border-bottom pb-2 mb-2">
-                                <h5 class="text-secondary mb-1">
+                                <h5 class="text-secondary mb-1" id="mapaSidebarTitulo">
                                     <i class="fas fa-route me-2"></i>Reportes del Periodo
                                 </h5>
-                                <div class="small text-muted">Toca un reporte con GPS para ubicarlo en el mapa</div>
+                                <div class="small text-muted" id="mapaSidebarSub">Toca un reporte con GPS para ubicarlo en el mapa</div>
                             </div>
-                            <div class="input-group input-group-sm mb-2">
+                            <div class="input-group input-group-sm mb-2" id="wrapBuscarReporteMapa">
                                 <span class="input-group-text bg-light border-end-0"><i class="fas fa-search text-muted"></i></span>
                                 <input type="text" id="buscarReporteMapa" class="form-control border-start-0" placeholder="Filtrar supervisor o proyecto..." oninput="renderizarListaReportesMapa()">
                             </div>
@@ -748,6 +784,6 @@
         </div>
     </div>
 
-    <script src="js/datos-supervisiones.js?v=3.4.4" defer></script>
+    <script src="js/datos-supervisiones.js?v=3.4.6" defer></script>
 </body>
 </html>

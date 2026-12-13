@@ -960,11 +960,16 @@ window.SUPERVISION_AUTH = (function () {
                             </div>
                         ` : '';
 
+                        const fotoSup = normalizarUrlFotoPerfil(sup.photoUrl || obtenerFotoSupervisor(sup.nombre));
+                        const avatarInner = fotoSup
+                            ? `<img src="${escapeHtml(fotoSup)}" alt="${nomEsc}" referrerpolicy="no-referrer" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="pb-sup-avatar-initials" style="display:none;">${iniciales}</span>`
+                            : `<span class="pb-sup-avatar-initials">${iniciales}</span>`;
+
                         return `
                             <div class="pb-sup-row">
                                 <div class="pb-sup-row-main">
                                     <div class="pb-sup-person">
-                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}">${iniciales}</span>
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}">${avatarInner}</span>
                                         <div class="pb-sup-person-info">
                                             <div class="pb-sup-person-top">
                                                 <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nomEsc}</span>
@@ -1204,6 +1209,76 @@ window.SUPERVISION_AUTH = (function () {
         return huboCambios;
     }
 
+    // ==================== FOTOS DE PERFIL DE SUPERVISORES (VISTA ADMIN) ====================
+    function normalizarUrlFotoPerfil(url) {
+        const u = String(url || '').trim();
+        if (!u || !/^https?:\/\//i.test(u)) return '';
+        const m1 = u.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i);
+        const m2 = u.match(/[?&]id=([^&#]+)/i);
+        const fileId = (m1 && m1[1]) || (/drive\.google\.com/i.test(u) && m2 && m2[1]) || '';
+        if (fileId) return `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w160`;
+        return u;
+    }
+
+    function obtenerMapaFotosLocal() {
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.leerCacheFotosSupervisores === 'function') {
+            return window.SUPERVISION_FB.leerCacheFotosSupervisores() || {};
+        }
+        try {
+            const raw = localStorage.getItem('pibrisa_sup_photos_v1');
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.map && typeof parsed.map === 'object') return parsed.map;
+            }
+        } catch (e) {}
+        return {};
+    }
+
+    function obtenerFotoSupervisor(nombre) {
+        const key = String(nombre || '').trim().toLowerCase();
+        if (!key) return '';
+        const map = obtenerMapaFotosLocal();
+        if (map[key]) return normalizarUrlFotoPerfil(map[key]);
+        const ses = getSession();
+        if (ses && ses.photoUrl) {
+            const sesNom = String(ses.role === 'admin' ? (ses.displayName || '') : (ses.supervisor || '')).trim().toLowerCase();
+            if (sesNom && sesNom === key) return normalizarUrlFotoPerfil(ses.photoUrl);
+        }
+        return '';
+    }
+
+    async function sincronizarFotosSupervisoresAdmin(forzarRed = false) {
+        const ses = getSession();
+        if (!ses || ses.role !== 'admin') return obtenerMapaFotosLocal();
+        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerMapaFotosSupervisores === 'function') {
+            try {
+                return await window.SUPERVISION_FB.obtenerMapaFotosSupervisores(forzarRed);
+            } catch (e) {}
+        }
+        return obtenerMapaFotosLocal();
+    }
+
+    function renderAvatarSupervisorHtml(nombre, opts = {}) {
+        const cleanName = String(nombre || '').trim() || 'Sin asignar';
+        const size = ['xs', 'sm', 'md', 'lg'].includes(opts.size) ? opts.size : 'sm';
+        const extraClass = opts.extraClass ? ` ${String(opts.extraClass).trim()}` : '';
+        const showName = opts.showName !== false;
+        const iniciales = escapeHtml(obtenerInicialesSup(cleanName));
+        const nameEsc = escapeHtml(cleanName);
+        const fotoUrl = normalizarUrlFotoPerfil(opts.photoUrl || obtenerFotoSupervisor(cleanName));
+
+        const inner = fotoUrl
+            ? `<img src="${escapeHtml(fotoUrl)}" alt="${nameEsc}" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="pb-sup-avatar-initials" style="display:none;">${iniciales}</span>`
+            : `<span class="pb-sup-avatar-initials">${iniciales}</span>`;
+
+        const avatarSpan = `<span class="pb-sup-inline-avatar is-${size}${extraClass}" title="${nameEsc}">${inner}</span>`;
+        if (!showName) return avatarSpan;
+        const labelHtml = opts.nameHtml !== undefined && opts.nameHtml !== null && opts.nameHtml !== ''
+            ? opts.nameHtml
+            : `<span class="pb-sup-inline-name">${nameEsc}</span>`;
+        return `<span class="pb-sup-inline-person">${avatarSpan}${labelHtml}</span>`;
+    }
+
     // Compatibilidad con llamadas legadas
     function prefetchAgendaMesActual() { return Promise.resolve(null); }
     function getCachedAgenda() { return null; }
@@ -1244,6 +1319,10 @@ window.SUPERVISION_AUTH = (function () {
         prefetchAgendaMesActual,
         abrirModalLogin,
         abrirModalCambiarPassword,
-        abrirModalGestionSupervisores
+        abrirModalGestionSupervisores,
+        normalizarUrlFotoPerfil,
+        obtenerFotoSupervisor,
+        sincronizarFotosSupervisoresAdmin,
+        renderAvatarSupervisorHtml
     };
 })();

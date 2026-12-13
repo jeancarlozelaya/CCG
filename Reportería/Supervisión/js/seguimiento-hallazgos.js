@@ -233,8 +233,14 @@ window.addEventListener('DOMContentLoaded', async () => {
                     mostrarWorkspace();
                     cargarHallazgosProyecto(false);
                 }
+                if (fbSes.role === 'admin' && typeof window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin === 'function') {
+                    window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin().then(() => renderizarHallazgos()).catch(() => {});
+                }
             }).catch(() => {});
         }
+        window.addEventListener('pibrisa:fotos-supervisores-actualizadas', () => {
+            if (sesionSupervision && sesionSupervision.role === 'admin') renderizarHallazgos();
+        });
     } else if (configProyecto && configProyecto.proyecto) {
         cargarListaProyectos();
         mostrarWorkspace();
@@ -856,6 +862,9 @@ function renderizarHallazgos() {
             </div>
 
             <div class="h-meta-row">
+                ${(sesionSupervision && sesionSupervision.role === 'admin' && h.supervisor)
+                    ? `<span>${(window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function') ? window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(h.supervisor, { size: 'xs' }) : `<i class="far fa-user me-1"></i>${escapeHtml(h.supervisor)}`}</span>`
+                    : ''}
                 <span><i class="far fa-calendar me-1"></i>Detectado: ${escapeHtml(h.fechaCreacion || '—')}</span>
                 <span><i class="far fa-clock me-1"></i>Límite: ${escapeHtml(h.fechaLimite || 'Sin fecha')}</span>
                 ${h.responsable ? `<span><i class="far fa-user me-1"></i>Asignado: ${escapeHtml(h.responsable)}</span>` : ''}

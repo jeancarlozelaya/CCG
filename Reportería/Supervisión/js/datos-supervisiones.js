@@ -32,6 +32,24 @@
                 .toLowerCase();
         }
 
+        function obtenerFotoSupAdmin(nombre) {
+            if (!modoAdmin) return '';
+            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.obtenerFotoSupervisor === 'function') {
+                return window.SUPERVISION_AUTH.obtenerFotoSupervisor(nombre) || '';
+            }
+            return '';
+        }
+
+        function renderSupAdminHtml(nombre, { size = 'sm', badge = false, nameHtml = '' } = {}) {
+            const clean = String(nombre || '').trim() || '-';
+            if (modoAdmin && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.renderAvatarSupervisorHtml === 'function') {
+                const label = nameHtml || (badge ? `<span class="badge badge-supervisor">${escapeHtml(clean)}</span>` : '');
+                return window.SUPERVISION_AUTH.renderAvatarSupervisorHtml(clean, { size, nameHtml: label });
+            }
+            if (nameHtml) return nameHtml;
+            return badge ? `<span class="badge badge-supervisor">${escapeHtml(clean)}</span>` : escapeHtml(clean);
+        }
+
         function obtenerListaSupervisoresActivos() {
             if (Array.isArray(listaSupervisoresActivos) && listaSupervisoresActivos.length > 0) {
                 return listaSupervisoresActivos;
@@ -267,6 +285,11 @@
                     const supsIniciales = obtenerListaSupervisoresActivos();
                     listaSupervisoresActivos = supsIniciales;
                     poblarSelectSupervisoresDashboard(supsIniciales);
+                    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin === 'function') {
+                        window.SUPERVISION_AUTH.sincronizarFotosSupervisoresAdmin().then(() => {
+                            if (rawDatasetMes) aplicarFiltrosLocalesYRenderizar();
+                        }).catch(() => {});
+                    }
                     if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI === 'function') {
                         window.SUPERVISION_AUTH.cargarSupervisoresActivosAPI(false).then(activos => {
                             if (Array.isArray(activos) && activos.length > 0 && !listasTextoIguales(listaSupervisoresActivos, activos)) {
@@ -283,6 +306,10 @@
 
                 consultarDatos(false);
             }
+
+            window.addEventListener('pibrisa:fotos-supervisores-actualizadas', () => {
+                if (modoAdmin && rawDatasetMes) aplicarFiltrosLocalesYRenderizar();
+            });
 
             document.getElementById('filtroTabla').addEventListener('keyup', filtrarTablaLocal);
             document.getElementById('filtroProyecto').addEventListener('change', aplicarFiltrosLocalesYRenderizar);
@@ -874,7 +901,7 @@
                 const supJs = escapeHtml(s.supervisor).replace(/'/g, '&#39;');
                 return `
                     <tr>
-                        <td><span class="badge badge-supervisor">${supEsc}</span></td>
+                        <td>${renderSupAdminHtml(s.supervisor, { size: 'sm', badge: true })}</td>
                         <td class="text-center fw-bold num-tabular">${s.total}</td>
                         <td class="text-center">${promHtml}</td>
                         <td class="text-center">${activosHtml}</td>
@@ -1437,7 +1464,7 @@
                 tr.innerHTML = `
                     ${tdSelect}
                     <td class="fw-bold num-tabular">${escapeHtml(item.fecha)}</td>
-                    <td><span class="badge badge-supervisor">${escapeHtml(supervisor)}</span></td>
+                    <td>${renderSupAdminHtml(supervisor, { size: 'xs', badge: true })}</td>
                     <td>${ubicacionCompuesta}</td>
                     <td>${subUbicacion}</td>
                     <td class="text-center">${puntajeHtml}</td>
@@ -1750,7 +1777,7 @@
                     </td>
                     <td class="fw-bold num-tabular">${escapeHtml(it.fechaReporte || '-')}</td>
                     <td>${destinoHtml}</td>
-                    <td><span class="badge badge-supervisor">${escapeHtml(it.supervisor || '-')}</span></td>
+                    <td>${renderSupAdminHtml(it.supervisor || '-', { size: 'xs', badge: true })}</td>
                     <td>
                         <div class="small num-tabular">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</div>
                         ${porElim}
@@ -2546,7 +2573,7 @@
 
                         return `
                             <tr>
-                                <td><span class="badge badge-supervisor">${supEsc}</span></td>
+                                <td>${renderSupAdminHtml(s.supervisor, { size: 'sm', badge: true })}</td>
                                 <td class="text-center fw-bold num-tabular">${s.programadas}</td>
                                 <td class="text-center text-success fw-bold num-tabular">${s.realizadas}</td>
                                 <td class="text-center">${pendHtml}</td>
@@ -2677,7 +2704,7 @@
                 } else {
                     contSpeed.innerHTML = conCierre.map(s => `
                         <div class="exec-speed-row">
-                            <span class="exec-speed-name">${escapeHtml(s.supervisor)} <small class="text-muted">(${s.cerrados})</small></span>
+                            <span class="exec-speed-name">${renderSupAdminHtml(s.supervisor, { size: 'xs', nameHtml: `<span>${escapeHtml(s.supervisor)} <small class="text-muted">(${s.cerrados})</small></span>` })}</span>
                             <span class="exec-speed-val">${formatearHorasCierre(s.promedio)}</span>
                         </div>
                     `).join('');
@@ -2860,6 +2887,7 @@
                         ${proyLine}
                         <div class="fw-semibold">${escapeHtml(h.ubicacion || 'General')}</div>
                         <div class="small text-muted">${escapeHtml(h.area || '')}${h.subUbicacion ? ' · ' + escapeHtml(h.subUbicacion) : ''}</div>
+                        ${modoAdmin && h.supervisor ? `<div class="small text-muted mt-1">${renderSupAdminHtml(h.supervisor, { size: 'xs' })}</div>` : ''}
                     </td>
                     <td>
                         <div class="fw-semibold">${escapeHtml(h.hallazgo)} ${fotosBadge}</div>
@@ -3698,6 +3726,40 @@
             }
         }
 
+        let mapaVistaModo = 'todos'; // 'todos' | 'ruta'
+        let mapaRutaLayer = null;
+        let mapaRutaSupActual = '';
+        let mapaRutaFechaActual = '';
+
+        function obtenerFechaIsoReporte(rep) {
+            if (!rep) return '';
+            const iso = String(rep.fechaIso || '').trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+            return normalizarFechaClave(rep.fecha || '');
+        }
+
+        function obtenerMinutosHoraReporte(rep) {
+            const raw = String((rep && (rep.horaInicio || rep.hora || rep.gpsCapturadoEn)) || '').trim();
+            const m = raw.match(/(\d{1,2}):(\d{2})/);
+            if (!m) return 99999;
+            return (parseInt(m[1], 10) || 0) * 60 + (parseInt(m[2], 10) || 0);
+        }
+
+        function formatearFechaIsoBonita(iso) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return iso || '—';
+            const [y, m, d] = iso.split('-');
+            return `${d}/${m}/${y}`;
+        }
+
+        function obtenerReportesBaseRutaDia() {
+            const proyFiltro = document.getElementById('filtroProyecto')?.value || 'TODOS';
+            const norm = v => String(v || '').trim().toLowerCase();
+            const base = (rawDatasetMes && Array.isArray(rawDatasetMes.listaReportes))
+                ? rawDatasetMes.listaReportes
+                : (Array.isArray(datosTablaGlobal) ? datosTablaGlobal : []);
+            return base.filter(r => proyFiltro === 'TODOS' || norm(r.proyecto) === norm(proyFiltro));
+        }
+
         function inicializarMapaLeafletSiFalta() {
             if (mapaLeaflet || typeof L === 'undefined') return;
             const el = document.getElementById('mapaSupervisionesCanvas');
@@ -3747,6 +3809,7 @@
                 satelite: capaSateliteGrupo
             };
             cambiarTipoMapa(mapaTipoVista);
+            mapaRutaLayer = L.layerGroup().addTo(mapaLeaflet);
             mapaMarkersLayer = L.layerGroup().addTo(mapaLeaflet);
         }
 
@@ -3760,7 +3823,7 @@
             if (puntos.length === 1) {
                 mapaLeaflet.setView(puntos[0], 16, { animate: true });
             } else if (puntos.length > 1) {
-                mapaLeaflet.fitBounds(puntos, { padding: [36, 36], maxZoom: 16, animate: true });
+                mapaLeaflet.fitBounds(puntos, { padding: [42, 42], maxZoom: 16, animate: true });
             } else {
                 mapaLeaflet.setView([14.8, -87.4], 7, { animate: true });
             }
@@ -3781,12 +3844,36 @@
             }
         }
 
-        function construirPopupHtmlMapa(rep) {
+        function crearPinHtmlMapa(rep, color, pasoNum = null) {
+            const iniciales = String(rep.supervisor || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || 'S';
+            const fotoUrl = obtenerFotoSupAdmin(rep.supervisor);
+            const innerMedia = fotoUrl
+                ? `<span class="mapa-pin-photo-wrap"><img src="${escapeHtml(fotoUrl)}" alt="${escapeHtml(rep.supervisor || '')}" referrerpolicy="no-referrer" onerror="this.parentElement.outerHTML='<span class=&quot;mapa-pin-initials&quot;>${escapeHtml(iniciales)}</span>';"></span>`
+                : `<span class="mapa-pin-initials">${escapeHtml(iniciales)}</span>`;
+            const stepBadge = (pasoNum !== null && pasoNum !== undefined)
+                ? `<span class="mapa-pin-step-badge">${pasoNum}</span>`
+                : '';
+
+            return `
+                <div class="mapa-pin-teardrop">
+                    <svg viewBox="0 0 32 42" width="32" height="42" aria-hidden="true">
+                        <ellipse cx="16" cy="39.5" rx="6.5" ry="2.2" fill="rgba(15, 23, 42, 0.28)"/>
+                        <path d="M16 1.5C8.54 1.5 2.5 7.54 2.5 15c0 9.65 11.44 21.17 12.75 22.46a1.08 1.08 0 0 0 1.5 0C18.06 36.17 29.5 24.65 29.5 15 29.5 7.54 23.46 1.5 16 1.5z" fill="${color}" stroke="#ffffff" stroke-width="2.4"/>
+                    </svg>
+                    ${innerMedia}
+                    ${stepBadge}
+                </div>
+            `;
+        }
+
+        function construirPopupHtmlMapa(rep, pasoNum = null) {
             const esc = escapeHtml;
             const proy = esc(rep.proyecto || 'Sin proyecto');
             const ubic = esc([rep.ubicacion, rep.subUbicacion].filter(Boolean).join(' · ') || 'Sin ubicación');
-            const sup = esc(rep.supervisor || 'Sin supervisor');
-            const fecha = esc(rep.fecha || rep.fechaIso || '—');
+            const supRaw = String(rep.supervisor || 'Sin supervisor').trim();
+            const supHtml = renderSupAdminHtml(supRaw, { size: 'xs', nameHtml: `<strong>${esc(supRaw)}</strong>` });
+            const fechaIso = obtenerFechaIsoReporte(rep);
+            const fecha = esc(rep.fecha || formatearFechaIsoBonita(fechaIso) || '—');
             const horario = rep.horaInicio && rep.hora
                 ? `${esc(rep.horaInicio.slice(0, 5))} → ${esc(rep.hora.slice(0, 5))}`
                 : esc((rep.hora || rep.gpsCapturadoEn || '—').slice(0, 5));
@@ -3803,14 +3890,20 @@
             const distTxt = distM !== null ? (distM >= 1000 ? `${(distM / 1000).toFixed(2)} km` : `${distM} m`) : '';
             const safeUrl = String(rep.url || '').trim();
             const mapsHref = `https://www.google.com/maps?q=${encodeURIComponent(`${rep.gpsLat},${rep.gpsLng}`)}`;
+            const pasoPrefix = pasoNum ? `<span class="badge bg-primary me-1">#${pasoNum}</span>` : '';
+            const supJs = supRaw.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const fechaJs = fechaIso.replace(/'/g, "\\'");
+            const btnRutaDia = (mapaVistaModo !== 'ruta' && supRaw && fechaIso)
+                ? `<button type="button" class="mapa-popup-btn-route" onclick="verRutaDiaDesdeReporte('${supJs}', '${fechaJs}')"><i class="fas fa-route"></i><span>Ver ruta completa de este día</span></button>`
+                : '';
 
             return `
                 <div class="mapa-popup-card">
-                    <div class="mapa-popup-title">${proy}</div>
+                    <div class="mapa-popup-title">${pasoPrefix}${proy}</div>
                     <div class="mapa-popup-sub">${ubic}</div>
-                    <div style="font-size:0.78rem; margin-bottom:6px;">
-                        <i class="fas fa-user text-primary me-1"></i><strong>${sup}</strong><br>
-                        <i class="far fa-calendar-alt text-muted me-1"></i>${fecha} · ${horario}
+                    <div style="font-size:0.78rem; margin-bottom:6px; display:flex; flex-direction:column; gap:3px;">
+                        <div>${supHtml}</div>
+                        <div><i class="far fa-calendar-alt text-muted me-1"></i>${fecha} · ${horario}</div>
                     </div>
                     <div class="mapa-popup-grid">
                         <div class="mapa-popup-cell">
@@ -3834,6 +3927,7 @@
                         ${safeUrl ? `<button type="button" class="mapa-popup-btn-pdf" onclick="verPDF('${safeUrl.replace(/'/g, "\\'")}')"><i class="fas fa-file-pdf me-1"></i>Ver PDF</button>` : ''}
                         <a class="mapa-popup-btn-ext" href="${mapsHref}" target="_blank" rel="noopener noreferrer"><i class="fas fa-external-link-alt me-1"></i>Google Maps</a>
                     </div>
+                    ${btnRutaDia}
                 </div>
             `;
         }
@@ -3841,6 +3935,15 @@
         function renderizarLeyendaMapa(conGps) {
             const el = document.getElementById('mapaLegend');
             if (!el) return;
+            if (mapaVistaModo === 'ruta') {
+                el.innerHTML = `
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#2563eb;"></span>Ruta cronológica (1 → N)</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#16a34a;"></span>≥ 90%</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#d97706;"></span>75% – 89%</span>
+                    <span class="mapa-legend-item"><span class="mapa-dot" style="background:#dc2626;"></span>&lt; 75%</span>
+                `;
+                return;
+            }
             if (mapaColorModo === 'score') {
                 el.innerHTML = `
                     <span class="mapa-legend-item"><span class="mapa-dot" style="background:#16a34a;"></span>≥ 90%</span>
@@ -3862,10 +3965,319 @@
             `).join('');
         }
 
+        function cambiarVistaMapa(modo) {
+            mapaVistaModo = modo === 'ruta' ? 'ruta' : 'todos';
+            document.getElementById('btnMapaVistaTodos')?.classList.toggle('active', mapaVistaModo === 'todos');
+            document.getElementById('btnMapaVistaRuta')?.classList.toggle('active', mapaVistaModo === 'ruta');
+            const colorBtns = document.getElementById('wrapMapaColorBtns');
+            if (colorBtns) colorBtns.style.display = mapaVistaModo === 'ruta' ? 'none' : '';
+            const rutaBar = document.getElementById('mapaRutaToolbar');
+            if (rutaBar) rutaBar.style.display = mapaVistaModo === 'ruta' ? 'flex' : 'none';
+            const buscarWrap = document.getElementById('wrapBuscarReporteMapa');
+            if (buscarWrap) buscarWrap.style.display = mapaVistaModo === 'ruta' ? 'none' : '';
+            const subEl = document.getElementById('mapaSubtitulo');
+            if (subEl) {
+                subEl.textContent = mapaVistaModo === 'ruta'
+                    ? 'Todas las supervisiones del día seleccionadas en orden cronológico'
+                    : 'Ubicación GPS registrada al enviar cada reporte';
+            }
+            const sideTit = document.getElementById('mapaSidebarTitulo');
+            const sideSub = document.getElementById('mapaSidebarSub');
+            if (sideTit) {
+                sideTit.innerHTML = mapaVistaModo === 'ruta'
+                    ? '<i class="fas fa-route me-2"></i>Recorrido del Día'
+                    : '<i class="fas fa-route me-2"></i>Reportes del Periodo';
+            }
+            if (sideSub) {
+                sideSub.textContent = mapaVistaModo === 'ruta'
+                    ? 'Orden cronológico de todas las visitas realizadas en la fecha'
+                    : 'Toca un reporte con GPS para ubicarlo en el mapa';
+            }
+
+            if (mapaVistaModo === 'ruta') {
+                poblarControlesRutaDia();
+                renderizarRutaDiaMapa();
+            } else {
+                renderizarMarcadoresMapa();
+                renderizarListaReportesMapa();
+            }
+            if (mapaLeaflet) setTimeout(() => mapaLeaflet.invalidateSize({ animate: false }), 60);
+        }
+
+        function verRutaDiaDesdeReporte(supervisor, fechaIso) {
+            mapaRutaSupActual = String(supervisor || '').trim();
+            mapaRutaFechaActual = String(fechaIso || '').trim();
+            cambiarVistaMapa('ruta');
+            poblarControlesRutaDia(mapaRutaSupActual, mapaRutaFechaActual);
+            renderizarRutaDiaMapa();
+        }
+
+        function poblarControlesRutaDia(preferSup = '', preferFecha = '') {
+            const selSup = document.getElementById('mapaRutaSupervisor');
+            const selDias = document.getElementById('mapaRutaDiasSelect');
+            const inpFecha = document.getElementById('mapaRutaFecha');
+            if (!selSup || !selDias || !inpFecha) return;
+
+            const reportesBase = obtenerReportesBaseRutaDia();
+            const supFiltroGlobal = document.getElementById('filtroSupervisor')?.value || 'TODOS';
+            const supSet = new Set();
+            reportesBase.forEach(r => { if (r.supervisor) supSet.add(String(r.supervisor).trim()); });
+            obtenerListaSupervisoresActivos().forEach(s => { if (s) supSet.add(String(s).trim()); });
+            const supsOrdenados = Array.from(supSet).sort((a, b) => a.localeCompare(b, 'es'));
+
+            let elegidoSup = preferSup || mapaRutaSupActual;
+            if (!elegidoSup && supFiltroGlobal !== 'TODOS') elegidoSup = supFiltroGlobal;
+            if (!elegidoSup || !supsOrdenados.some(s => normSupervisorClave(s) === normSupervisorClave(elegidoSup))) {
+                const primeroConDatos = supsOrdenados.find(s => reportesBase.some(r => normSupervisorClave(r.supervisor) === normSupervisorClave(s)));
+                elegidoSup = primeroConDatos || supsOrdenados[0] || '';
+            } else {
+                const match = supsOrdenados.find(s => normSupervisorClave(s) === normSupervisorClave(elegidoSup));
+                if (match) elegidoSup = match;
+            }
+            mapaRutaSupActual = elegidoSup;
+
+            selSup.innerHTML = supsOrdenados.length
+                ? supsOrdenados.map(s => `<option value="${escapeHtml(s)}"${s === elegidoSup ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')
+                : '<option value="">Sin supervisores</option>';
+
+            // Agrupar fechas con visitas del supervisor elegido en este periodo
+            const fechasMap = new Map();
+            reportesBase.forEach(r => {
+                if (normSupervisorClave(r.supervisor) !== normSupervisorClave(elegidoSup)) return;
+                const iso = obtenerFechaIsoReporte(r);
+                if (!iso) return;
+                if (!fechasMap.has(iso)) fechasMap.set(iso, { total: 0, gps: 0 });
+                const entry = fechasMap.get(iso);
+                entry.total++;
+                if (tieneGpsValido(r)) entry.gps++;
+            });
+            const fechasOrdenadas = Array.from(fechasMap.keys()).sort((a, b) => b.localeCompare(a));
+
+            let elegidaFecha = preferFecha || mapaRutaFechaActual;
+            if (!elegidaFecha || (!preferFecha && fechasOrdenadas.length > 0 && !fechasMap.has(elegidaFecha))) {
+                elegidaFecha = fechasOrdenadas[0] || new Date().toISOString().slice(0, 10);
+            }
+            mapaRutaFechaActual = elegidaFecha;
+
+            if (fechasOrdenadas.length > 0) {
+                selDias.innerHTML = fechasOrdenadas.map(iso => {
+                    const info = fechasMap.get(iso);
+                    const lbl = `${formatearFechaIsoBonita(iso)} · ${info.total} visita${info.total === 1 ? '' : 's'}${info.gps ? ` (${info.gps} GPS)` : ''}`;
+                    return `<option value="${iso}"${iso === elegidaFecha ? ' selected' : ''}>${escapeHtml(lbl)}</option>`;
+                }).join('');
+                if (!fechasMap.has(elegidaFecha)) {
+                    selDias.insertAdjacentHTML('afterbegin', `<option value="${escapeHtml(elegidaFecha)}" selected>${escapeHtml(formatearFechaIsoBonita(elegidaFecha))} · 0 visitas</option>`);
+                }
+            } else {
+                selDias.innerHTML = '<option value="">Sin visitas este mes</option>';
+            }
+            inpFecha.value = /^\d{4}-\d{2}-\d{2}$/.test(elegidaFecha) ? elegidaFecha : '';
+        }
+
+        function onCambioSupervisorRutaDia() {
+            const val = document.getElementById('mapaRutaSupervisor')?.value || '';
+            mapaRutaSupActual = val;
+            mapaRutaFechaActual = '';
+            poblarControlesRutaDia(val, '');
+            renderizarRutaDiaMapa();
+        }
+
+        function onCambioDiaRapidoRuta() {
+            const iso = document.getElementById('mapaRutaDiasSelect')?.value || '';
+            if (!iso) return;
+            mapaRutaFechaActual = iso;
+            const inpFecha = document.getElementById('mapaRutaFecha');
+            if (inpFecha) inpFecha.value = iso;
+            renderizarRutaDiaMapa();
+        }
+
+        function onCambioFechaExactaRuta() {
+            const iso = document.getElementById('mapaRutaFecha')?.value || '';
+            if (!iso) return;
+            mapaRutaFechaActual = iso;
+            poblarControlesRutaDia(mapaRutaSupActual, iso);
+            renderizarRutaDiaMapa();
+        }
+
+        function renderizarRutaDiaMapa() {
+            const resumenEl = document.getElementById('mapaRutaResumen');
+            const contLista = document.getElementById('listaReportesMapa');
+            const emptyEl = document.getElementById('mapaEmptyState');
+            const emptyTitle = document.getElementById('mapaEmptyStateTitle');
+            const emptyDesc = document.getElementById('mapaEmptyStateDesc');
+
+            const reportesBase = obtenerReportesBaseRutaDia();
+            const delDia = reportesBase
+                .filter(r =>
+                    normSupervisorClave(r.supervisor) === normSupervisorClave(mapaRutaSupActual) &&
+                    obtenerFechaIsoReporte(r) === mapaRutaFechaActual
+                )
+                .sort((a, b) => obtenerMinutosHoraReporte(a) - obtenerMinutosHoraReporte(b));
+
+            const conGps = delDia.filter(tieneGpsValido);
+            renderizarLeyendaMapa(conGps);
+
+            // Calcular estadísticas del día
+            let distTotalM = 0;
+            for (let i = 1; i < conGps.length; i++) {
+                const d = calcularDistanciaMetros(conGps[i - 1].gpsLat, conGps[i - 1].gpsLng, conGps[i].gpsLat, conGps[i].gpsLng);
+                if (d !== null) distTotalM += d;
+            }
+            const distTxt = distTotalM >= 1000 ? `${(distTotalM / 1000).toFixed(2)} km` : `${distTotalM} m`;
+            const duraciones = delDia.map(r => Number(r.duracionMinutos)).filter(v => Number.isFinite(v) && v >= 0);
+            const tiempoCampo = duraciones.reduce((a, b) => a + b, 0);
+            const puntajes = delDia.map(r => Number(r.puntaje)).filter(v => Number.isFinite(v));
+            const promPuntaje = puntajes.length ? `${(puntajes.reduce((a, b) => a + b, 0) / puntajes.length).toFixed(1)}%` : '—';
+            const primeraHora = delDia.length ? String(delDia[0].horaInicio || delDia[0].hora || '').slice(0, 5) : '';
+            const ultimaHora = delDia.length ? String(delDia[delDia.length - 1].hora || delDia[delDia.length - 1].horaInicio || '').slice(0, 5) : '';
+            const jornadaTxt = (primeraHora && ultimaHora) ? `${primeraHora} – ${ultimaHora}` : '—';
+
+            if (resumenEl) {
+                const avatarSup = mapaRutaSupActual
+                    ? renderSupAdminHtml(mapaRutaSupActual, { size: 'xs', nameHtml: `<strong>${escapeHtml(mapaRutaSupActual)}</strong>` })
+                    : '';
+                resumenEl.innerHTML = `
+                    ${avatarSup ? `<span class="mapa-route-stat">${avatarSup}</span>` : ''}
+                    <span class="mapa-route-stat"><i class="fas fa-clipboard-check"></i><strong>${delDia.length}</strong> visita${delDia.length === 1 ? '' : 's'} (${conGps.length} GPS)</span>
+                    <span class="mapa-route-stat"><i class="far fa-clock"></i>Jornada: <strong>${escapeHtml(jornadaTxt)}</strong></span>
+                    <span class="mapa-route-stat"><i class="fas fa-hourglass-half"></i>En campo: <strong>${duraciones.length ? formatearDuracionMinutos(tiempoCampo) : '—'}</strong></span>
+                    <span class="mapa-route-stat"><i class="fas fa-route"></i>Recorrido: <strong>${conGps.length >= 2 ? distTxt : '—'}</strong></span>
+                    <span class="mapa-route-stat"><i class="fas fa-star"></i>Prom: <strong>${promPuntaje}</strong></span>
+                `;
+            }
+
+            // Limpiar y pintar marcadores + polilínea en Leaflet
+            if (mapaLeaflet && mapaMarkersLayer) {
+                mapaMarkersLayer.clearLayers();
+                mapaMarkersById.clear();
+                if (mapaRutaLayer) mapaRutaLayer.clearLayers();
+
+                if (conGps.length === 0) {
+                    if (emptyEl) emptyEl.style.display = 'flex';
+                    if (emptyTitle) emptyTitle.textContent = delDia.length > 0 ? 'Visitas registradas sin coordenadas GPS' : 'Sin supervisiones en esta fecha';
+                    if (emptyDesc) {
+                        emptyDesc.textContent = delDia.length > 0
+                            ? `${mapaRutaSupActual || 'El supervisor'} registró ${delDia.length} supervisión(es) el ${formatearFechaIsoBonita(mapaRutaFechaActual)}, pero ninguna tiene coordenadas GPS. Puedes ver el listado a la derecha.`
+                            : `No se encontraron supervisiones de ${mapaRutaSupActual || 'este supervisor'} el ${formatearFechaIsoBonita(mapaRutaFechaActual)}. Selecciona otro día en "Días con visitas".`;
+                    }
+                } else {
+                    if (emptyEl) emptyEl.style.display = 'none';
+                    const latLngs = [];
+                    let paso = 0;
+                    delDia.forEach((rep) => {
+                        paso++;
+                        if (!tieneGpsValido(rep)) return;
+                        const rid = String(rep.id || rep.reporteId || `${rep.gpsLat}_${rep.gpsLng}_${paso}`);
+                        const color = obtenerColorPinReporte(rep);
+                        const ll = [Number(rep.gpsLat), Number(rep.gpsLng)];
+                        latLngs.push(ll);
+
+                        const icon = L.divIcon({
+                            className: 'mapa-pin-marker',
+                            html: crearPinHtmlMapa(rep, color, paso),
+                            iconSize: [32, 42],
+                            iconAnchor: [16, 40],
+                            popupAnchor: [0, -36]
+                        });
+                        const marker = L.marker(ll, { icon, zIndexOffset: 100 + paso });
+                        marker.bindPopup(construirPopupHtmlMapa(rep, paso), { maxWidth: 300 });
+                        marker.addTo(mapaMarkersLayer);
+                        mapaMarkersById.set(rid, marker);
+                    });
+
+                    if (latLngs.length >= 2 && mapaRutaLayer) {
+                        L.polyline(latLngs, {
+                            color: '#1d4ed8',
+                            weight: 4,
+                            opacity: 0.85,
+                            dashArray: '8, 7',
+                            lineJoin: 'round'
+                        }).addTo(mapaRutaLayer);
+                    }
+                    ajustarVistaMapa();
+                }
+            }
+
+            // Renderizar línea de tiempo cronológica en el panel lateral
+            if (contLista) {
+                if (delDia.length === 0) {
+                    contLista.innerHTML = `<div class="text-center text-muted small py-4">Sin supervisiones para ${escapeHtml(mapaRutaSupActual || 'este supervisor')} el ${escapeHtml(formatearFechaIsoBonita(mapaRutaFechaActual))}.</div>`;
+                    return;
+                }
+                const bloques = [];
+                let prevGpsRep = null;
+                let prevMin = null;
+
+                delDia.forEach((rep, idx) => {
+                    const paso = idx + 1;
+                    const rid = String(rep.id || rep.reporteId || `${rep.gpsLat}_${rep.gpsLng}_${paso}`);
+                    const hasGps = tieneGpsValido(rep);
+                    const curMin = obtenerMinutosHoraReporte(rep);
+
+                    if (idx > 0) {
+                        const legParts = [];
+                        if (prevGpsRep && hasGps) {
+                            const dM = calcularDistanciaMetros(prevGpsRep.gpsLat, prevGpsRep.gpsLng, rep.gpsLat, rep.gpsLng);
+                            if (dM !== null) legParts.push(dM >= 1000 ? `${(dM / 1000).toFixed(2)} km` : `${dM} m`);
+                        }
+                        if (prevMin !== null && prevMin < 99999 && curMin < 99999 && curMin >= prevMin) {
+                            const gap = curMin - prevMin;
+                            legParts.push(`+${formatearDuracionMinutos(gap)} después`);
+                        }
+                        if (legParts.length) {
+                            bloques.push(`<div class="mapa-route-leg">${escapeHtml(legParts.join(' · '))}</div>`);
+                        }
+                    }
+
+                    const horaTxt = rep.horaInicio && rep.hora
+                        ? `${String(rep.horaInicio).slice(0, 5)} → ${String(rep.hora).slice(0, 5)}`
+                        : String(rep.hora || rep.horaInicio || '—').slice(0, 5);
+                    const durVal = (rep.duracionMinutos !== null && rep.duracionMinutos !== undefined && Number.isFinite(Number(rep.duracionMinutos)))
+                        ? Number(rep.duracionMinutos)
+                        : null;
+                    const durChip = durVal !== null
+                        ? `<span class="mapa-meta-chip ${durVal < 3 ? 'dur-short' : 'dur-ok'}"><i class="far fa-clock"></i>${formatearDuracionMinutos(durVal)}</span>`
+                        : `<span class="mapa-meta-chip gps-off"><i class="far fa-clock"></i>Sin tiempo</span>`;
+                    const gpsChip = hasGps
+                        ? `<span class="mapa-meta-chip gps-ok"><i class="fas fa-map-marker-alt"></i>${rep.gpsPrecisionM ? `±${Math.round(Number(rep.gpsPrecisionM))}m` : 'GPS'}</span>`
+                        : `<span class="mapa-meta-chip gps-off"><i class="fas fa-location-arrow"></i>Sin GPS</span>`;
+                    const scoreChip = (rep.puntaje !== null && rep.puntaje !== undefined && !isNaN(Number(rep.puntaje)))
+                        ? `<span class="mapa-meta-chip">${Number(rep.puntaje).toFixed(0)}%</span>`
+                        : '';
+                    const clickAttr = hasGps ? `onclick="enfocarReporteEnMapa('${rid.replace(/'/g, "\\'")}')"` : '';
+                    const focusCls = reporteFocusedMapaId === rid ? ' is-focused' : '';
+
+                    bloques.push(`
+                        <div class="mapa-report-item ${hasGps ? 'has-gps' : ''}${focusCls}" data-rep-id="${escapeHtml(rid)}" ${clickAttr}>
+                            <div class="mapa-route-step-head">
+                                <span class="d-inline-flex align-items-center gap-2 min-w-0">
+                                    <span class="mapa-route-step-num ${hasGps ? '' : 'is-nogps'}">${paso}</span>
+                                    <span class="mapa-report-title text-truncate">${escapeHtml(rep.proyecto || 'Sin proyecto')}</span>
+                                </span>
+                                <span class="small fw-semibold text-primary num-tabular">${escapeHtml(horaTxt)}</span>
+                            </div>
+                            <div class="mapa-report-sub">${escapeHtml([rep.ubicacion, rep.subUbicacion].filter(Boolean).join(' · ') || 'Ubicación general')}</div>
+                            <div class="mapa-report-meta">${gpsChip}${durChip}${scoreChip}</div>
+                        </div>
+                    `);
+
+                    if (hasGps) prevGpsRep = rep;
+                    prevMin = curMin;
+                });
+
+                contLista.innerHTML = bloques.join('');
+            }
+        }
+
         function renderizarMarcadoresMapa() {
+            if (mapaVistaModo === 'ruta') {
+                renderizarRutaDiaMapa();
+                return;
+            }
             const lista = Array.isArray(datosTablaGlobal) ? datosTablaGlobal : [];
             const conGps = lista.filter(tieneGpsValido);
             const emptyEl = document.getElementById('mapaEmptyState');
+            const emptyTitle = document.getElementById('mapaEmptyStateTitle');
             const emptyDesc = document.getElementById('mapaEmptyStateDesc');
 
             renderizarLeyendaMapa(conGps);
@@ -3873,9 +4285,11 @@
             if (!mapaLeaflet || !mapaMarkersLayer) return;
             mapaMarkersLayer.clearLayers();
             mapaMarkersById.clear();
+            if (mapaRutaLayer) mapaRutaLayer.clearLayers();
 
             if (conGps.length === 0) {
                 if (emptyEl) emptyEl.style.display = 'flex';
+                if (emptyTitle) emptyTitle.textContent = 'Sin ubicaciones GPS en este periodo';
                 if (emptyDesc) {
                     emptyDesc.textContent = politicaGpsDashActual && politicaGpsDashActual.gpsObligatorio
                         ? 'El GPS obligatorio está activado. Los nuevos reportes enviados en este periodo aparecerán aquí con su pin exacto.'
@@ -3888,25 +4302,15 @@
             conGps.forEach((rep) => {
                 const rid = String(rep.id || rep.reporteId || `${rep.gpsLat}_${rep.gpsLng}`);
                 const color = obtenerColorPinReporte(rep);
-                const iniciales = String(rep.supervisor || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase() || 'S';
-                const pinHtml = `
-                    <div class="mapa-pin-teardrop">
-                        <svg viewBox="0 0 32 42" width="32" height="42" aria-hidden="true">
-                            <ellipse cx="16" cy="39.5" rx="6.5" ry="2.2" fill="rgba(15, 23, 42, 0.28)"/>
-                            <path d="M16 1.5C8.54 1.5 2.5 7.54 2.5 15c0 9.65 11.44 21.17 12.75 22.46a1.08 1.08 0 0 0 1.5 0C18.06 36.17 29.5 24.65 29.5 15 29.5 7.54 23.46 1.5 16 1.5z" fill="${color}" stroke="#ffffff" stroke-width="2.4"/>
-                        </svg>
-                        <span class="mapa-pin-initials">${escapeHtml(iniciales)}</span>
-                    </div>
-                `;
                 const icon = L.divIcon({
                     className: 'mapa-pin-marker',
-                    html: pinHtml,
+                    html: crearPinHtmlMapa(rep, color, null),
                     iconSize: [32, 42],
                     iconAnchor: [16, 40],
                     popupAnchor: [0, -36]
                 });
                 const marker = L.marker([Number(rep.gpsLat), Number(rep.gpsLng)], { icon });
-                marker.bindPopup(construirPopupHtmlMapa(rep), { maxWidth: 290 });
+                marker.bindPopup(construirPopupHtmlMapa(rep, null), { maxWidth: 300 });
                 marker.addTo(mapaMarkersLayer);
                 mapaMarkersById.set(rid, marker);
             });
@@ -3915,6 +4319,10 @@
         }
 
         function renderizarListaReportesMapa() {
+            if (mapaVistaModo === 'ruta') {
+                renderizarRutaDiaMapa();
+                return;
+            }
             const cont = document.getElementById('listaReportesMapa');
             if (!cont) return;
             const q = (document.getElementById('buscarReporteMapa')?.value || '').trim().toLowerCase();
@@ -3948,11 +4356,15 @@
                     : '';
                 const clickAttr = hasGps ? `onclick="enfocarReporteEnMapa('${rid.replace(/'/g, "\\'")}')"` : '';
                 const focusCls = reporteFocusedMapaId === rid ? ' is-focused' : '';
+                const supAvatarHtml = renderSupAdminHtml(rep.supervisor || 'Sin supervisor', { size: 'xs' });
 
                 return `
                     <div class="mapa-report-item ${hasGps ? 'has-gps' : ''}${focusCls}" data-rep-id="${escapeHtml(rid)}" ${clickAttr}>
                         <div class="mapa-report-title">${escapeHtml(rep.proyecto || 'Sin proyecto')}${rep.ubicacion ? ' · ' + escapeHtml(rep.ubicacion) : ''}</div>
-                        <div class="mapa-report-sub">${escapeHtml(rep.supervisor || 'Sin supervisor')} · ${escapeHtml(rep.fecha || '')}${rep.hora ? ' ' + escapeHtml(String(rep.hora).slice(0, 5)) : ''}</div>
+                        <div class="mapa-report-sub d-flex align-items-center justify-content-between gap-2 flex-wrap mt-1">
+                            <span>${supAvatarHtml}</span>
+                            <span class="num-tabular">${escapeHtml(rep.fecha || '')}${rep.hora ? ' ' + escapeHtml(String(rep.hora).slice(0, 5)) : ''}</span>
+                        </div>
                         <div class="mapa-report-meta">${gpsChip}${durChip}${scoreChip}</div>
                     </div>
                 `;
@@ -4033,18 +4445,24 @@
                             ? `<span class="${shortAlert ? 'text-danger fw-bold' : ''}" title="${shortAlert ? 'Incluye al menos una supervisión menor a 3 min' : ''}">${formatearDuracionMinutos(f.min)}</span> / ${formatearDuracionMinutos(f.max)}`
                             : '—';
                         const gpsColor = f.gpsPct >= 90 ? 'text-success' : (f.gpsPct > 0 ? 'text-warning' : 'text-muted');
+                        const supJs = escapeHtml(f.supervisor).replace(/'/g, "\\'");
                         return `
                             <tr>
-                                <td class="fw-semibold">${escapeHtml(f.supervisor)}</td>
+                                <td class="fw-semibold">${renderSupAdminHtml(f.supervisor, { size: 'sm' })}</td>
                                 <td class="text-center fw-bold">${f.total}</td>
                                 <td class="text-center fw-bold text-primary">${formatearDuracionMinutos(f.prom)}</td>
                                 <td class="text-center small">${minMaxHtml}</td>
                                 <td class="text-center fw-semibold ${gpsColor}">${f.gpsCount} / ${f.total} <span class="small text-muted">(${f.gpsPct}%)</span></td>
                                 <td class="text-center small">${f.precProm !== null ? `±${f.precProm} m` : '—'}</td>
                                 <td class="text-center">
-                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="filtrarPorSupervisorDesdeResumen('${escapeHtml(f.supervisor).replace(/'/g, "\\'")}')">
-                                        Ver
-                                    </button>
+                                    <div class="d-inline-flex gap-1">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="verRutaDiaDesdeReporte('${supJs}', '')" title="Ver ruta diaria">
+                                            <i class="fas fa-route"></i>
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="filtrarPorSupervisorDesdeResumen('${supJs}')">
+                                            Ver
+                                        </button>
+                                    </div>
                                 </td>
                             </tr>
                         `;
@@ -4134,7 +4552,11 @@
         function renderizarPanelMapaYTiempos(panelVisible = false) {
             if (!modoAdmin) return;
             renderizarEstadisticasMapaYTiempos();
-            renderizarListaReportesMapa();
+            if (mapaVistaModo === 'ruta') {
+                poblarControlesRutaDia();
+            } else {
+                renderizarListaReportesMapa();
+            }
             if (panelVisible) {
                 inicializarMapaLeafletSiFalta();
                 setTimeout(() => {
@@ -4145,6 +4567,446 @@
                 }, 80);
             }
         }
+
+        // =========================================================
+        // EXPORTACIÓN EJECUTIVA: EXCEL (.XLSX) Y PDF CONSOLIDADO
+        // =========================================================
+
+        function construirContextoExportacionEjecutiva() {
+            const mesVal = parseInt(document.getElementById('filtroMes')?.value, 10) || (new Date().getMonth() + 1);
+            const anioVal = document.getElementById('filtroAnio')?.value || String(new Date().getFullYear());
+            const periodo = `${mesesNombres[mesVal - 1] || ''} ${anioVal}`.trim();
+            const proySel = document.getElementById('filtroProyecto')?.value || 'TODOS';
+            const supSel = modoAdmin
+                ? (document.getElementById('filtroSupervisor')?.value || 'TODOS')
+                : ((sesionActual && sesionActual.supervisor) || 'Supervisor');
+            const reportes = Array.isArray(datosTablaGlobal) ? [...datosTablaGlobal] : [];
+            const hallazgos = Array.isArray(datosHallazgosGlobal) ? [...datosHallazgosGlobal] : [];
+
+            const puntajes = reportes.map(r => Number(r.puntaje)).filter(v => Number.isFinite(v));
+            const promedioPuntaje = puntajes.length ? (puntajes.reduce((a, b) => a + b, 0) / puntajes.length) : null;
+            const conGps = reportes.filter(tieneGpsValido).length;
+            const duraciones = reportes.map(r => Number(r.duracionMinutos)).filter(v => Number.isFinite(v) && v >= 0);
+            const durProm = duraciones.length ? (duraciones.reduce((a, b) => a + b, 0) / duraciones.length) : null;
+
+            const halCerrados = hallazgos.filter(h => h.estado === 'Cerrado');
+            const halActivos = hallazgos.filter(h => h.estado !== 'Cerrado');
+            const halVencidos = halActivos.filter(h => h.vencido);
+            const horasCierre = halCerrados.map(h => Number(h.horasResolucion)).filter(v => Number.isFinite(v) && v >= 0);
+            const promCierreH = horasCierre.length ? (horasCierre.reduce((a, b) => a + b, 0) / horasCierre.length) : null;
+
+            const filasSupBase = (ultimoContextoEjecutivo && Array.isArray(ultimoContextoEjecutivo.filasSup))
+                ? ultimoContextoEjecutivo.filasSup
+                : [];
+            const mapaSupScore = {};
+            reportes.forEach(r => {
+                const k = normSupervisorClave(r.supervisor);
+                if (!k) return;
+                if (!mapaSupScore[k]) mapaSupScore[k] = { suma: 0, cnt: 0, gps: 0, durSuma: 0, durCnt: 0 };
+                if (r.puntaje !== null && r.puntaje !== undefined && Number.isFinite(Number(r.puntaje))) {
+                    mapaSupScore[k].suma += Number(r.puntaje);
+                    mapaSupScore[k].cnt++;
+                }
+                if (tieneGpsValido(r)) mapaSupScore[k].gps++;
+                if (r.duracionMinutos !== null && r.duracionMinutos !== undefined && Number.isFinite(Number(r.duracionMinutos))) {
+                    mapaSupScore[k].durSuma += Number(r.duracionMinutos);
+                    mapaSupScore[k].durCnt++;
+                }
+            });
+
+            const resumenSupervisores = filasSupBase.map(s => {
+                const k = normSupervisorClave(s.supervisor);
+                const extra = mapaSupScore[k] || { suma: 0, cnt: 0, gps: 0, durSuma: 0, durCnt: 0 };
+                const promScore = extra.cnt > 0 ? Number((extra.suma / extra.cnt).toFixed(1)) : null;
+                const promDur = extra.durCnt > 0 ? Number((extra.durSuma / extra.durCnt).toFixed(1)) : null;
+                const promCierre = s.conteoHoras > 0 ? Number((s.sumaHoras / s.conteoHoras).toFixed(1)) : null;
+                const cumpPct = s.programadas > 0 ? Math.round((s.realizadas / s.programadas) * 100) : null;
+                return {
+                    supervisor: s.supervisor,
+                    programadas: s.programadas || 0,
+                    realizadas: s.realizadas || 0,
+                    pendientes: s.pendientes || 0,
+                    cumplimientoPct: cumpPct,
+                    reportesMes: s.reportesMes || 0,
+                    puntajeProm: promScore,
+                    duracionPromMin: promDur,
+                    reportesGps: extra.gps,
+                    hallazgosActivos: s.hallazgosActivos || 0,
+                    hallazgosVencidos: s.hallazgosVencidos || 0,
+                    hallazgosCerrados: s.cerrados || 0,
+                    promCierreHoras: promCierre
+                };
+            });
+
+            const mapaProy = {};
+            halActivos.forEach(h => {
+                const p = String(h.proyecto || 'Sin proyecto').trim();
+                if (!mapaProy[p]) mapaProy[p] = { proyecto: p, activos: 0, criticos: 0, vencidos: 0 };
+                mapaProy[p].activos++;
+                if (h.prioridad === 'Crítica') mapaProy[p].criticos++;
+                if (h.vencido) mapaProy[p].vencidos++;
+            });
+            const topProyectosIncidencias = Object.values(mapaProy)
+                .sort((a, b) => b.activos - a.activos || b.vencidos - a.vencidos || a.proyecto.localeCompare(b.proyecto, 'es'));
+
+            return {
+                periodo,
+                mesVal,
+                anioVal,
+                proySel,
+                supSel,
+                reportes,
+                hallazgos,
+                halActivos,
+                halCerrados,
+                halVencidos,
+                kpis: {
+                    totalReportes: reportes.length,
+                    promedioPuntaje,
+                    conGps,
+                    pctGps: reportes.length ? Math.round((conGps / reportes.length) * 100) : 0,
+                    durProm,
+                    totalHallazgos: hallazgos.length,
+                    hallazgosActivos: halActivos.length,
+                    hallazgosVencidos: halVencidos.length,
+                    hallazgosCerrados: halCerrados.length,
+                    tasaCierrePct: hallazgos.length ? Math.round((halCerrados.length / hallazgos.length) * 100) : null,
+                    promCierreH
+                },
+                resumenSupervisores,
+                topProyectosIncidencias
+            };
+        }
+
+        function slugNombreArchivoSeguro(str) {
+            return String(str || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9]+/g, '_')
+                .replace(/^_+|_+$/g, '')
+                .slice(0, 40) || 'General';
+        }
+
+        function autoAjustarColumnasXlsx(ws, rows) {
+            if (!ws || !Array.isArray(rows) || !rows.length) return;
+            const keys = Object.keys(rows[0]);
+            ws['!cols'] = keys.map(k => {
+                let maxLen = String(k).length;
+                rows.slice(0, 500).forEach(r => {
+                    const len = String(r[k] !== null && r[k] !== undefined ? r[k] : '').length;
+                    if (len > maxLen) maxLen = len;
+                });
+                return { wch: Math.min(48, Math.max(11, maxLen + 3)) };
+            });
+        }
+
+        function exportarExcelEjecutivo() {
+            if (typeof window.XLSX === 'undefined') {
+                Swal.fire('Cargando librería', 'Espera un segundo mientras termina de cargar el exportador de Excel e intenta de nuevo.', 'info');
+                return;
+            }
+            const ctx = construirContextoExportacionEjecutiva();
+            if (!ctx.reportes.length && !ctx.hallazgos.length && !ctx.resumenSupervisores.length) {
+                Swal.fire('Sin datos para exportar', 'No hay registros en el periodo y filtros seleccionados.', 'info');
+                return;
+            }
+
+            const wb = window.XLSX.utils.book_new();
+            const ahoraTxt = new Date().toLocaleString('es-HN');
+
+            // Hoja 1: Resumen Ejecutivo
+            const rowsResumen = [
+                { Indicador: 'Periodo', Valor: ctx.periodo },
+                { Indicador: 'Proyecto filtrado', Valor: ctx.proySel === 'TODOS' ? 'Todos los proyectos' : ctx.proySel },
+                { Indicador: 'Supervisor filtrado', Valor: ctx.supSel === 'TODOS' ? 'Todos los supervisores' : ctx.supSel },
+                { Indicador: 'Generado el', Valor: ahoraTxt },
+                { Indicador: 'Total supervisiones del mes', Valor: ctx.kpis.totalReportes },
+                { Indicador: 'Calificación promedio (%)', Valor: ctx.kpis.promedioPuntaje !== null ? Number(ctx.kpis.promedioPuntaje.toFixed(1)) : 'N/A' },
+                { Indicador: 'Cobertura GPS (%)', Valor: `${ctx.kpis.pctGps}% (${ctx.kpis.conGps}/${ctx.kpis.totalReportes})` },
+                { Indicador: 'Duración promedio por visita', Valor: ctx.kpis.durProm !== null ? formatearDuracionMinutos(ctx.kpis.durProm) : 'N/A' },
+                { Indicador: 'Hallazgos activos', Valor: ctx.kpis.hallazgosActivos },
+                { Indicador: 'Hallazgos vencidos', Valor: ctx.kpis.hallazgosVencidos },
+                { Indicador: 'Hallazgos cerrados', Valor: ctx.kpis.hallazgosCerrados },
+                { Indicador: 'Tasa de cierre (%)', Valor: ctx.kpis.tasaCierrePct !== null ? `${ctx.kpis.tasaCierrePct}%` : 'N/A' },
+                { Indicador: 'Tiempo promedio de cierre', Valor: ctx.kpis.promCierreH !== null ? formatearHorasCierre(ctx.kpis.promCierreH) : 'N/A' }
+            ];
+            const wsResumen = window.XLSX.utils.json_to_sheet(rowsResumen);
+            autoAjustarColumnasXlsx(wsResumen, rowsResumen);
+            window.XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen Ejecutivo');
+
+            // Hoja 2: Por Supervisor
+            const rowsSup = ctx.resumenSupervisores.length
+                ? ctx.resumenSupervisores.map(s => ({
+                    'Supervisor': s.supervisor,
+                    'Programadas': s.programadas,
+                    'Realizadas': s.realizadas,
+                    'Pendientes': s.pendientes,
+                    'Cumplimiento (%)': s.cumplimientoPct !== null ? s.cumplimientoPct : '',
+                    'Reportes Mes': s.reportesMes,
+                    'Calificación Prom. (%)': s.puntajeProm !== null ? s.puntajeProm : '',
+                    'Duración Prom. (min)': s.duracionPromMin !== null ? s.duracionPromMin : '',
+                    'Reportes con GPS': s.reportesGps,
+                    'Hallazgos Activos': s.hallazgosActivos,
+                    'Hallazgos Vencidos': s.hallazgosVencidos,
+                    'Hallazgos Cerrados': s.hallazgosCerrados,
+                    'Prom. Cierre (h)': s.promCierreHoras !== null ? s.promCierreHoras : ''
+                }))
+                : [{ Supervisor: 'Sin datos de supervisores en el periodo' }];
+            const wsSup = window.XLSX.utils.json_to_sheet(rowsSup);
+            autoAjustarColumnasXlsx(wsSup, rowsSup);
+            window.XLSX.utils.book_append_sheet(wb, wsSup, 'Por Supervisor');
+
+            // Hoja 3: Supervisiones
+            const rowsRep = ctx.reportes.length
+                ? ctx.reportes.map(r => ({
+                    'Fecha': r.fecha || obtenerFechaIsoReporte(r),
+                    'Hora Inicio': r.horaInicio || '',
+                    'Hora Envío': r.hora || '',
+                    'Duración (min)': (r.duracionMinutos !== null && r.duracionMinutos !== undefined && Number.isFinite(Number(r.duracionMinutos))) ? Number(Number(r.duracionMinutos).toFixed(1)) : '',
+                    'Supervisor': r.supervisor || '',
+                    'Proyecto': r.proyecto || '',
+                    'Ubicación': r.ubicacion || '',
+                    'Sub Ubicación': r.subUbicacion || '',
+                    'Puntaje (%)': (r.puntaje !== null && r.puntaje !== undefined && Number.isFinite(Number(r.puntaje))) ? Number(Number(r.puntaje).toFixed(1)) : '',
+                    'Hallazgos': Number(r.hallazgos) || 0,
+                    'GPS Lat': tieneGpsValido(r) ? Number(r.gpsLat) : '',
+                    'GPS Lng': tieneGpsValido(r) ? Number(r.gpsLng) : '',
+                    'Precisión GPS (m)': (r.gpsPrecisionM !== null && r.gpsPrecisionM !== undefined && Number.isFinite(Number(r.gpsPrecisionM))) ? Math.round(Number(r.gpsPrecisionM)) : '',
+                    'Enlace PDF': r.url || ''
+                }))
+                : [{ Mensaje: 'Sin reportes de supervisión en el filtro actual' }];
+            const wsRep = window.XLSX.utils.json_to_sheet(rowsRep);
+            autoAjustarColumnasXlsx(wsRep, rowsRep);
+            window.XLSX.utils.book_append_sheet(wb, wsRep, 'Supervisiones');
+
+            // Hoja 4: Hallazgos
+            const rowsHal = ctx.hallazgos.length
+                ? ctx.hallazgos.map(h => ({
+                    'Ticket': h.idHallazgo || '',
+                    'Fecha': h.fechaCreacion || '',
+                    'Proyecto': h.proyecto || '',
+                    'Ubicación': h.ubicacion || '',
+                    'Sub Ubicación': h.subUbicacion || '',
+                    'Área': h.area || '',
+                    'Supervisor': h.supervisor || '',
+                    'Hallazgo': h.hallazgo || '',
+                    'Observación': h.observacion || '',
+                    'Prioridad': h.prioridad || '',
+                    'Estado': h.estado || '',
+                    'Vencido': h.vencido ? 'Sí' : 'No',
+                    'Responsable': h.responsable || '',
+                    'Fecha Límite': h.fechaLimite || '',
+                    'Fecha Cierre': h.fechaCierre || '',
+                    'Horas Resolución': (h.horasResolucion !== null && h.horasResolucion !== undefined && Number.isFinite(Number(h.horasResolucion))) ? Number(h.horasResolucion) : '',
+                    'Acción Correctiva': h.accionCorrectiva || '',
+                    'Cerrado Por': h.cerradoPor || ''
+                }))
+                : [{ Mensaje: 'Sin hallazgos en el filtro actual' }];
+            const wsHal = window.XLSX.utils.json_to_sheet(rowsHal);
+            autoAjustarColumnasXlsx(wsHal, rowsHal);
+            window.XLSX.utils.book_append_sheet(wb, wsHal, 'Hallazgos');
+
+            const fileName = `Supervisiones_PIBRISA_${slugNombreArchivoSeguro(ctx.periodo)}_${slugNombreArchivoSeguro(ctx.proySel === 'TODOS' ? 'Todos' : ctx.proySel)}.xlsx`;
+            window.XLSX.writeFile(wb, fileName);
+
+            Swal.fire({
+                icon: 'success',
+                title: 'Excel generado',
+                text: `Se descargó ${fileName} con 4 hojas.`,
+                toast: true,
+                position: 'top-end',
+                showConfirmButton: false,
+                timer: 2600
+            });
+        }
+
+        async function exportarPdfEjecutivo() {
+            if (!window.jspdf || !window.jspdf.jsPDF) {
+                Swal.fire('Cargando librería', 'Espera un segundo mientras termina de cargar el generador PDF e intenta de nuevo.', 'info');
+                return;
+            }
+            const ctx = construirContextoExportacionEjecutiva();
+            if (!ctx.reportes.length && !ctx.hallazgos.length && !ctx.resumenSupervisores.length) {
+                Swal.fire('Sin datos para exportar', 'No hay registros en el periodo y filtros seleccionados.', 'info');
+                return;
+            }
+
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'letter' });
+            const pageW = doc.internal.pageSize.getWidth();
+            const margin = 14;
+
+            // Encabezado corporativo
+            doc.setFillColor(15, 23, 42);
+            doc.rect(0, 0, pageW, 28, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.text('INFORME EJECUTIVO DE SUPERVISIÓN', margin, 12);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(9);
+            const subFiltro = `Periodo: ${ctx.periodo}  |  Proyecto: ${ctx.proySel === 'TODOS' ? 'Todos' : ctx.proySel}  |  Supervisor: ${ctx.supSel === 'TODOS' ? 'Todos' : ctx.supSel}`;
+            doc.text(doc.splitTextToSize(subFiltro, pageW - margin * 2), margin, 18.5);
+            doc.setFontSize(7.8);
+            doc.setTextColor(203, 213, 225);
+            doc.text(`Pisos Brillantes · Generado el ${new Date().toLocaleString('es-HN')}`, margin, 25);
+
+            // Tarjetas KPI (2 filas x 4 columnas)
+            let y = 34;
+            const kpiCards = [
+                { lbl: 'SUPERVISIONES', val: String(ctx.kpis.totalReportes), sub: `${ctx.kpis.pctGps}% con GPS` },
+                { lbl: 'CALIFICACIÓN PROM.', val: ctx.kpis.promedioPuntaje !== null ? `${ctx.kpis.promedioPuntaje.toFixed(1)}%` : '—', sub: 'Meta >= 90%' },
+                { lbl: 'HALLAZGOS ACTIVOS', val: String(ctx.kpis.hallazgosActivos), sub: `${ctx.kpis.hallazgosVencidos} vencido(s)` },
+                { lbl: 'CIERRE PROMEDIO', val: ctx.kpis.promCierreH !== null ? formatearHorasCierre(ctx.kpis.promCierreH) : '—', sub: `${ctx.kpis.hallazgosCerrados} cerrado(s)` }
+            ];
+            const cardGap = 4;
+            const cardW = (pageW - margin * 2 - cardGap * 3) / 4;
+            const cardH = 19;
+            kpiCards.forEach((c, idx) => {
+                const x = margin + idx * (cardW + cardGap);
+                doc.setFillColor(248, 250, 252);
+                doc.setDrawColor(226, 232, 240);
+                doc.roundedRect(x, y, cardW, cardH, 2.5, 2.5, 'FD');
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(6.8);
+                doc.setTextColor(100, 116, 139);
+                doc.text(c.lbl, x + 3, y + 5.2);
+                doc.setFontSize(12.5);
+                doc.setTextColor(15, 23, 42);
+                doc.text(c.val, x + 3, y + 12.2);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7);
+                doc.setTextColor(71, 85, 105);
+                doc.text(c.sub, x + 3, y + 16.8);
+            });
+            y += cardH + 8;
+
+            // Tabla 1: Cumplimiento y Desempeño por Supervisor
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10.5);
+            doc.setTextColor(15, 23, 42);
+            doc.text('1. Cumplimiento y Desempeño por Supervisor', margin, y);
+            y += 3;
+
+            const bodySup = ctx.resumenSupervisores.length
+                ? ctx.resumenSupervisores.map(s => [
+                    s.supervisor,
+                    `${s.realizadas}/${s.programadas}`,
+                    s.cumplimientoPct !== null ? `${s.cumplimientoPct}%` : '—',
+                    String(s.reportesMes),
+                    s.puntajeProm !== null ? `${s.puntajeProm.toFixed(1)}%` : '—',
+                    s.duracionPromMin !== null ? formatearDuracionMinutos(s.duracionPromMin) : '—',
+                    `${s.hallazgosActivos}${s.hallazgosVencidos ? ` (${s.hallazgosVencidos} v.)` : ''}`,
+                    s.promCierreHoras !== null ? formatearHorasCierre(s.promCierreHoras) : '—'
+                ])
+                : [['Sin registros de supervisores en este filtro', '—', '—', '0', '—', '—', '0', '—']];
+
+            doc.autoTable({
+                startY: y,
+                margin: { left: margin, right: margin },
+                head: [['Supervisor', 'Agenda', 'Cump.', 'Rep.', 'Calif.', 'Duración', 'Activos', 'Cierre']],
+                body: bodySup,
+                theme: 'striped',
+                styles: { fontSize: 7.8, cellPadding: 2.2, textColor: [30, 41, 59] },
+                headStyles: { fillColor: [29, 78, 216], textColor: [255, 255, 255], fontStyle: 'bold' },
+                columnStyles: {
+                    1: { halign: 'center' },
+                    2: { halign: 'center' },
+                    3: { halign: 'center' },
+                    4: { halign: 'center' },
+                    5: { halign: 'center' },
+                    6: { halign: 'center' },
+                    7: { halign: 'center' }
+                }
+            });
+
+            y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : y + 20) + 8;
+
+            // Tabla 2: Proyectos con más incidencias abiertas
+            if (ctx.topProyectosIncidencias.length > 0) {
+                if (y > 225) { doc.addPage(); y = 18; }
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(10.5);
+                doc.setTextColor(15, 23, 42);
+                doc.text('2. Proyectos con Mayor Concentración de Hallazgos Activos', margin, y);
+                y += 3;
+
+                doc.autoTable({
+                    startY: y,
+                    margin: { left: margin, right: margin },
+                    head: [['#', 'Proyecto', 'Activos', 'Críticos', 'Vencidos']],
+                    body: ctx.topProyectosIncidencias.slice(0, 10).map((p, i) => [
+                        String(i + 1),
+                        p.proyecto,
+                        String(p.activos),
+                        String(p.criticos),
+                        String(p.vencidos)
+                    ]),
+                    theme: 'striped',
+                    styles: { fontSize: 8, cellPadding: 2.2, textColor: [30, 41, 59] },
+                    headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontStyle: 'bold' },
+                    columnStyles: {
+                        0: { halign: 'center', cellWidth: 10 },
+                        2: { halign: 'center', cellWidth: 22 },
+                        3: { halign: 'center', cellWidth: 22 },
+                        4: { halign: 'center', cellWidth: 22 }
+                    }
+                });
+                y = (doc.lastAutoTable ? doc.lastAutoTable.finalY : y + 20) + 8;
+            }
+
+            // Tabla 3: Hallazgos Pendientes / Vencidos (Top 25 prioritarios)
+            if (ctx.halActivos.length > 0) {
+                if (y > 215) { doc.addPage(); y = 18; }
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(10.5);
+                doc.setTextColor(15, 23, 42);
+                doc.text(`3. Detalle de Hallazgos Activos (${Math.min(25, ctx.halActivos.length)} de ${ctx.halActivos.length})`, margin, y);
+                y += 3;
+
+                const ordenadosHal = [...ctx.halActivos].sort((a, b) =>
+                    (b.vencido ? 1 : 0) - (a.vencido ? 1 : 0) ||
+                    (a.prioridad === 'Crítica' ? -1 : 1)
+                ).slice(0, 25);
+
+                doc.autoTable({
+                    startY: y,
+                    margin: { left: margin, right: margin },
+                    head: [['Ticket', 'Proyecto / Área', 'Hallazgo', 'Prioridad', 'Límite', 'Estado']],
+                    body: ordenadosHal.map(h => [
+                        h.idHallazgo || '—',
+                        `${h.proyecto || ''}${h.area ? '\n' + h.area : ''}`,
+                        String(h.hallazgo || '').slice(0, 90),
+                        h.prioridad || 'Media',
+                        `${h.fechaLimite || 'Sin fecha'}${h.vencido ? '\n(VENCIDO)' : ''}`,
+                        h.estado || 'Abierto'
+                    ]),
+                    theme: 'striped',
+                    styles: { fontSize: 7.4, cellPadding: 2, textColor: [30, 41, 59], valign: 'middle' },
+                    headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontStyle: 'bold' },
+                    columnStyles: {
+                        0: { cellWidth: 24 },
+                        3: { halign: 'center', cellWidth: 18 },
+                        4: { halign: 'center', cellWidth: 23 },
+                        5: { halign: 'center', cellWidth: 20 }
+                    }
+                });
+            }
+
+            // Numeración de páginas
+            const totalPages = doc.internal.getNumberOfPages();
+            for (let i = 1; i <= totalPages; i++) {
+                doc.setPage(i);
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(7.5);
+                doc.setTextColor(148, 163, 184);
+                doc.text(`Pisos Brillantes · Informe Ejecutivo de Supervisión (${ctx.periodo})`, margin, 271);
+                doc.text(`Página ${i} de ${totalPages}`, pageW - margin, 271, { align: 'right' });
+            }
+
+            const fileName = `Informe_Ejecutivo_PIBRISA_${slugNombreArchivoSeguro(ctx.periodo)}_${slugNombreArchivoSeguro(ctx.proySel === 'TODOS' ? 'Todos' : ctx.proySel)}.pdf`;
+            await renderizarPdfEnVisorModal(doc, `Informe Ejecutivo · ${ctx.periodo}`, fileName);
+        }
+
 
 
 

@@ -481,7 +481,6 @@
         const previewUrl = convertirUrlDrivePreview(safeUrl);
         document.getElementById('cliPdfTitle').textContent = `${rep.proyecto || 'Reporte'}${rep.ubicacion ? ' · ' + rep.ubicacion : ''}`;
         document.getElementById('cliPdfSub').textContent = `${formatearFechaCorta(rep.fechaIso, rep.fecha)} · Supervisor: ${rep.supervisor || '—'}`;
-        document.getElementById('cliPdfOpenExt').href = safeUrl;
         document.getElementById('cliPdfFrame').src = previewUrl;
         document.getElementById('cliPdfBackdrop').classList.add('open');
         document.getElementById('cliPdfModal').classList.add('open');

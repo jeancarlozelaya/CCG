@@ -4302,8 +4302,8 @@ window.SUPERVISION_FB = (function () {
         return _configSyncPromise;
     }
 
-    // ==================== POLÍTICA DE GPS OBLIGATORIO (ADMIN) ====================
-    const GPS_POLICY_CACHE_KEY = 'pibrisa_sup_gps_policy_v1';
+    // ==================== POLÍTICA DE GPS Y GEOCERCA OBLIGATORIA (ADMIN) ====================
+    const GPS_POLICY_CACHE_KEY = 'pibrisa_sup_gps_policy_v2';
     const GPS_POLICY_TTL_MS = 5 * 60 * 1000;
 
     function leerCachePoliticaGps() {
@@ -4311,7 +4311,15 @@ window.SUPERVISION_FB = (function () {
             const raw = localStorage.getItem(GPS_POLICY_CACHE_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed.gpsObligatorio === 'boolean') return parsed;
+            if (parsed && typeof parsed.gpsObligatorio === 'boolean') {
+                return {
+                    gpsObligatorio: parsed.gpsObligatorio === true,
+                    geocercaObligatoria: parsed.geocercaObligatoria === true,
+                    updatedBy: String(parsed.updatedBy || ''),
+                    updatedAtMs: Number(parsed.updatedAtMs || 0),
+                    cachedAt: Number(parsed.cachedAt || 0)
+                };
+            }
         } catch (e) {}
         return null;
     }
@@ -4320,6 +4328,7 @@ window.SUPERVISION_FB = (function () {
         try {
             localStorage.setItem(GPS_POLICY_CACHE_KEY, JSON.stringify({
                 gpsObligatorio: Boolean(policy && policy.gpsObligatorio),
+                geocercaObligatoria: Boolean(policy && policy.geocercaObligatoria),
                 updatedBy: String((policy && policy.updatedBy) || ''),
                 updatedAtMs: Number((policy && policy.updatedAtMs) || 0),
                 cachedAt: Date.now()
@@ -4335,30 +4344,31 @@ window.SUPERVISION_FB = (function () {
         try {
             const user = await waitForAuthReady();
             if (!user) {
-                return cached || { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+                return cached || { gpsObligatorio: false, geocercaObligatoria: false, updatedBy: '', updatedAtMs: 0 };
             }
             const ref = sdk.doc(db, 'sup_config', 'gps_policy');
             const snap = await sdk.getDoc(ref);
             if (!snap.exists()) {
-                const def = { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+                const def = { gpsObligatorio: false, geocercaObligatoria: false, updatedBy: '', updatedAtMs: 0 };
                 guardarCachePoliticaGps(def);
                 return def;
             }
             const d = snap.data() || {};
             const res = {
                 gpsObligatorio: d.gpsObligatorio === true,
+                geocercaObligatoria: d.geocercaObligatoria === true,
                 updatedBy: String(d.updatedBy || ''),
                 updatedAtMs: _parsearTimestampMs(d.updatedAt) || 0
             };
             guardarCachePoliticaGps(res);
             return res;
         } catch (err) {
-            console.warn('No se pudo leer política GPS (usando caché/predeterminado):', err);
-            return cached || { gpsObligatorio: false, updatedBy: '', updatedAtMs: 0 };
+            console.warn('No se pudo leer política GPS/Geocerca (usando caché/predeterminado):', err);
+            return cached || { gpsObligatorio: false, geocercaObligatoria: false, updatedBy: '', updatedAtMs: 0 };
         }
     }
 
-    async function guardarPoliticaGps(gpsObligatorio, updatedByNombre = '') {
+    async function guardarPoliticaGps(opcionesOBool, updatedByNombre = '') {
         await ensureInit();
         const user = auth && auth.currentUser ? auth.currentUser : await waitForAuthReady();
         if (!user) {
@@ -4367,16 +4377,28 @@ window.SUPERVISION_FB = (function () {
         const path = 'sup_config/gps_policy';
         const rawActor = String(updatedByNombre || user.displayName || user.email || 'Administrador').trim();
         const updatedBy = (rawActor.length >= 2 ? rawActor : 'Administrador').slice(0, 100);
-        const flag = Boolean(gpsObligatorio);
+
+        const prev = leerCachePoliticaGps() || { gpsObligatorio: false, geocercaObligatoria: false };
+        let gpsFlag = prev.gpsObligatorio;
+        let geoFlag = prev.geocercaObligatoria;
+        if (typeof opcionesOBool === 'object' && opcionesOBool !== null) {
+            if (typeof opcionesOBool.gpsObligatorio === 'boolean') gpsFlag = opcionesOBool.gpsObligatorio;
+            if (typeof opcionesOBool.geocercaObligatoria === 'boolean') geoFlag = opcionesOBool.geocercaObligatoria;
+        } else {
+            gpsFlag = Boolean(opcionesOBool);
+        }
+
         try {
             await sdk.setDoc(sdk.doc(db, 'sup_config', 'gps_policy'), {
-                gpsObligatorio: flag,
+                gpsObligatorio: gpsFlag,
+                geocercaObligatoria: geoFlag,
                 updatedBy: updatedBy,
                 updatedByUid: user.uid,
                 updatedAt: sdk.serverTimestamp()
             });
             const res = {
-                gpsObligatorio: flag,
+                gpsObligatorio: gpsFlag,
+                geocercaObligatoria: geoFlag,
                 updatedBy: updatedBy,
                 updatedAtMs: Date.now()
             };
@@ -4866,7 +4888,7 @@ window.SUPERVISION_FB = (function () {
         return null;
     }
 
-    const CLIENT_PORTAL_CACHE_TTL_MS = 5 * 60 * 1000;
+    const CLIENT_PORTAL_CACHE_TTL_MS = 30 * 60 * 1000;
 
     async function consultarDatosPortalCliente(clienteSesion, { forzarRed = false } = {}) {
         const user = await waitForAuthReady();

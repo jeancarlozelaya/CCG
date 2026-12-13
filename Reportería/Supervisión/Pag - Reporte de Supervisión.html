@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.4.9">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.4.9">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.0">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.5.0">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.4.9"></script>
-    <script src="js/supervision-firebase.js?v=3.4.9"></script>
-    <script src="js/supervision-auth.js?v=3.4.9"></script>
+    <script src="js/supervision-catalogos.js?v=3.5.0"></script>
+    <script src="js/supervision-firebase.js?v=3.5.0"></script>
+    <script src="js/supervision-auth.js?v=3.5.0"></script>
 </head>
 
 <body>
@@ -341,6 +341,22 @@
                             </label>
                         </div>
 
+                        <div class="cuenta-gps-row" style="margin-top:10px;">
+                            <div class="cuenta-gps-text">
+                                <div class="cuenta-gps-title">
+                                    <i class="fas fa-location-crosshairs" style="color:var(--sup-brand);"></i>
+                                    <span>Geocerca obligatoria en reportes</span>
+                                </div>
+                                <div class="cuenta-gps-state" id="pbAdminGeoState">Consultando...</div>
+                                <div class="cuenta-gps-desc" id="pbAdminGeoDesc">Cargando configuración actual...</div>
+                            </div>
+                            <label class="cuenta-switch" aria-label="Activar o desactivar geocerca obligatoria">
+                                <input type="checkbox" id="pbAdminGeoToggle" disabled>
+                                <span class="cuenta-switch-track"></span>
+                                <span class="cuenta-switch-knob"></span>
+                            </label>
+                        </div>
+
                         <div class="cuenta-actions-list" style="margin-top:10px;">
                             <button type="button" class="cuenta-row-btn" onclick="accionGestionSupervisores()">
                                 <span class="cuenta-row-icon"><i class="fas fa-users-cog"></i></span>
@@ -359,15 +375,6 @@
                                 </span>
                                 <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                             </button>
-
-                            <a class="cuenta-row-btn" href="Portal de Clientes.html" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
-                                <span class="cuenta-row-icon"><i class="fas fa-arrow-up-right-from-square"></i></span>
-                                <span class="cuenta-row-copy">
-                                    <div class="cuenta-row-title">Abrir Portal de Clientes</div>
-                                    <div class="cuenta-row-sub">Vista ejecutiva de solo lectura para clientes</div>
-                                </span>
-                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
-                            </a>
                         </div>
                     </div>
                 </div>
@@ -426,7 +433,7 @@
                             </div>
 
                             <div class="cuenta-quota-note" id="pbQuotaNote">
-                                Suma el uso reportado hoy por todos los dispositivos del módulo de Supervisión sin sumar al refrescar. Para el total oficial facturable del proyecto completo abre la consola de Firebase.
+                                Resumen del consumo diario acumulado por el equipo en el módulo de Supervisión. Para ver las métricas oficiales completas del proyecto, abre la consola de Firebase.
                             </div>
 
                             <a id="pbQuotaConsoleLink" class="cuenta-quota-console-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;">
@@ -688,6 +695,27 @@
         }
     }
 
+    function pintarEstadoGeoModal(activo, cargando = false, extra = '') {
+        const chk = document.getElementById('pbAdminGeoToggle');
+        const stateEl = document.getElementById('pbAdminGeoState');
+        const descEl = document.getElementById('pbAdminGeoDesc');
+        if (chk) {
+            chk.checked = Boolean(activo);
+            chk.disabled = Boolean(cargando);
+        }
+        if (stateEl) {
+            stateEl.classList.toggle('is-on', Boolean(activo) && !cargando);
+            if (cargando) stateEl.textContent = 'Guardando cambios...';
+            else stateEl.textContent = activo ? 'Activada · Exige estar dentro del radio' : 'Desactivada · Solo registro y distancia';
+        }
+        if (descEl) {
+            const base = activo
+                ? 'Exige que el supervisor esté dentro de la geocerca del sitio al iniciar y al enviar el reporte.'
+                : 'No bloquea el reporte, pero registra la ubicación de inicio/envío y la distancia a la geocerca.';
+            descEl.textContent = extra ? `${base} (${extra})` : base;
+        }
+    }
+
     let _cuentaTabActual = 'cuenta';
     let _gpsModalCargado = false;
 
@@ -701,16 +729,20 @@
             : null;
         if (cachedPol) {
             pintarEstadoGpsModal(Boolean(cachedPol.gpsObligatorio), false);
+            pintarEstadoGeoModal(Boolean(cachedPol.geocercaObligatoria), false);
         } else {
             pintarEstadoGpsModal(false, true);
+            pintarEstadoGeoModal(false, true);
         }
         if (_gpsModalCargado && cachedPol) return;
         _gpsModalCargado = true;
         window.SUPERVISION_FB.obtenerPoliticaGps(false).then((pol) => {
             const info = pol && pol.updatedBy ? `Último cambio: ${pol.updatedBy}` : '';
             pintarEstadoGpsModal(Boolean(pol && pol.gpsObligatorio), false, info);
+            pintarEstadoGeoModal(Boolean(pol && pol.geocercaObligatoria), false, info);
         }).catch(() => {
             pintarEstadoGpsModal(Boolean(cachedPol && cachedPol.gpsObligatorio), false);
+            pintarEstadoGeoModal(Boolean(cachedPol && cachedPol.geocercaObligatoria), false);
         });
     }
 
@@ -875,14 +907,37 @@
         const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
         if (!sesion || sesion.role !== 'admin') return;
         const nuevoValor = this.checked;
+        const geoActual = Boolean(document.getElementById('pbAdminGeoToggle')?.checked);
         pintarEstadoGpsModal(nuevoValor, true);
         try {
             const actor = sesion.displayName || sesion.supervisor || sesion.email || 'Administrador';
-            const resPol = await window.SUPERVISION_FB.guardarPoliticaGps(nuevoValor, actor);
+            const resPol = await window.SUPERVISION_FB.guardarPoliticaGps({
+                gpsObligatorio: nuevoValor,
+                geocercaObligatoria: geoActual
+            }, actor);
             pintarEstadoGpsModal(resPol.gpsObligatorio, false, `Actualizado por ${resPol.updatedBy}`);
         } catch (err) {
             console.error('Error actualizando política GPS:', err);
             pintarEstadoGpsModal(!nuevoValor, false, 'No se pudo guardar');
+        }
+    });
+
+    document.getElementById('pbAdminGeoToggle')?.addEventListener('change', async function () {
+        const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
+        if (!sesion || sesion.role !== 'admin') return;
+        const nuevoValor = this.checked;
+        const gpsActual = Boolean(document.getElementById('pbAdminGpsToggle')?.checked);
+        pintarEstadoGeoModal(nuevoValor, true);
+        try {
+            const actor = sesion.displayName || sesion.supervisor || sesion.email || 'Administrador';
+            const resPol = await window.SUPERVISION_FB.guardarPoliticaGps({
+                gpsObligatorio: gpsActual,
+                geocercaObligatoria: nuevoValor
+            }, actor);
+            pintarEstadoGeoModal(resPol.geocercaObligatoria, false, `Actualizado por ${resPol.updatedBy}`);
+        } catch (err) {
+            console.error('Error actualizando política de geocerca:', err);
+            pintarEstadoGeoModal(!nuevoValor, false, 'No se pudo guardar');
         }
     });
 

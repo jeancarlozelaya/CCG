@@ -41,11 +41,14 @@ let horaInicioSupervision = '';
 let gpsInicioSesion = null;
 let gpsFinSesion = null;
 let gpsObligatorioPolitica = false;
+let geocercaObligatoriaPolitica = false;
 let gpsWatchId = null;
 let gpsUltimaPosicionValida = null;
 let gpsUltimaLecturaMs = 0;
 let gpsEstadoVivo = 'unknown'; // 'ok' | 'off' | 'denied' | 'unknown'
 let gpsPermisoMonitorIniciado = false;
+let enviandoSupervision = false;
+let renderPendientesSeq = 0;
 
 function formatearHoraHHMMSS(fecha = new Date()) {
     return `${String(fecha.getHours()).padStart(2, '0')}:${String(fecha.getMinutes()).padStart(2, '0')}:${String(fecha.getSeconds()).padStart(2, '0')}`;
@@ -98,7 +101,7 @@ function detenerMonitorGpsSilencioso() {
 }
 
 function iniciarMonitorGpsSilencioso(forzarPorGeocerca = false) {
-    const necesitaGps = gpsObligatorioPolitica || forzarPorGeocerca || Boolean(obtenerGeocercaDestinoActual());
+    const necesitaGps = gpsObligatorioPolitica || geocercaObligatoriaPolitica || forzarPorGeocerca || Boolean(obtenerGeocercaDestinoActual());
     if (!necesitaGps) {
         detenerMonitorGpsSilencioso();
         return;
@@ -153,15 +156,22 @@ async function sincronizarPoliticaGpsSilenciosa(forzarRed = false) {
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
             const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
             gpsObligatorioPolitica = Boolean(pol && pol.gpsObligatorio === true);
-            if (gpsObligatorioPolitica || obtenerGeocercaDestinoActual()) {
+            geocercaObligatoriaPolitica = Boolean(pol && pol.geocercaObligatoria === true);
+            if (gpsObligatorioPolitica || geocercaObligatoriaPolitica || obtenerGeocercaDestinoActual()) {
                 iniciarMonitorGpsSilencioso();
             } else {
                 detenerMonitorGpsSilencioso();
             }
-            return gpsObligatorioPolitica;
+            return {
+                gpsObligatorio: gpsObligatorioPolitica,
+                geocercaObligatoria: geocercaObligatoriaPolitica
+            };
         }
     } catch (e) {}
-    return gpsObligatorioPolitica;
+    return {
+        gpsObligatorio: gpsObligatorioPolitica,
+        geocercaObligatoria: geocercaObligatoriaPolitica
+    };
 }
 
 function solicitarPosicionGeolocation(options) {
@@ -204,15 +214,99 @@ async function obtenerPosicionGpsActual(forzarFresca = true) {
     }
 }
 
+async function obtenerPosicionGpsSilenciosaRapida(forzarFresca = false, timeoutMs = 4500) {
+    if (!forzarFresca && gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 30000) {
+        return gpsUltimaPosicionValida;
+    }
+    if (gpsEstadoVivo === 'denied' || !navigator.geolocation) {
+        return gpsUltimaPosicionValida || null;
+    }
+    try {
+        const pos = await solicitarPosicionGeolocation({
+            enableHighAccuracy: true,
+            timeout: timeoutMs,
+            maximumAge: forzarFresca ? 0 : 15000
+        });
+        if (pos) {
+            gpsUltimaPosicionValida = pos;
+            gpsUltimaLecturaMs = Date.now();
+            gpsEstadoVivo = 'ok';
+            return pos;
+        }
+    } catch (e) {
+        if (e && e.code === 1) gpsEstadoVivo = 'denied';
+    }
+    if (gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 120000) {
+        return gpsUltimaPosicionValida;
+    }
+    return null;
+}
+
+async function mostrarAlertaFueraGeocerca(momento, geocercaActiva, evalGeoActual, evalGeoInicio = null) {
+    hideLoadingOverlay();
+    const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m} m`);
+    const distActualTxt = evalGeoActual ? fmtDist(evalGeoActual.distanciaM) : 'Sin lectura GPS';
+    const distInicioTxt = evalGeoInicio
+        ? `${evalGeoInicio.dentro ? 'Dentro' : 'Fuera'} (${fmtDist(evalGeoInicio.distanciaM)})`
+        : 'No registrada';
+    const etiquetaZona = [geocercaActiva.proyecto, geocercaActiva.ubicacion, geocercaActiva.subUbicacion].filter(Boolean).join(' · ');
+    const esInicio = momento === 'inicio';
+
+    await Swal.fire({
+        icon: 'error',
+        title: esInicio ? 'Fuera de la geocerca para iniciar' : 'Fuera de la geocerca para enviar',
+        html: `<div style="font-size:0.92rem; text-align:left; line-height:1.55;">
+            <p class="mb-2">${esInicio
+                ? 'La política de <strong>geocerca obligatoria</strong> exige iniciar la supervisión <strong>dentro del radio permitido</strong> del sitio.'
+                : 'La política de <strong>geocerca obligatoria</strong> exige enviar la supervisión <strong>dentro del radio permitido</strong> del sitio.'}</p>
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; font-size:0.84rem;">
+                <div><strong>Zona:</strong> ${escapeHtmlSafe(etiquetaZona || geocercaActiva.nombre || 'Sitio asignado')}</div>
+                <div><strong>Radio permitido:</strong> ${geocercaActiva.radioM} m</div>
+                ${!esInicio ? `<div><strong>Punto de inicio:</strong> ${distInicioTxt}</div>` : ''}
+                <div style="color:#b91c1c;"><strong>${esInicio ? 'Tu distancia actual' : 'Ubicación actual (envío)'}:</strong> ${distActualTxt}</div>
+            </div>
+            <p class="small text-muted mt-2 mb-0">${esInicio
+                ? 'Acércate al sitio asignado y vuelve a presionar <strong>Siguiente</strong>.'
+                : 'Acércate al sitio asignado y vuelve a presionar <strong>Enviar supervisión</strong>. Tu progreso permanece guardado.'}</p>
+        </div>`,
+        confirmButtonText: 'Entendido',
+        confirmButtonColor: '#2563eb'
+    });
+}
+
 async function asegurarGpsObligatorio(momento = 'inicio', dataOpt = null) {
-    const requeridoPolitica = await sincronizarPoliticaGpsSilenciosa(false);
+    const pol = await sincronizarPoliticaGpsSilenciosa(false);
     const geocercaDestino = obtenerGeocercaDestinoActual(dataOpt);
-    const requerido = requeridoPolitica || Boolean(geocercaDestino);
-    if (!requerido) return null;
+    const gpsBloqueante = Boolean(pol && pol.gpsObligatorio);
+    const geoBloqueante = Boolean(pol && pol.geocercaObligatoria && geocercaDestino);
+    const exigirBloqueo = gpsBloqueante || geoBloqueante;
 
-    iniciarMonitorGpsSilencioso(Boolean(geocercaDestino));
+    if (geocercaDestino || exigirBloqueo) {
+        iniciarMonitorGpsSilencioso(Boolean(geocercaDestino));
+    }
 
-    // En el momento de envío (clic en Enviar supervisión), siempre intentar lectura fresca del GPS
+    // Cuando ni GPS obligatorio ni Geocerca obligatoria están activos:
+    // NUNCA bloquear; pero si hay geocerca configurada (o GPS disponible en inicio/envío),
+    // intentar captura rápida silenciosa para registrar punto de inicio, punto final y distancia a la geocerca.
+    if (!exigirBloqueo) {
+        if (momento === 'inicio' || momento === 'envio') {
+            const debeRegistrarPasivo = Boolean(geocercaDestino);
+            if (!debeRegistrarPasivo) return null;
+            const posPasiva = await obtenerPosicionGpsSilenciosaRapida(momento === 'envio', momento === 'envio' ? 4000 : 3000);
+            if (posPasiva) {
+                if (momento === 'inicio' && !gpsInicioSesion) gpsInicioSesion = posPasiva;
+                if (momento === 'envio') {
+                    if (!gpsInicioSesion) gpsInicioSesion = posPasiva;
+                    gpsFinSesion = posPasiva;
+                }
+            }
+            return posPasiva;
+        }
+        return null;
+    }
+
+    // En modo estricto (GPS obligatorio o Geocerca obligatoria activa):
+    // En el momento de envío (clic en Enviar supervisión), intentar lectura fresca del GPS
     // para congelar el punto exacto donde se finalizó (antes de guardar/encolar offline).
     if (momento === 'envio') {
         try {
@@ -232,8 +326,14 @@ async function asegurarGpsObligatorio(momento = 'inicio', dataOpt = null) {
             }
             // Continuar al flujo interactivo para pedir encender ubicación
         }
+    } else if (momento === 'inicio' && geoBloqueante) {
+        // Al iniciar con geocerca obligatoria, preferir una lectura reciente (<15s) o fresca
+        if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 15000) {
+            if (!gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
+            return gpsUltimaPosicionValida;
+        }
     } else {
-        // En inicio/avance, si el monitor silencioso ya tiene una lectura reciente, avanzar al instante
+        // En inicio/avance sin geocerca bloqueante, si el monitor silencioso ya tiene una lectura reciente, avanzar al instante
         const maxEdadMs = 25000;
         if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= maxEdadMs) {
             if (momento === 'inicio' && !gpsInicioSesion) gpsInicioSesion = gpsUltimaPosicionValida;
@@ -241,7 +341,7 @@ async function asegurarGpsObligatorio(momento = 'inicio', dataOpt = null) {
         }
     }
 
-    // Verificación silenciosa en segundo plano (sin pantallas ni avisos de "verificando")
+    // Verificación interactiva cuando se requiere GPS obligatorio o geocerca obligatoria
     while (true) {
         try {
             const pos = await obtenerPosicionGpsActual(true);
@@ -256,6 +356,7 @@ async function asegurarGpsObligatorio(momento = 'inicio', dataOpt = null) {
             gpsEstadoVivo = (err && err.code === 1) ? 'denied' : 'off';
             gpsUltimaLecturaMs = 0;
             detenerMonitorGpsSilencioso();
+            hideLoadingOverlay();
 
             let detalle = 'Enciende la ubicación en tu dispositivo e inténtalo nuevamente.';
             if (err && err.code === 1) {
@@ -2179,18 +2280,32 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (tieneFiltroUbicacion) { Swal.fire('Sin páginas disponibles', `No hay páginas de calificación disponibles para la ubicación "${ubicacion}" del proyecto "${proyecto}".`, 'warning'); return; }
         }
         const $btnPag1 = $(this);
-        $btnPag1.prop('disabled', true);
+        const origHtmlPag1 = $btnPag1.html();
+        $btnPag1.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i> Verificando...');
         let posIni = null;
         try {
             posIni = await asegurarGpsObligatorio('inicio');
         } finally {
-            $btnPag1.prop('disabled', false);
+            $btnPag1.prop('disabled', false).html(origHtmlPag1);
         }
         if (posIni === false) return;
         if (posIni && typeof posIni === 'object') {
             if (!gpsInicioSesion) gpsInicioSesion = posIni;
             gpsFinSesion = posIni;
         }
+
+        // Si la política global de geocerca obligatoria está activada, exigir iniciar dentro del radio
+        const geocercaInicio = obtenerGeocercaDestinoActual();
+        if (geocercaInicio && geocercaObligatoriaPolitica && window.SUPERVISION_CATALOGOS && typeof window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca === 'function') {
+            const evalIni = (posIni && Number.isFinite(Number(posIni.lat)) && Number.isFinite(Number(posIni.lng)))
+                ? window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca(posIni.lat, posIni.lng, geocercaInicio)
+                : null;
+            if (!evalIni || !evalIni.dentro) {
+                await mostrarAlertaFueraGeocerca('inicio', geocercaInicio, evalIni, null);
+                return;
+            }
+        }
+
         registrarInicioSupervisionSiFalta();
         if (huboCambios || !window.paginasYaGeneradas) {
             const $btn = $(this);
@@ -2252,18 +2367,15 @@ document.addEventListener('DOMContentLoaded', async function() {
     const intentarCapturarGpsInicioDestino = () => {
         const hayProy = Boolean(String($selectProyecto.val() || '').trim());
         const geoActiva = obtenerGeocercaDestinoActual();
-        if (!hayProy || (!gpsObligatorioPolitica && !geoActiva)) return;
+        if (!hayProy || (!gpsObligatorioPolitica && !geocercaObligatoriaPolitica && !geoActiva)) return;
         iniciarMonitorGpsSilencioso(Boolean(geoActiva));
         if (gpsInicioSesion) return;
         if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 30000) {
             gpsInicioSesion = gpsUltimaPosicionValida;
         } else {
-            obtenerPosicionGpsActual(true).then((pos) => {
+            obtenerPosicionGpsSilenciosaRapida(false, 4500).then((pos) => {
                 if (pos && !gpsInicioSesion) {
                     gpsInicioSesion = pos;
-                    gpsUltimaPosicionValida = pos;
-                    gpsUltimaLecturaMs = Date.now();
-                    gpsEstadoVivo = 'ok';
                 }
             }).catch(() => {});
         }
@@ -2336,7 +2448,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     });
     $('#btn-aceptar-foto').on('click', aceptarFotoCapturada);
 
-    $(document).on('click', '#btn-enviar-supervision', async function(e) { e.preventDefault(); await generatePDF(); });
+    $(document).on('click', '#btn-enviar-supervision', async function(e) {
+        e.preventDefault();
+        if (enviandoSupervision) return;
+        await generatePDF();
+    });
 
     $form.on('change input', '.auto-save', () => saveSession());
     $form.on('change', '.btn-check', () => saveSession());
@@ -2375,7 +2491,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         }).then(async (result) => {
             if (result.isConfirmed) {
                 await borrarPendiente(id);
-                if ($('#modalSync').hasClass('show')) renderizarModalPendientes();
+                if ($('#modalSync').hasClass('show')) await renderizarModalPendientes();
                 Swal.fire('Eliminado', 'El registro ha sido eliminado.', 'success');
             }
         });
@@ -3192,79 +3308,75 @@ async function generatePDFContent(doc, data, yPosRef) {
 }
 
 async function generatePDF() {
+    if (enviandoSupervision) return;
+    enviandoSupervision = true;
+    const $btnEnviar = $('#btn-enviar-supervision');
+    const originalBtnHtml = $btnEnviar.length ? $btnEnviar.html() : '<i class="fas fa-paper-plane me-2"></i> Enviar Supervisión';
+    if ($btnEnviar.length) {
+        $btnEnviar.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i> Procesando...');
+    }
+
     Swal.close();
-    let data;
-    try { data = await getDataFromStoreSession(SESSION_KEY_DB); } catch (e) { data = null; }
-    if (!data) { hideLoadingOverlay(); Swal.fire('Error', 'No se encontraron datos de sesión.', 'error'); return; }
+    showLoadingOverlay("Preparando envío...", "Verificando datos y ubicación...");
 
-    // Si el GPS obligatorio o una geocerca en sitio está activa, capturar el punto exacto de envío
-    const gpsFinalCapturado = await asegurarGpsObligatorio('envio', data);
-    if (gpsFinalCapturado === false) {
-        return;
-    }
-    if (gpsFinalCapturado && typeof gpsFinalCapturado === 'object') {
-        gpsFinSesion = gpsFinalCapturado;
-        if (!gpsInicioSesion) gpsInicioSesion = gpsFinalCapturado;
-    }
-
-    // Validar geocerca en sitio (inicio y punto final de envío) antes de generar PDF y congelar resultado offline
-    const geocercaActiva = obtenerGeocercaDestinoActual(data);
-    const gpsIniEvalObj = gpsInicioSesion || data.gpsInicioSesion || null;
-    const gpsFinEvalObj = gpsFinSesion || data.gpsFinSesion || null;
-    let evalGeoInicio = null;
-    let evalGeoFin = null;
-    if (geocercaActiva && window.SUPERVISION_CATALOGOS && typeof window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca === 'function') {
-        if (gpsIniEvalObj && Number.isFinite(Number(gpsIniEvalObj.lat)) && Number.isFinite(Number(gpsIniEvalObj.lng))) {
-            evalGeoInicio = window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca(gpsIniEvalObj.lat, gpsIniEvalObj.lng, geocercaActiva);
-        }
-        if (gpsFinEvalObj && Number.isFinite(Number(gpsFinEvalObj.lat)) && Number.isFinite(Number(gpsFinEvalObj.lng))) {
-            evalGeoFin = window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca(gpsFinEvalObj.lat, gpsFinEvalObj.lng, geocercaActiva);
-        }
-
-        const fueraAlEnviar = !evalGeoFin || !evalGeoFin.dentro;
-        if (geocercaActiva.bloquearFuera && fueraAlEnviar) {
+    try {
+        try { await saveSession(); } catch (e) {}
+        let data;
+        try { data = await getDataFromStoreSession(SESSION_KEY_DB); } catch (e) { data = null; }
+        if (!data) {
             hideLoadingOverlay();
-            const fmtDist = (m) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${m} m`);
-            const distEnvioTxt = evalGeoFin ? fmtDist(evalGeoFin.distanciaM) : 'Sin lectura GPS';
-            const distInicioTxt = evalGeoInicio
-                ? `${evalGeoInicio.dentro ? 'Dentro' : 'Fuera'} (${fmtDist(evalGeoInicio.distanciaM)})`
-                : 'No registrada';
-            const etiquetaZona = [geocercaActiva.proyecto, geocercaActiva.ubicacion, geocercaActiva.subUbicacion].filter(Boolean).join(' · ');
-            await Swal.fire({
-                icon: 'error',
-                title: 'Fuera de la geocerca del sitio',
-                html: `<div style="font-size:0.92rem; text-align:left; line-height:1.55;">
-                    <p class="mb-2">Este destino requiere que el envío se realice <strong>dentro del radio permitido</strong>.</p>
-                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; font-size:0.84rem;">
-                        <div><strong>Zona:</strong> ${escapeHtmlSafe(etiquetaZona || geocercaActiva.nombre || 'Sitio asignado')}</div>
-                        <div><strong>Radio permitido:</strong> ${geocercaActiva.radioM} m</div>
-                        <div><strong>Punto de inicio:</strong> ${distInicioTxt}</div>
-                        <div style="color:#b91c1c;"><strong>Ubicación actual (envío):</strong> ${distEnvioTxt}</div>
-                    </div>
-                    <p class="small text-muted mt-2 mb-0">Acércate al sitio asignado y vuelve a presionar <strong>Enviar supervisión</strong>. Tu progreso permanece guardado.</p>
-                </div>`,
-                confirmButtonText: 'Entendido',
-                confirmButtonColor: '#2563eb'
-            });
+            Swal.fire('Error', 'No se encontraron datos de sesión.', 'error');
             return;
         }
-    }
 
-    showLoadingOverlay("Procesando...", "Generando documento PDF...");
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF('p', 'pt', 'letter');
-    let fechaFormateada = 'dd-mm-aaaa';
-    if (data.fecha) { const parts = data.fecha.split('-'); if (parts.length === 3) fechaFormateada = `${parts[2]}-${parts[1]}-${parts[0]}`; }
-    const proyecto = data.proyecto || 'Proyecto';
-    const ubicacion = data.ubicacion || '';
-    const subUbicacion = data.subUbicacion || '';
-    let nombreArchivoBase = `${fechaFormateada} - Reporte de Supervisión - ${proyecto}`;
-    if (ubicacion) nombreArchivoBase += ` - ${ubicacion}`;
-    if (subUbicacion) nombreArchivoBase += ` - ${subUbicacion}`;
-    const nombreArchivoFinal = `${nombreArchivoBase}.pdf`;
-    const margin = 40;
-    let yPosRef = { y: margin };
-    try {
+        // Capturar el punto exacto de envío (bloqueante si GPS obligatorio o Geocerca obligatoria están activos;
+        // silencioso y no bloqueante si está desactivado pero hay geocerca para registrar distancia).
+        const gpsFinalCapturado = await asegurarGpsObligatorio('envio', data);
+        if (gpsFinalCapturado === false) {
+            return;
+        }
+        if (gpsFinalCapturado && typeof gpsFinalCapturado === 'object') {
+            gpsFinSesion = gpsFinalCapturado;
+            if (!gpsInicioSesion) gpsInicioSesion = gpsFinalCapturado;
+        }
+
+        // Evaluar geocerca en sitio (inicio y punto final de envío) — siempre calcula distancia si hay geocerca,
+        // y bloquea únicamente si la política global "Geocerca obligatoria" está activada.
+        const geocercaActiva = obtenerGeocercaDestinoActual(data);
+        const gpsIniEvalObj = gpsInicioSesion || data.gpsInicioSesion || null;
+        const gpsFinEvalObj = gpsFinSesion || data.gpsFinSesion || null;
+        let evalGeoInicio = null;
+        let evalGeoFin = null;
+        if (geocercaActiva && window.SUPERVISION_CATALOGOS && typeof window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca === 'function') {
+            if (gpsIniEvalObj && Number.isFinite(Number(gpsIniEvalObj.lat)) && Number.isFinite(Number(gpsIniEvalObj.lng))) {
+                evalGeoInicio = window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca(gpsIniEvalObj.lat, gpsIniEvalObj.lng, geocercaActiva);
+            }
+            if (gpsFinEvalObj && Number.isFinite(Number(gpsFinEvalObj.lat)) && Number.isFinite(Number(gpsFinEvalObj.lng))) {
+                evalGeoFin = window.SUPERVISION_CATALOGOS.evaluarPuntoEnGeocerca(gpsFinEvalObj.lat, gpsFinEvalObj.lng, geocercaActiva);
+            }
+
+            const fueraAlEnviar = !evalGeoFin || !evalGeoFin.dentro;
+            if (geocercaObligatoriaPolitica && fueraAlEnviar) {
+                await mostrarAlertaFueraGeocerca('envio', geocercaActiva, evalGeoFin, evalGeoInicio);
+                return;
+            }
+        }
+
+        showLoadingOverlay("Procesando...", "Generando documento PDF...");
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF('p', 'pt', 'letter');
+        let fechaFormateada = 'dd-mm-aaaa';
+        if (data.fecha) { const parts = data.fecha.split('-'); if (parts.length === 3) fechaFormateada = `${parts[2]}-${parts[1]}-${parts[0]}`; }
+        const proyecto = data.proyecto || 'Proyecto';
+        const ubicacion = data.ubicacion || '';
+        const subUbicacion = data.subUbicacion || '';
+        let nombreArchivoBase = `${fechaFormateada} - Reporte de Supervisión - ${proyecto}`;
+        if (ubicacion) nombreArchivoBase += ` - ${ubicacion}`;
+        if (subUbicacion) nombreArchivoBase += ` - ${subUbicacion}`;
+        const nombreArchivoFinal = `${nombreArchivoBase}.pdf`;
+        const margin = 40;
+        let yPosRef = { y: margin };
+
         const resumenCalidad = calcularResumenCalidadEnVivo(data);
         let hallazgosConfirmados = [];
 
@@ -3301,7 +3413,8 @@ async function generatePDF() {
 
         const reporteIdActual = obtenerOCrearReporteIdSesion();
         const todos = await obtenerPendientes();
-        const existentePendiente = todos.find(r => r.reporteId === reporteIdActual && r.estado === 'pendiente');
+        const existentesPendientes = todos.filter(r => r.reporteId === reporteIdActual && r.estado === 'pendiente');
+        const existentePendiente = existentesPendientes[0] || null;
         const existenteSincronizado = todos.find(r => r.reporteId === reporteIdActual && r.estado === 'sincronizado');
 
         if (existenteSincronizado) {
@@ -3349,7 +3462,7 @@ async function generatePDF() {
             gpsInicioLat: gpsIniFinal ? gpsIniFinal.lat : null,
             gpsInicioLng: gpsIniFinal ? gpsIniFinal.lng : null,
             gpsInicioPrecisionM: gpsIniFinal ? gpsIniFinal.precisionM : null,
-            gpsObligatorioActivo: Boolean(gpsObligatorioPolitica || geocercaActiva),
+            gpsObligatorioActivo: Boolean(gpsObligatorioPolitica || (geocercaObligatoriaPolitica && geocercaActiva)),
             geocercaInicioOk: evalGeoInicio ? Boolean(evalGeoInicio.dentro) : null,
             geocercaInicioDistM: evalGeoInicio ? Number(evalGeoInicio.distanciaM) : null,
             geocercaFinOk: evalGeoFin ? Boolean(evalGeoFin.dentro) : null,
@@ -3372,6 +3485,12 @@ async function generatePDF() {
             reporteParaGuardar.creadoEn = existentePendiente.creadoEn;
             reporteParaGuardar.estado = 'pendiente';
             await actualizarReportePendiente(reporteParaGuardar);
+            // Limpiar cualquier duplicado previo con el mismo reporteId si existiera
+            if (existentesPendientes.length > 1) {
+                for (let k = 1; k < existentesPendientes.length; k++) {
+                    try { await borrarPendiente(existentesPendientes[k].id); } catch (e) {}
+                }
+            }
         } else {
             await guardarReportePendiente(reporteParaGuardar);
         }
@@ -3387,7 +3506,7 @@ async function generatePDF() {
             const partes = [];
             if (evalGeoInicio) partes.push(`Inicio: ${fmtD(evalGeoInicio.distanciaM)}`);
             if (evalGeoFin) partes.push(`Envío: ${fmtD(evalGeoFin.distanciaM)}`);
-            geoBadgeHtml = `<div class="small mb-2 fw-semibold" style="color:${ambosOk ? '#15803d' : '#b45309'};"><i class="fas ${ambosOk ? 'fa-check-circle' : 'fa-exclamation-circle'} me-1"></i>Geocerca (${geocercaActiva.radioM} m): ${ambosOk ? 'Verificada en sitio' : 'Registrada con alerta fuera de radio'} · ${partes.join(' · ')}</div>`;
+            geoBadgeHtml = `<div class="small mb-2 fw-semibold" style="color:${ambosOk ? '#15803d' : '#b45309'};"><i class="fas ${ambosOk ? 'fa-check-circle' : 'fa-exclamation-circle'} me-1"></i>Geocerca (${geocercaActiva.radioM} m): ${ambosOk ? 'Verificada en sitio' : 'Registrada con referencia de distancia'} · ${partes.join(' · ')}</div>`;
         }
         const hallazgosInfoHtml = hallazgosConfirmados.length > 0
             ? `<div class="small mb-2 text-danger fw-semibold"><i class="fas fa-exclamation-triangle me-1"></i>${hallazgosConfirmados.length} hallazgo(s) listos para seguimiento automático al sincronizar.</div>`
@@ -3420,7 +3539,13 @@ async function generatePDF() {
     } catch (error) {
         hideLoadingOverlay();
         console.error("Error al guardar PDF:", error);
-        Swal.fire('Error', 'No se pudo guardar el reporte localmente: ' + error.message, 'error');
+        Swal.fire('Error', 'No se pudo guardar el reporte localmente: ' + (error?.message || error), 'error');
+    } finally {
+        enviandoSupervision = false;
+        hideLoadingOverlay();
+        if ($btnEnviar.length) {
+            $btnEnviar.prop('disabled', false).html(originalBtnHtml);
+        }
     }
 }
 
@@ -3470,9 +3595,10 @@ function guardarReportePendiente(datosReporte) {
         const tx = db.transaction([STORE_PENDING], 'readwrite');
         datosReporte.creadoEn = new Date().getTime();
         datosReporte.estado = 'pendiente';
-        const request = tx.objectStore(STORE_PENDING).add(datosReporte);
-        request.onsuccess = () => { actualizarContadorPendientes(); resolve(); };
-        request.onerror = (e) => reject(e.target.error);
+        tx.objectStore(STORE_PENDING).add(datosReporte);
+        tx.oncomplete = () => { actualizarContadorPendientes(); resolve(); };
+        tx.onerror = (e) => reject(e.target.error);
+        tx.onabort = (e) => reject(e.target.error);
     });
 }
 
@@ -3480,9 +3606,10 @@ function actualizarReportePendiente(datosReporte) {
     return new Promise((resolve, reject) => {
         if (!db) return reject('DB no inicializada');
         const tx = db.transaction([STORE_PENDING], 'readwrite');
-        const request = tx.objectStore(STORE_PENDING).put(datosReporte);
-        request.onsuccess = () => { actualizarContadorPendientes(); resolve(); };
-        request.onerror = (e) => reject(e.target.error);
+        tx.objectStore(STORE_PENDING).put(datosReporte);
+        tx.oncomplete = () => { actualizarContadorPendientes(); resolve(); };
+        tx.onerror = (e) => reject(e.target.error);
+        tx.onabort = (e) => reject(e.target.error);
     });
 }
 
@@ -3501,13 +3628,11 @@ function marcarComoSincronizado(id, extra = null) {
                     if (extra.pdfUrl) data.pdfUrl = extra.pdfUrl;
                 }
                 store.put(data);
-                actualizarContadorPendientes();
-                resolve();
-            } else {
-                resolve();
             }
         };
-        getRequest.onerror = (e) => reject(e);
+        tx.oncomplete = () => { actualizarContadorPendientes(); resolve(); };
+        tx.onerror = (e) => reject(e);
+        tx.onabort = (e) => reject(e);
     });
 }
 
@@ -3516,17 +3641,19 @@ function obtenerPendientes() {
         if (!db) return resolve([]);
         const tx = db.transaction([STORE_PENDING], 'readonly');
         const request = tx.objectStore(STORE_PENDING).getAll();
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject([]);
     });
 }
 
 function borrarPendiente(id) {
     return new Promise((resolve, reject) => {
+        if (!db) return resolve();
         const tx = db.transaction([STORE_PENDING], 'readwrite');
-        const request = tx.objectStore(STORE_PENDING).delete(id);
-        request.onsuccess = () => { actualizarContadorPendientes(); resolve(); };
-        request.onerror = (e) => reject(e);
+        tx.objectStore(STORE_PENDING).delete(id);
+        tx.oncomplete = () => { actualizarContadorPendientes(); resolve(); };
+        tx.onerror = (e) => reject(e);
+        tx.onabort = (e) => reject(e);
     });
 }
 
@@ -3540,7 +3667,9 @@ async function actualizarContadorPendientes() {
 }
 
 async function renderizarModalPendientes() {
+    const mySeq = ++renderPendientesSeq;
     const todosLosRegistros = await obtenerPendientes();
+    if (mySeq !== renderPendientesSeq) return;
     const pendientes = todosLosRegistros.filter(r => r.estado === 'pendiente').sort((a, b) => b.creadoEn - a.creadoEn);
     const sincronizados = todosLosRegistros.filter(r => r.estado === 'sincronizado').sort((a, b) => b.sincronizadoEn - a.sincronizadoEn);
     const $listaPendientes = $('#lista-pendientes');
@@ -3802,7 +3931,7 @@ async function eliminarRegistrosSeleccionados(claseCheckbox) {
     }).then(async (result) => {
         if (result.isConfirmed) {
             for (const id of ids) await borrarPendiente(id);
-            renderizarModalPendientes();
+            await renderizarModalPendientes();
             Swal.fire('Eliminados', 'Los registros han sido borrados.', 'success');
         }
     });

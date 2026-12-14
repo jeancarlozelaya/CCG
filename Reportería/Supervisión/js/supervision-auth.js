@@ -5,8 +5,10 @@
 
 window.SUPERVISION_AUTH = (function () {
     const STORAGE_KEY = 'pibrisa_sup_session_v2';
+    const LOGOUT_PENDING_KEY = 'pibrisa_sup_logout_pending_v1';
     const SUPERVISORES_CACHE_KEY = 'pibrisa_sup_roster_v3';
     const PROYECTOS_CACHE_KEY = 'pibrisa_sup_proyectos_v2';
+    let _authEpoch = 0;
 
     function getDefaultSupervisores() {
         return (window.SUPERVISION_CATALOGOS && Array.isArray(window.SUPERVISION_CATALOGOS.SUPERVISORES))
@@ -155,8 +157,20 @@ window.SUPERVISION_AUTH = (function () {
         return `${ses.uid}|${ses.role || ''}`;
     }
 
+    function isLogoutPending() {
+        try { return localStorage.getItem(LOGOUT_PENDING_KEY) === '1'; } catch (e) { return false; }
+    }
+
+    function setLogoutPending(pending) {
+        try {
+            if (pending) localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+            else localStorage.removeItem(LOGOUT_PENDING_KEY);
+        } catch (e) {}
+    }
+
     function getSession() {
         try {
+            if (isLogoutPending()) return null;
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return null;
             const parsed = JSON.parse(raw);
@@ -217,34 +231,63 @@ window.SUPERVISION_AUTH = (function () {
         return next;
     }
 
-    function clearSession() {
+    function clearLocalSessionData() {
         try {
             localStorage.removeItem(STORAGE_KEY);
             sessionStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(SUPERVISORES_CACHE_KEY);
+            localStorage.removeItem('pibrisa_sup_photos_v1');
             clearPageSnapshotCaches();
             _pageSessionSig = '';
         } catch (e) {}
+    }
+
+    function clearSession() {
+        _authEpoch++;
+        setLogoutPending(true);
+        clearLocalSessionData();
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
-            window.SUPERVISION_FB.cerrarSesionGoogle().catch(() => {});
+            window.SUPERVISION_FB.cerrarSesionGoogle()
+                .then(() => { setLogoutPending(false); })
+                .catch(() => {});
         }
     }
 
     async function cerrarSesionCompleta() {
-        try {
-            localStorage.removeItem(STORAGE_KEY);
-            sessionStorage.removeItem(STORAGE_KEY);
-            clearPageSnapshotCaches();
-            _pageSessionSig = '';
-        } catch (e) {}
+        _authEpoch++;
+        setLogoutPending(true);
+        clearLocalSessionData();
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
-            try { await window.SUPERVISION_FB.cerrarSesionGoogle(); } catch (e) {}
+            try {
+                await window.SUPERVISION_FB.cerrarSesionGoogle();
+                setLogoutPending(false);
+            } catch (e) {
+                console.warn('Error al cerrar sesión en Firebase (se reintentará al volver):', e);
+            }
+        } else {
+            setLogoutPending(false);
         }
+        clearLocalSessionData();
     }
 
     async function ensureFirebaseSession() {
         if (!window.SUPERVISION_FB) return getSession();
+        const myEpoch = _authEpoch;
+        if (isLogoutPending()) {
+            clearLocalSessionData();
+            try {
+                if (typeof window.SUPERVISION_FB.cerrarSesionGoogle === 'function') {
+                    await window.SUPERVISION_FB.cerrarSesionGoogle();
+                }
+                if (myEpoch === _authEpoch) setLogoutPending(false);
+            } catch (e) {}
+            return null;
+        }
         try {
             const fbSes = await window.SUPERVISION_FB.resolverSesionActualFirebase();
+            if (myEpoch !== _authEpoch || isLogoutPending()) {
+                return null;
+            }
             if (fbSes && fbSes.uid) {
                 saveSession(fbSes);
                 if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
@@ -252,10 +295,7 @@ window.SUPERVISION_AUTH = (function () {
                 }
                 return getSession();
             }
-            localStorage.removeItem(STORAGE_KEY);
-            sessionStorage.removeItem(STORAGE_KEY);
-            clearPageSnapshotCaches();
-            _pageSessionSig = '';
+            clearLocalSessionData();
             return null;
         } catch (err) {
             console.warn('Error verificando sesión Firebase:', err);
@@ -300,14 +340,20 @@ window.SUPERVISION_AUTH = (function () {
             return;
         }
         if (desdeBfcache && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.resolverSesionActualFirebase === 'function') {
+            const myEpoch = _authEpoch;
+            if (isLogoutPending()) {
+                clearLocalSessionData();
+                manejarDesfaseSesion('');
+                return;
+            }
             window.SUPERVISION_FB.resolverSesionActualFirebase().then((fbSes) => {
-                if (_reloadingPorCambioSesion) return;
+                if (_reloadingPorCambioSesion || myEpoch !== _authEpoch || isLogoutPending()) return;
                 const fbSig = getSessionSignature(fbSes);
                 if (fbSig !== _pageSessionSig) {
                     if (fbSes && fbSes.uid) {
                         saveSession(fbSes);
                     } else {
-                        try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+                        clearLocalSessionData();
                     }
                     manejarDesfaseSesion(fbSig);
                 }
@@ -333,6 +379,8 @@ window.SUPERVISION_AUTH = (function () {
         if (!window.SUPERVISION_FB) {
             throw new Error('Firebase no está disponible en esta página.');
         }
+        setLogoutPending(false);
+        _authEpoch++;
         const res = await window.SUPERVISION_FB.iniciarSesionGoogle({ supervisorSeleccionado });
         saveSession(res);
         return getSession();
@@ -361,6 +409,8 @@ window.SUPERVISION_AUTH = (function () {
         if (!window.SUPERVISION_FB) {
             throw new Error('Firebase no está disponible en esta página.');
         }
+        setLogoutPending(false);
+        _authEpoch++;
         const res = await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
         if (res && res.needsEmailVerification) {
             await mostrarAvisoVerificacionAdmin(res.email);
@@ -377,6 +427,8 @@ window.SUPERVISION_AUTH = (function () {
         if (!window.SUPERVISION_FB) {
             throw new Error('Firebase no está disponible en esta página.');
         }
+        setLogoutPending(false);
+        _authEpoch++;
         const res = await window.SUPERVISION_FB.activarCuentaAutorizada({ email, password });
         if (res && res.needsEmailVerification) {
             await mostrarAvisoVerificacionAdmin(res.email);
@@ -771,6 +823,8 @@ window.SUPERVISION_AUTH = (function () {
                     btnSubmit.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Verificando...</span>';
 
                     try {
+                        setLogoutPending(false);
+                        _authEpoch++;
                         const res = await window.SUPERVISION_FB.iniciarSesionCorreo({ email, password });
 
                         if (res && res.needsEmailVerification) {
@@ -1357,20 +1411,11 @@ window.SUPERVISION_AUTH = (function () {
             const arr = pMap[ubic];
             return Array.isArray(arr) ? arr.slice().sort((a, b) => a.localeCompare(b, 'es')) : [];
         };
-        const construirUrlPortalClientes = () => {
-            try {
-                return new URL('Portal de Clientes.html', window.location.href).href;
-            } catch (e) {
-                return 'Portal de Clientes.html';
-            }
-        };
-
         let listaClientes = [];
         let huboCambios = false;
         let confirmarDeleteEmail = '';
         let confirmarDeleteTimer = null;
         let editingEmail = '';
-        const portalUrl = construirUrlPortalClientes();
 
         const llenarSelectProyectos = (sel, selectedVal = '') => {
             if (!sel) return;
@@ -1424,21 +1469,6 @@ window.SUPERVISION_AUTH = (function () {
                 </div>
 
                 <div class="pb-modal-body">
-                    <div class="pb-sup-section-card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;">
-                        <div style="min-width:0;">
-                            <div style="font-size:0.78rem;font-weight:700;color:inherit;">Enlace del Portal para Clientes</div>
-                            <div style="font-size:0.74rem;opacity:0.75;word-break:break-all;">${escapeHtml(portalUrl)}</div>
-                        </div>
-                        <div style="display:flex;gap:8px;flex-shrink:0;">
-                            <button type="button" id="pbCliCopyUrl" class="pb-sup-act-btn is-brand">
-                                <i class="fas fa-copy"></i><span>Copiar enlace</span>
-                            </button>
-                            <a href="Portal de Clientes.html" target="_blank" rel="noopener noreferrer" class="pb-sup-act-btn is-ok" style="text-decoration:none;">
-                                <i class="fas fa-arrow-up-right-from-square"></i><span>Abrir</span>
-                            </a>
-                        </div>
-                    </div>
-
                     <div class="pb-sup-section-card">
                         <div class="pb-sup-kicker">Agregar cliente autorizado</div>
                         <div class="pb-sup-grid-2">
@@ -1498,7 +1528,6 @@ window.SUPERVISION_AUTH = (function () {
                 const selUbic = document.getElementById('pbNewCliUbic');
                 const selSub = document.getElementById('pbNewCliSub');
                 const btnAdd = document.getElementById('pbBtnAddCli');
-                const btnCopy = document.getElementById('pbCliCopyUrl');
                 const btnTogglePass = document.getElementById('pbToggleNewCliPass');
 
                 document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
@@ -1534,17 +1563,6 @@ window.SUPERVISION_AUTH = (function () {
                         msgEl.classList.remove('is-ok', 'is-err');
                     }
                 }
-
-                btnCopy?.addEventListener('click', async () => {
-                    try {
-                        if (navigator.clipboard && navigator.clipboard.writeText) {
-                            await navigator.clipboard.writeText(portalUrl);
-                        }
-                        mostrarMsg('Enlace del Portal de Clientes copiado al portapapeles.', 'ok');
-                    } catch (e) {
-                        mostrarMsg('Copia el enlace manualmente desde la parte superior.', 'ok');
-                    }
-                });
 
                 function renderLista() {
                     if (!listaEl) return;

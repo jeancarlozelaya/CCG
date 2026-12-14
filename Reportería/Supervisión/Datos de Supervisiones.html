@@ -32,12 +32,12 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" defer></script>
 
-    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.5.3">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.3">
+    <link rel="stylesheet" href="css/datos-supervisiones.css?v=3.5.6">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.6">
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.5.3"></script>
-    <script src="js/supervision-firebase.js?v=3.5.3"></script>
-    <script src="js/supervision-auth.js?v=3.5.3"></script>
+    <script src="js/supervision-catalogos.js?v=3.5.6"></script>
+    <script src="js/supervision-firebase.js?v=3.5.6"></script>
+    <script src="js/supervision-auth.js?v=3.5.6"></script>
 </head>
 <body>
 
@@ -79,13 +79,26 @@
                         <div>
                             <h5 class="modal-title mb-0 fw-bold">Papelera de Reciclaje</h5>
                             <div class="papelera-header-sub">
-                                <span id="papeleraProyectoNombre">General (0)</span> · Restaura o elimina reportes de forma individual o en lote
+                                <span id="papeleraProyectoNombre">General (0)</span> · Restaura o elimina elementos de forma individual o en lote
                             </div>
                         </div>
                     </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body papelera-modal-body">
+                    <div class="mb-3">
+                        <div class="papelera-tabs" role="tablist" aria-label="Tipo de elementos en papelera">
+                            <button type="button" class="papelera-tab-btn active" id="tabPapeleraReportes" role="tab" aria-selected="true" onclick="cambiarTabPapelera('reportes')">
+                                <i class="fas fa-file-alt"></i>Reportes
+                                <span class="papelera-tab-count" id="papeleraCountReportes">0</span>
+                            </button>
+                            <button type="button" class="papelera-tab-btn" id="tabPapeleraHallazgos" role="tab" aria-selected="false" onclick="cambiarTabPapelera('hallazgos')">
+                                <i class="fas fa-exclamation-triangle"></i>Hallazgos
+                                <span class="papelera-tab-count" id="papeleraCountHallazgos">0</span>
+                            </button>
+                        </div>
+                    </div>
+
                     <div class="papelera-toolbar mb-3">
                         <div class="papelera-search-wrap">
                             <i class="fas fa-search"></i>
@@ -101,7 +114,7 @@
                     <div class="batch-action-bar papelera-batch-bar mb-3" id="papeleraBatchBar" style="display: none;">
                         <div class="batch-action-info">
                             <span class="batch-count-badge" id="papeleraBatchCount">0</span>
-                            <span class="batch-count-label">reporte(s) seleccionado(s)</span>
+                            <span class="batch-count-label" id="papeleraBatchLabel">reporte(s) seleccionado(s)</span>
                         </div>
                         <div class="batch-action-btns">
                             <button type="button" class="btn btn-sm btn-success fw-semibold" onclick="restaurarSeleccionadosPapelera()">
@@ -116,7 +129,7 @@
                         </div>
                     </div>
 
-                    <div class="table-responsive papelera-table-wrap">
+                    <div class="table-responsive papelera-table-wrap" id="papeleraReportesWrap">
                         <table class="table table-hover align-middle mb-0 papelera-table">
                             <thead>
                                 <tr>
@@ -138,10 +151,33 @@
                             <div class="small text-muted">No hay reportes eliminados que coincidan con el filtro actual.</div>
                         </div>
                     </div>
+
+                    <div class="table-responsive papelera-table-wrap" id="papeleraHallazgosWrap" style="display: none;">
+                        <table class="table table-hover align-middle mb-0 papelera-table">
+                            <thead>
+                                <tr>
+                                    <th class="text-center" style="width: 42px;">
+                                        <input type="checkbox" class="form-check-input" id="chkPapeleraHallazgosTodos" title="Seleccionar todos los hallazgos visibles" onchange="toggleSeleccionTodosPapeleraHallazgos(this.checked)">
+                                    </th>
+                                    <th style="width: 120px;">Ticket</th>
+                                    <th style="width: 210px;">Proyecto / Ubicación</th>
+                                    <th>Hallazgo</th>
+                                    <th style="width: 150px;">Eliminado</th>
+                                    <th class="text-center" style="width: 140px;">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="papeleraHallazgosCuerpo"></tbody>
+                        </table>
+                        <div id="papeleraHallazgosVacia" class="papelera-empty-state" style="display:none;">
+                            <div class="papelera-empty-icon"><i class="fas fa-inbox"></i></div>
+                            <div class="fw-semibold mb-1">Sin hallazgos en papelera</div>
+                            <div class="small text-muted">No hay hallazgos eliminados que coincidan con el filtro actual.</div>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer papelera-modal-footer">
                     <div class="small text-muted me-auto" id="papeleraFooterInfo">
-                        <i class="fas fa-shield-alt me-1"></i>Los reportes eliminados definitivamente no se pueden recuperar.
+                        <i class="fas fa-shield-alt me-1"></i>Los elementos eliminados definitivamente no se pueden recuperar.
                     </div>
                 </div>
             </div>
@@ -416,7 +452,22 @@
                         </div>
                         <div class="input-group" style="max-width: 340px; width: 100%;">
                             <span class="input-group-text bg-light border-end-0"><i class="fas fa-search text-muted"></i></span>
-                            <input type="text" id="buscarHallazgo" class="form-control border-start-0" placeholder="Ticket, área, responsable...">
+                            <input type="text" id="buscarHallazgo" class="form-control border-start-0" placeholder="Ticket, área, ubicación, hallazgo...">
+                        </div>
+                    </div>
+
+                    <div class="batch-action-bar hallazgos-batch-bar mb-3" id="hallazgosBatchBar" style="display: none;">
+                        <div class="batch-action-info">
+                            <span class="batch-count-badge" id="hallazgosBatchCount">0</span>
+                            <span class="batch-count-label">hallazgo(s) seleccionado(s)</span>
+                        </div>
+                        <div class="batch-action-btns">
+                            <button type="button" class="btn btn-sm btn-danger fw-semibold" onclick="confirmarEliminarSeleccionadosHallazgos()">
+                                <i class="fas fa-trash-alt me-1"></i>Mover a papelera
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="limpiarSeleccionHallazgos()">
+                                Limpiar selección
+                            </button>
                         </div>
                     </div>
 
@@ -429,11 +480,14 @@
                         <table class="table table-hover align-middle" id="tablaHallazgos">
                             <thead>
                                 <tr>
+                                    <th id="thHallazgosSelect" class="text-center col-select-admin" style="width: 42px; display: none;">
+                                        <input type="checkbox" class="form-check-input" id="chkHallazgosTodos" title="Seleccionar todos los visibles" onchange="toggleSeleccionTodosHallazgos(this.checked)">
+                                    </th>
                                     <th style="width: 125px;">Ticket</th>
                                     <th style="width: 165px;">Ubicación / Área</th>
                                     <th>Hallazgo</th>
                                     <th style="width: 95px;">Prioridad</th>
-                                    <th style="width: 155px;">Responsable / Límite</th>
+                                    <th style="width: 135px;">Fecha Límite</th>
                                     <th style="width: 120px;">Estado</th>
                                     <th class="text-center" style="width: 185px;">Acciones</th>
                                 </tr>
@@ -753,7 +807,7 @@
                                     <th style="width: 140px;">Área</th>
                                     <th>Hallazgo</th>
                                     <th style="width: 90px;">Prioridad</th>
-                                    <th style="width: 150px;">Responsable / Límite</th>
+                                    <th style="width: 130px;">Fecha Límite</th>
                                     <th style="width: 115px;">Estado</th>
                                     <th class="text-center" style="width: 165px;">Acciones</th>
                                 </tr>
@@ -771,6 +825,6 @@
         </div>
     </div>
 
-    <script src="js/datos-supervisiones.js?v=3.5.3" defer></script>
+    <script src="js/datos-supervisiones.js?v=3.5.6" defer></script>
 </body>
 </html>

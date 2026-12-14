@@ -2418,6 +2418,8 @@
         renderListaFiltrosProyecto();
     }
 
+    const SITIO_ALL_OPT = '__TODAS__';
+
     function actualizarSelectSitioPagUbi(preferUbi = '', preferSub = '') {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
         const selUbi = document.getElementById('sitioPagUbicacionSelect');
@@ -2430,8 +2432,15 @@
         } else {
             selUbi.disabled = false;
             selUbi.innerHTML = `<option value="">— Selecciona una ubicación —</option>` +
+                `<option value="${SITIO_ALL_OPT}">Todas las ubicaciones (${ubis.length})</option>` +
                 ubis.map(u => `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`).join('');
-            selUbi.value = (preferUbi && ubis.includes(preferUbi)) ? preferUbi : '';
+            if (preferUbi === SITIO_ALL_OPT) {
+                selUbi.value = SITIO_ALL_OPT;
+            } else if (preferUbi && ubis.includes(preferUbi)) {
+                selUbi.value = preferUbi;
+            } else {
+                selUbi.value = '';
+            }
         }
         actualizarSelectSitioPagSub(preferSub);
     }
@@ -2445,6 +2454,13 @@
 
         if (!ubis.length) {
             selSub.innerHTML = `<option value="">Sin sub-ubicaciones</option>`;
+            selSub.value = '';
+            selSub.disabled = true;
+            renderChecklistPaginasSitio();
+            return;
+        }
+        if (ubi === SITIO_ALL_OPT) {
+            selSub.innerHTML = `<option value="">Todas las sub-ubicaciones</option>`;
             selSub.value = '';
             selSub.disabled = true;
             renderChecklistPaginasSitio();
@@ -2466,8 +2482,15 @@
         } else {
             selSub.disabled = false;
             selSub.innerHTML = `<option value="">— Selecciona una sub-ubicación —</option>` +
+                `<option value="${SITIO_ALL_OPT}">Todas las sub-ubicaciones (${subs.length})</option>` +
                 subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
-            selSub.value = (preferSub && subs.includes(preferSub)) ? preferSub : '';
+            if (preferSub === SITIO_ALL_OPT) {
+                selSub.value = SITIO_ALL_OPT;
+            } else if (preferSub && subs.includes(preferSub)) {
+                selSub.value = preferSub;
+            } else {
+                selSub.value = '';
+            }
         }
         renderChecklistPaginasSitio();
     }
@@ -2475,21 +2498,31 @@
     function obtenerDestinoSitioPag() {
         const proy = document.getElementById('filtroProyectoSelect')?.value || '';
         const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
-        const ubi = ubis.length ? (document.getElementById('sitioPagUbicacionSelect')?.value || '') : '';
+        const ubiRaw = ubis.length ? (document.getElementById('sitioPagUbicacionSelect')?.value || '') : '';
+        const esTodasUbis = ubis.length > 0 && ubiRaw === SITIO_ALL_OPT;
+        const ubi = esTodasUbis ? '' : ubiRaw;
         const subs = (proy && ubi) ? getSubUbicacionesDe(proy, ubi) : [];
-        const sub = subs.length ? (document.getElementById('sitioPagSubUbicacionSelect')?.value || '') : '';
+        const subRaw = subs.length ? (document.getElementById('sitioPagSubUbicacionSelect')?.value || '') : '';
+        const esTodasSubs = subs.length > 0 && subRaw === SITIO_ALL_OPT;
+        const sub = esTodasSubs ? '' : subRaw;
 
         if (!proy) {
-            return { proy: '', ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'proyecto' };
+            return { proy: '', ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'proyecto', esTodasUbis: false, esTodasSubs: false };
         }
-        if (ubis.length > 0 && !ubi) {
-            return { proy, ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'ubicacion' };
+        if (ubis.length > 0 && !ubiRaw) {
+            return { proy, ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: false, faltante: 'ubicacion', esTodasUbis: false, esTodasSubs: false };
         }
-        if (subs.length > 0 && !sub) {
-            return { proy, ubi, sub: '', alcance: 'ubicacion', esDestinoFinal: false, faltante: 'sububicacion' };
+        if (esTodasUbis) {
+            return { proy, ubi: '', sub: '', alcance: 'proyecto', esDestinoFinal: true, faltante: '', esTodasUbis: true, esTodasSubs: false };
+        }
+        if (subs.length > 0 && !subRaw) {
+            return { proy, ubi, sub: '', alcance: 'ubicacion', esDestinoFinal: false, faltante: 'sububicacion', esTodasUbis: false, esTodasSubs: false };
+        }
+        if (esTodasSubs) {
+            return { proy, ubi, sub: '', alcance: 'ubicacion', esDestinoFinal: true, faltante: '', esTodasUbis: false, esTodasSubs: true };
         }
         const alcance = sub ? 'sububicacion' : (ubi ? 'ubicacion' : 'proyecto');
-        return { proy, ubi, sub, alcance, esDestinoFinal: true, faltante: '' };
+        return { proy, ubi, sub, alcance, esDestinoFinal: true, faltante: '', esTodasUbis: false, esTodasSubs: false };
     }
 
     function renderChecklistPaginasSitio() {
@@ -2501,7 +2534,7 @@
         const toolbar = document.getElementById('sitioPagToolbar');
         if (!cont) return;
 
-        const { proy, ubi, sub, alcance, esDestinoFinal, faltante } = obtenerDestinoSitioPag();
+        const { proy, ubi, sub, alcance, esDestinoFinal, faltante, esTodasUbis, esTodasSubs } = obtenerDestinoSitioPag();
         if (!proy) {
             if (toolbar) toolbar.style.display = 'none';
             if (btnQuitar) btnQuitar.style.display = 'none';
@@ -2519,11 +2552,11 @@
                 banner.classList.add('is-inherited');
             }
             if (faltante === 'ubicacion') {
-                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)}</strong> tiene ubicaciones configuradas. Selecciona una <strong>Ubicación</strong> arriba para elegir sus páginas.`;
-                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-map-marker-alt"></i>Selecciona una ubicación de <strong>${escapeHtml(proy)}</strong> para ver y elegir sus páginas.</div>`;
+                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)}</strong> tiene ubicaciones configuradas. Selecciona una <strong>Ubicación</strong> o <strong>Todas las ubicaciones</strong> arriba para elegir sus páginas.`;
+                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-map-marker-alt"></i>Selecciona una ubicación o "Todas las ubicaciones" de <strong>${escapeHtml(proy)}</strong> para configurar sus páginas.</div>`;
             } else {
-                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)} · ${escapeHtml(ubi)}</strong> tiene sub-ubicaciones configuradas. Selecciona una <strong>Sub-Ubicación</strong> arriba para elegir sus páginas.`;
-                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-sitemap"></i>Selecciona una sub-ubicación de <strong>${escapeHtml(ubi)}</strong> para ver y elegir sus páginas.</div>`;
+                if (bannerTxt) bannerTxt.innerHTML = `<strong>${escapeHtml(proy)} · ${escapeHtml(ubi)}</strong> tiene sub-ubicaciones configuradas. Selecciona una <strong>Sub-Ubicación</strong> o <strong>Todas las sub-ubicaciones</strong> arriba para elegir sus páginas.`;
+                cont.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><i class="fas fa-sitemap"></i>Selecciona una sub-ubicación o "Todas las sub-ubicaciones" de <strong>${escapeHtml(ubi)}</strong> para configurar sus páginas.</div>`;
             }
             return;
         }
@@ -2546,14 +2579,20 @@
             activasSet = new Set(heredadas);
         }
 
-        const destinoLabel = sub ? `${proy} · ${ubi} · ${sub}` : (ubi ? `${proy} · ${ubi}` : proy);
+        const destinoLabel = sub
+            ? `${proy} · ${ubi} · ${sub}`
+            : (ubi
+                ? (esTodasSubs ? `${proy} · ${ubi} (Todas las sub-ubicaciones)` : `${proy} · ${ubi}`)
+                : (esTodasUbis ? `${proy} (Todas las ubicaciones)` : proy));
         if (banner) {
             banner.classList.remove('is-custom', 'is-inherited');
             banner.classList.add(esPersonalizado ? 'is-custom' : 'is-inherited');
         }
         if (bannerTxt) {
-            if (esPersonalizado) {
-                bannerTxt.innerHTML = `<strong>Configuración activa:</strong> ${escapeHtml(destinoLabel)} muestra únicamente las ${activasSet.size} páginas marcadas abajo.`;
+            if (esPersonalizado && activasSet.size === 0) {
+                bannerTxt.innerHTML = `<strong>Configuración activa (sin páginas):</strong> ${escapeHtml(destinoLabel)} saltará directo de la página inicial a Comentarios Finales.`;
+            } else if (esPersonalizado) {
+                bannerTxt.innerHTML = `<strong>Configuración activa:</strong> ${escapeHtml(destinoLabel)} muestra únicamente las ${activasSet.size} página${activasSet.size === 1 ? '' : 's'} marcada${activasSet.size === 1 ? '' : 's'} abajo.`;
             } else {
                 bannerTxt.innerHTML = `<strong>${escapeHtml(destinoLabel)}:</strong> marca o desmarca las páginas que deseas evaluar en este destino.`;
             }
@@ -2587,13 +2626,6 @@
         if (!proy || !esDestinoFinal) return;
 
         const cleanIds = Array.isArray(marcadas) ? marcadas.filter(Boolean) : [];
-        if (!cleanIds.length) {
-            const lblCount = document.getElementById('lblSitioPagCount');
-            if (lblCount) lblCount.textContent = `0 de ${getPaginasConfigurables().length} activas`;
-            toast('info', 'Marca al menos una página para guardar la selección de este sitio');
-            return;
-        }
-
         const ubicaciones = (alcance === 'ubicacion' || alcance === 'sububicacion') ? [ubi] : null;
         const subUbicaciones = (alcance === 'sububicacion') ? [sub] : null;
 
@@ -2671,7 +2703,11 @@
         if (selP && proy && configDraft.proyectos[proy]) {
             selP.value = proy;
         }
-        actualizarSelectSitioPagUbi(ubi, sub);
+        const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
+        const subs = (proy && ubi) ? getSubUbicacionesDe(proy, ubi) : [];
+        const prefUbi = (!ubi && ubis.length > 0) ? SITIO_ALL_OPT : ubi;
+        const prefSub = (ubi && !sub && subs.length > 0) ? SITIO_ALL_OPT : sub;
+        actualizarSelectSitioPagUbi(prefUbi, prefSub);
         actualizarSelectFiltroUbicacionLista();
         renderListaFiltrosProyecto();
     }
@@ -2753,8 +2789,9 @@
                                 <span>${meta.label}</span>
                             </div>
                             <div class="item-meta mt-2">
-                                <span class="tag-chip tag-green">${ids.length} página${ids.length === 1 ? '' : 's'}</span>
-                                ${chips}${extra}
+                                ${ids.length === 0
+                                    ? `<span class="tag-chip tag-amber">Sin páginas (salta a comentarios finales)</span>`
+                                    : `<span class="tag-chip tag-green">${ids.length} página${ids.length === 1 ? '' : 's'}</span>${chips}${extra}`}
                             </div>
                         </div>
                     </div>
@@ -2988,10 +3025,6 @@
         }
 
         const marcadas = Array.from(document.querySelectorAll('.chk-filtro-pag:checked')).map(el => el.value);
-        if (!marcadas.length) {
-            toast('warning', 'Selecciona al menos una página');
-            return;
-        }
 
         if (!Array.isArray(configDraft.filtros[proy])) {
             configDraft.filtros[proy] = getReglasFiltroProyecto(proy);
@@ -3396,7 +3429,7 @@
             tipo = 'proyecto';
         }
 
-        if (ganadora && Array.isArray(ganadora.paginas) && ganadora.paginas.length > 0) {
+        if (ganadora && Array.isArray(ganadora.paginas)) {
             const filtradas = todas.filter(p => p.id === 'pagina-1' || p.id === 'pagina-final' || ganadora.paginas.includes(p.id));
             return { tipo, regla: ganadora, paginas: filtradas };
         }
@@ -4542,13 +4575,8 @@
             guardarPaginasSitioInline(todas);
         });
         document.getElementById('btnSitioPagNinguna')?.addEventListener('click', () => {
-            document.querySelectorAll('.chk-sitio-pag-inline').forEach(chk => {
-                chk.checked = false;
-                chk.closest('.sitio-pag-card')?.classList.remove('is-checked');
-            });
-            const lblCount = document.getElementById('lblSitioPagCount');
-            if (lblCount) lblCount.textContent = `0 de ${getPaginasConfigurables().length} activas`;
-            toast('info', 'Desmarcadas. Ahora marca las páginas que deseas para este sitio.');
+            guardarPaginasSitioInline([]);
+            toast('info', 'Sin páginas seleccionadas: el reporte saltará de la página 1 a Comentarios Finales.');
         });
         document.getElementById('btnSitioPagQuitarRegla')?.addEventListener('click', quitarReglaSitioActual);
 
@@ -4599,8 +4627,12 @@
                 const idx = parseInt(rowRule.getAttribute('data-select-filtro-inline'), 10);
                 const regla = getReglasFiltroProyecto(proy)[idx];
                 if (!regla) return;
-                const u = Array.isArray(regla.ubicaciones) && regla.ubicaciones[0] ? regla.ubicaciones[0] : '';
-                const s = Array.isArray(regla.subUbicaciones) && regla.subUbicaciones[0] ? regla.subUbicaciones[0] : '';
+                const ubis = (proy && Array.isArray(configDraft.proyectos[proy])) ? configDraft.proyectos[proy] : [];
+                const uRaw = Array.isArray(regla.ubicaciones) && regla.ubicaciones[0] ? regla.ubicaciones[0] : '';
+                const subs = (proy && uRaw) ? getSubUbicacionesDe(proy, uRaw) : [];
+                const sRaw = Array.isArray(regla.subUbicaciones) && regla.subUbicaciones[0] ? regla.subUbicaciones[0] : '';
+                const u = (!uRaw && ubis.length > 0) ? SITIO_ALL_OPT : uRaw;
+                const s = (uRaw && !sRaw && subs.length > 0) ? SITIO_ALL_OPT : sRaw;
                 actualizarSelectSitioPagUbi(u, s);
             }
         });

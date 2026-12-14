@@ -660,7 +660,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         if (resp.status !== 'success') {
             const msgLow = String(resp.message || '').toLowerCase();
             if (esModoSesion() && (msgLow.includes('sesión') || msgLow.includes('autorizada') || msgLow.includes('deshabilitado'))) {
-                if (window.SUPERVISION_AUTH) window.SUPERVISION_AUTH.clearSession();
+                if (window.SUPERVISION_AUTH) await window.SUPERVISION_AUTH.cerrarSesionCompleta();
                 sesionSupervision = null;
                 const nueva = window.SUPERVISION_AUTH
                     ? await window.SUPERVISION_AUTH.abrirModalLogin({ allowCancel: true })
@@ -867,7 +867,6 @@ function renderizarHallazgos() {
                     : ''}
                 <span><i class="far fa-calendar me-1"></i>Detectado: ${escapeHtml(h.fechaCreacion || '—')}</span>
                 <span><i class="far fa-clock me-1"></i>Límite: ${escapeHtml(h.fechaLimite || 'Sin fecha')}</span>
-                ${h.responsable ? `<span><i class="far fa-user me-1"></i>Asignado: ${escapeHtml(h.responsable)}</span>` : ''}
             </div>
 
             <div class="h-card-footer">
@@ -968,7 +967,7 @@ function abrirModalAtender(idHallazgo) {
     document.getElementById('maDescripcion').textContent = h.hallazgo || '';
     document.getElementById('maObservacion').textContent = h.observacion || 'Sin observación adicional.';
     document.getElementById('maFechaCreacion').textContent = `${h.fechaCreacion || ''} ${h.hora || ''}`.trim();
-    document.getElementById('maMeta').textContent = `Reportado por: ${h.supervisor || '—'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}${h.responsable ? '  |  Asignado: ' + h.responsable : ''}`;
+    document.getElementById('maMeta').textContent = `Reportado por: ${h.supervisor || '—'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}`;
 
     const prioEl = document.getElementById('maPrioridadBadge');
     if (prioEl) {
@@ -984,7 +983,7 @@ function abrirModalAtender(idHallazgo) {
     renderizarEvidenciaDespuesModal();
 
     document.getElementById('maEstado').value = h.estado === 'Abierto' ? 'Cerrado' : (h.estado || 'Cerrado');
-    document.getElementById('maCerradoPor').value = h.cerradoPor || h.responsable || '';
+    document.getElementById('maCerradoPor').value = h.cerradoPor || '';
     document.getElementById('maAccionCorrectiva').value = h.accionCorrectiva || '';
 
     const slaEl = document.getElementById('maSlaInfo');
@@ -1671,7 +1670,7 @@ async function generarPDFHallazgo(h, modo = 'preview') {
             body: [
                 ['Ubicación', `${h.ubicacion || '—'}${h.subUbicacion ? ' / ' + h.subUbicacion : ''}`, 'Área', h.area || 'General'],
                 ['Reportado por', h.supervisor || '—', 'Fecha Detección', `${h.fechaCreacion || '—'} ${h.hora || ''}`.trim()],
-                ['Responsable', h.responsable || 'Sin asignar', 'Prioridad / Límite', `${h.prioridad || 'Media'} · ${h.fechaLimite || '—'}`],
+                ['Prioridad', h.prioridad || 'Media', 'Fecha Límite', h.fechaLimite || '—'],
                 ['Cerrado por', h.cerradoPor || '—', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
             ],
             columnStyles: {

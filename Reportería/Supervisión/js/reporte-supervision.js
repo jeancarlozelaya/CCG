@@ -741,6 +741,7 @@ function inicializarProyectosUbicaciones() {
     if (prevProy && Object.prototype.hasOwnProperty.call(ubicacionesPorProyecto, prevProy)) {
         $selectProyecto.val(prevProy);
     }
+    actualizarUbicaciones();
 }
 
 window.addEventListener('pibrisa:catalogo-actualizado', () => {
@@ -780,7 +781,7 @@ function filtrarPaginasDisponibles(proyecto, ubicacion, subUbicacion = null) {
         reglaGanadora = reglasUbicacion.find(r => r.ubicaciones.some(u => norm(u) === ubiNorm));
     }
     if (!reglaGanadora) reglaGanadora = reglasProyecto[0] || null;
-    if (reglaGanadora && Array.isArray(reglaGanadora.paginas) && reglaGanadora.paginas.length > 0) {
+    if (reglaGanadora && Array.isArray(reglaGanadora.paginas)) {
         paginasDisponibles = PAGES_CONFIG.filter(p => p.id === 'pagina-1' || p.id === 'pagina-final' || reglaGanadora.paginas.includes(p.id));
     } else {
         paginasDisponibles = [...PAGES_CONFIG];
@@ -2286,12 +2287,6 @@ document.addEventListener('DOMContentLoaded', async function() {
         window.lastUbicacionSeleccionada = ubicacion;
         window.lastSubUbicacionSeleccionada = subUbicacion;
         filtrarPaginasDisponibles(proyecto, ubicacion, subUbicacion);
-        const paginasCalificacion = paginasDisponibles.filter(p => p.id !== 'pagina-1' && p.id !== 'pagina-final');
-        if (paginasCalificacion.length === 0) {
-            const filtro = CONFIG_PROYECTOS.filtros[proyecto];
-            const tieneFiltroUbicacion = filtro && filtro.ubicaciones && filtro.ubicaciones.length > 0 && filtro.ubicaciones.includes(ubicacion);
-            if (tieneFiltroUbicacion) { Swal.fire('Sin páginas disponibles', `No hay páginas de calificación disponibles para la ubicación "${ubicacion}" del proyecto "${proyecto}".`, 'warning'); return; }
-        }
         const $btnPag1 = $(this);
         const origHtmlPag1 = $btnPag1.html();
         $btnPag1.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i> Verificando...');
@@ -2621,7 +2616,7 @@ function tieneProgresoRealEnSesion(data) {
     if (String(data.proyecto || '').trim()) return true;
     if (data.paginaActual && data.paginaActual !== 'pagina-1') return true;
     if (String(data.comentarios || '').trim()) return true;
-    if (data.toggles && Object.keys(data.toggles).some(k => Boolean(data.toggles[k]))) return true;
+    if (data.toggles && Object.values(data.toggles).some(v => String(v || '').trim().toLowerCase() === 'si')) return true;
     if (data.radios && Object.values(data.radios).some(v => v !== null && v !== undefined && String(v).trim() !== '')) return true;
     if (data.comentariosPreguntas && Object.values(data.comentariosPreguntas).some(v => String(v || '').trim() !== '')) return true;
     if (data.multipleData && Object.values(data.multipleData).some(arr => Array.isArray(arr) && arr.length > 0)) return true;
@@ -2703,6 +2698,7 @@ async function saveSession() {
     });
     // No guardar borradores vacíos (evita falsos avisos de "Trabajo Pendiente" si el usuario solo abrió y cerró la página)
     if (!tieneProgresoRealEnSesion(sessionData)) {
+        try { await deleteDataFromStoreSession(SESSION_KEY_DB); } catch (e) {}
         return;
     }
     try { await saveDataToStoreSession(SESSION_KEY_DB, sessionData); }
@@ -4662,7 +4658,6 @@ async function confirmarHallazgosAntesDeGuardar(hallazgos, data, resumenCalidad)
                     <option value="Media" selected>Media</option>
                     <option value="Baja">Baja</option>
                 </select>
-                <input type="text" class="form-control form-control-sm h-rev-responsable" value="${escapeHtmlSafe(h.responsable || '')}" placeholder="Responsable de limpieza (opcional)">
                 <input type="date" class="form-control form-control-sm h-rev-fecha" value="${escapeHtmlSafe(h.fechaLimite)}">
             </div>
         </div>
@@ -4674,7 +4669,7 @@ async function confirmarHallazgosAntesDeGuardar(hallazgos, data, resumenCalidad)
         html: `
             <div class="text-start small text-muted mb-2">
                 Calificación estimada: <strong>${resumenCalidad.puntaje !== null ? resumenCalidad.puntaje.toFixed(1) + '%' : '—'}</strong>.
-                Cada punto marcado como <strong>No Cumple</strong> creará un ticket en <strong>Seguimiento de Hallazgos</strong> al sincronizar. Ajusta prioridad o asigna responsable si deseas:
+                Cada punto marcado como <strong>No Cumple</strong> creará un ticket en <strong>Seguimiento de Hallazgos</strong> al sincronizar. Ajusta la prioridad o fecha límite si deseas:
             </div>
             <div class="hallazgos-review-wrap">${cardsHtml}</div>
         `,
@@ -4691,7 +4686,7 @@ async function confirmarHallazgosAntesDeGuardar(hallazgos, data, resumenCalidad)
                 return {
                     ...h,
                     prioridad: card.querySelector('.h-rev-prioridad')?.value || h.prioridad,
-                    responsable: card.querySelector('.h-rev-responsable')?.value.trim() || '',
+                    responsable: '',
                     fechaLimite: card.querySelector('.h-rev-fecha')?.value || h.fechaLimite
                 };
             });
@@ -4819,7 +4814,7 @@ async function generarImagenEvidenciaReporte(h, reporte, idx) {
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '20px "Segoe UI", Arial, sans-serif';
-    const metaFooter = `Fecha: ${reporte.fecha || '—'}   |   Límite: ${h.fechaLimite || 'Sin fecha'}${h.responsable ? '   |   Resp: ' + h.responsable : ''}`;
+    const metaFooter = `Fecha: ${reporte.fecha || '—'}   |   Límite: ${h.fechaLimite || 'Sin fecha'}`;
     ctx.fillText(metaFooter.slice(0, 88), pad, H - 24);
 
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));

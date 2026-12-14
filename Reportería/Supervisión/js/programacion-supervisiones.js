@@ -1064,9 +1064,12 @@ function renderizarDetalleDia() {
         return;
     }
 
+    const hoyIsoDia = obtenerFechaHoyISO();
     lista.innerHTML = eventos.map(item => {
         const idEsc = escapeHtml(item.id);
         const est = resolverEstadoLocal(item);
+        const esHoyProg = String(item.fechaProgramada || '') === hoyIsoDia;
+        const esFuturaProg = String(item.fechaProgramada || '') > hoyIsoDia;
         const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
         const rangoHora = `${formatearHora12(item.horaInicio)} – ${formatearHora12(item.horaFin)}`;
         const cardCls = est === 'Borrador'
@@ -1092,6 +1095,11 @@ function renderizarDetalleDia() {
             accionesHtml = `
                 <div class="agenda-actions agenda-actions-done">
                     <span class="small text-success fw-semibold"><i class="fas fa-check-double me-1"></i>Supervisión completada${item.fechaRealizacion ? ' · ' + escapeHtml(item.fechaRealizacion) : ''}</span>
+                    ${esAdmin ? `
+                        <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar programación completada">
+                            <i class="fas fa-trash-alt"></i>
+                        </button>
+                    ` : ''}
                 </div>
             `;
         } else if (est === 'Cancelada') {
@@ -1112,11 +1120,16 @@ function renderizarDetalleDia() {
                     <i class="fas fa-trash-alt"></i>
                 </button>
             ` : '';
+            const btnIniciar = esHoyProg
+                ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                        <i class="fas fa-play me-1"></i>Iniciar
+                    </button>`
+                : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar supervisiones del día actual'}">
+                        <i class="fas fa-lock me-1"></i>Solo el día
+                    </button>`;
             accionesHtml = `
                 <div class="agenda-actions">
-                    <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                        <i class="fas fa-play me-1"></i>Iniciar
-                    </button>
+                    ${btnIniciar}
                     <div class="d-inline-flex align-items-center gap-1">
                         <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar supervisión indicando motivo">
                             <i class="fas fa-ban me-1"></i>Cancelar
@@ -1218,7 +1231,14 @@ function renderizarPlanSemanal() {
                         </button>
                     `;
                 } else if (est === 'Realizada') {
-                    slotAcciones = `<span class="small text-success fw-semibold"><i class="fas fa-check me-1"></i>Completada</span>`;
+                    slotAcciones = `
+                        <span class="small text-success fw-semibold"><i class="fas fa-check me-1"></i>Completada</span>
+                        ${esAdmin ? `
+                            <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar programación completada">
+                                <i class="fas fa-trash-alt"></i>
+                            </button>
+                        ` : ''}
+                    `;
                 } else if (est === 'Cancelada') {
                     slotAcciones = esAdmin ? `
                         <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar">
@@ -1226,6 +1246,8 @@ function renderizarPlanSemanal() {
                         </button>
                     ` : `<span class="small text-muted">—</span>`;
                 } else {
+                    const esHoyProg = String(item.fechaProgramada || '') === hoyIso;
+                    const esFuturaProg = String(item.fechaProgramada || '') > hoyIso;
                     const adminBtns = esAdmin ? `
                         <button type="button" class="btn btn-action btn-edit-prog" onclick="abrirModalProgramacion('${idEsc}')" title="Editar">
                             <i class="fas fa-pen"></i>
@@ -1234,10 +1256,15 @@ function renderizarPlanSemanal() {
                             <i class="fas fa-trash-alt"></i>
                         </button>
                     ` : '';
+                    const btnIniciarSem = esHoyProg
+                        ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                                <i class="fas fa-play me-1"></i>Iniciar
+                            </button>`
+                        : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar supervisiones del día actual'}">
+                                <i class="fas fa-lock me-1"></i>Solo el día
+                            </button>`;
                     slotAcciones = `
-                        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                            <i class="fas fa-play me-1"></i>Iniciar
-                        </button>
+                        ${btnIniciarSem}
                         <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar">
                             <i class="fas fa-ban"></i>
                         </button>
@@ -1453,8 +1480,7 @@ function renderizarHallazgosProg() {
                 </td>
                 <td><span class="hal-prio ${prioCls}">${escapeHtml(h.prioridad || 'Media')}</span></td>
                 <td>
-                    <div class="small fw-semibold">${escapeHtml(h.responsable || 'Sin asignar')}</div>
-                    <div class="small text-muted num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
+                    <div class="small fw-semibold num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
                     ${h.vencido ? '<div class="hal-vencido-tag"><i class="fas fa-clock me-1"></i>Vencido</div>' : ''}
                 </td>
                 <td>
@@ -1960,14 +1986,14 @@ async function eliminarProgramacionConfirm(id) {
     }
     const item = programacionMes.find(p => p.id === id);
     if (!item) return;
-    if (resolverEstadoLocal(item) === 'Realizada') {
-        Swal.fire('No permitido', 'No se puede eliminar una supervisión que ya fue realizada.', 'info');
-        return;
-    }
+    const est = resolverEstadoLocal(item);
+    const notaExtra = est === 'Realizada'
+        ? '\n\nEsta tarea ya fue completada. Al eliminarla solo se quita de la programación (el reporte enviado se conserva).'
+        : '';
 
     const res = await Swal.fire({
-        title: '¿Eliminar supervisión programada?',
-        text: `${formatearFechaCorta(item.fechaProgramada)} (${item.horaInicio}–${item.horaFin}) · ${item.proyecto}`,
+        title: est === 'Realizada' ? '¿Eliminar tarea completada?' : '¿Eliminar supervisión programada?',
+        text: `${formatearFechaCorta(item.fechaProgramada)} (${item.horaInicio}–${item.horaFin}) · ${item.proyecto}${notaExtra}`,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Sí, eliminar',
@@ -1997,6 +2023,20 @@ function iniciarSupervisionProgramada(id) {
     if (!item) return;
     const est = resolverEstadoLocal(item);
     if (est === 'Realizada' || est === 'Cancelada' || item.esBorrador) return;
+
+    const hoyIso = obtenerFechaHoyISO();
+    const fechaProg = String(item.fechaProgramada || '');
+    if (fechaProg !== hoyIso) {
+        const esFutura = fechaProg > hoyIso;
+        Swal.fire({
+            icon: 'info',
+            title: 'Solo tareas del día',
+            text: esFutura
+                ? `Esta supervisión está programada para el ${formatearFechaCorta(fechaProg)}. Solo puedes completarla el día programado.`
+                : `Esta supervisión correspondía al ${formatearFechaCorta(fechaProg)}. Solo se pueden iniciar tareas programadas para hoy.`
+        });
+        return;
+    }
 
     const params = new URLSearchParams();
     params.set('programacionId', item.id);

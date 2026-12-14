@@ -371,7 +371,8 @@ service cloud.firestore {
           'ubicacion', 'subUbicacion', 'area', 'hallazgo', 'observacion',
           'prioridad', 'estado', 'responsable', 'fechaCreacion', 'fechaCreacionIso',
           'hora', 'fechaLimite', 'fechaCierre', 'horasResolucion', 'accionCorrectiva',
-          'cerradoPor', 'fotoAntesUrl', 'fotoDespuesUrl', 'eliminado', 'createdAt', 'updatedAt'
+          'cerradoPor', 'fotoAntesUrl', 'fotoDespuesUrl', 'eliminado',
+          'fechaEliminacion', 'horaEliminacion', 'eliminadoPor', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.idHallazgo) &&
         isValidString(data.reporteId, 0, 128) &&
@@ -397,6 +398,9 @@ service cloud.firestore {
         isValidString(data.fotoAntesUrl, 0, 500) &&
         isValidString(data.fotoDespuesUrl, 0, 500) &&
         (!('eliminado' in data) || data.eliminado is bool) &&
+        (!('fechaEliminacion' in data) || isValidString(data.fechaEliminacion, 0, 20)) &&
+        (!('horaEliminacion' in data) || isValidString(data.horaEliminacion, 0, 20)) &&
+        (!('eliminadoPor' in data) || isValidString(data.eliminadoPor, 0, 100)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -647,7 +651,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          (isAdmin() && existing().estado != 'Realizada') ||
+          isAdmin() ||
           (
             ownsSupervisorRecord(existing()) &&
             incoming().supervisorUid == existing().supervisorUid &&
@@ -666,7 +670,7 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isValidId(progId) && isAdmin() && existing().estado != 'Realizada';
+      allow delete: if isValidId(progId) && isAdmin();
     }
 
     // 7. Supervision Reports (Owner/Admin Scoped + Scoped Read-Only Client Portal + Soft-Delete Recycle Bin)
@@ -744,7 +748,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          (isAdmin() && 'eliminado' in incoming() && incoming().eliminado == true) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor', 'updatedAt'])) ||
           incoming().estado != 'Cerrado' ||
           (
             incoming().fotoDespuesUrl.size() >= 10 &&

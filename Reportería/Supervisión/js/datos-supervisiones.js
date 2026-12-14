@@ -373,6 +373,7 @@
             const $wrapSup = document.getElementById('wrapFiltroSupervisor');
             const $subtitulo = document.getElementById('perfilSubtitulo');
             const $thSel = document.getElementById('thHistorialSelect');
+            const $thHalSel = document.getElementById('thHallazgosSelect');
             const $tabBtnMapa = document.getElementById('tabBtnMapa');
 
             // Mantener oculto el botón de importación histórica de Sheets (código conservado por respaldo)
@@ -383,6 +384,7 @@
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
                 if ($thSel) $thSel.style.display = '';
+                if ($thHalSel) $thHalSel.style.display = '';
                 if ($tabBtnMapa) $tabBtnMapa.style.display = '';
                 if ($subtitulo) {
                     $subtitulo.textContent = 'Vista en tiempo real de todos los proyectos y supervisores';
@@ -393,6 +395,7 @@
                 if ($btnPapelera) $btnPapelera.style.display = 'none';
                 if ($wrapSup) $wrapSup.style.display = 'none';
                 if ($thSel) $thSel.style.display = 'none';
+                if ($thHalSel) $thHalSel.style.display = 'none';
                 if ($tabBtnMapa) $tabBtnMapa.style.display = 'none';
                 if (tabDashboardActual === 'mapa') {
                     cambiarTabDashboard('resumen');
@@ -1560,24 +1563,79 @@
         }
 
         // =========================================================
-        // PAPELERA GENERAL REDISEÑADA + ACCIONES EN LOTE (SOLO ADMIN)
+        // PAPELERA GENERAL (2 PESTAÑAS: REPORTES Y HALLAZGOS) + LOTE (SOLO ADMIN)
         // =========================================================
+        let tabPapeleraActual = 'reportes';
         let seleccionPapeleraIds = new Set();
         let listaPapeleraVisibleActual = [];
+        let datosPapeleraHallazgosGlobal = [];
+        let seleccionPapeleraHallazgosIds = new Set();
+        let listaPapeleraHallazgosVisibleActual = [];
+
+        function actualizarContadoresTabsPapelera() {
+            const cRep = document.getElementById('papeleraCountReportes');
+            const cHal = document.getElementById('papeleraCountHallazgos');
+            if (cRep) cRep.textContent = String(datosPapeleraGlobal.length);
+            if (cHal) cHal.textContent = String(datosPapeleraHallazgosGlobal.length);
+        }
+
+        function poblarProyectosPapeleraSegunTab() {
+            const selProy = document.getElementById('papeleraFiltroProyecto');
+            if (!selProy) return;
+            const prevVal = selProy.value || 'TODOS';
+            const fuente = tabPapeleraActual === 'hallazgos' ? datosPapeleraHallazgosGlobal : datosPapeleraGlobal;
+            const proys = Array.from(new Set(fuente.map(it => it.proyecto).filter(Boolean)))
+                .sort((a, b) => a.localeCompare(b, 'es'));
+            selProy.innerHTML = '<option value="TODOS">Todos los proyectos</option>' +
+                proys.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+            selProy.value = (prevVal !== 'TODOS' && proys.includes(prevVal)) ? prevVal : 'TODOS';
+        }
+
+        function cambiarTabPapelera(tab) {
+            tabPapeleraActual = tab === 'hallazgos' ? 'hallazgos' : 'reportes';
+            const btnRep = document.getElementById('tabPapeleraReportes');
+            const btnHal = document.getElementById('tabPapeleraHallazgos');
+            const wrapRep = document.getElementById('papeleraReportesWrap');
+            const wrapHal = document.getElementById('papeleraHallazgosWrap');
+            const inpBus = document.getElementById('papeleraBuscar');
+
+            if (btnRep) {
+                btnRep.classList.toggle('active', tabPapeleraActual === 'reportes');
+                btnRep.setAttribute('aria-selected', tabPapeleraActual === 'reportes' ? 'true' : 'false');
+            }
+            if (btnHal) {
+                btnHal.classList.toggle('active', tabPapeleraActual === 'hallazgos');
+                btnHal.setAttribute('aria-selected', tabPapeleraActual === 'hallazgos' ? 'true' : 'false');
+            }
+            if (wrapRep) wrapRep.style.display = tabPapeleraActual === 'reportes' ? '' : 'none';
+            if (wrapHal) wrapHal.style.display = tabPapeleraActual === 'hallazgos' ? '' : 'none';
+            if (inpBus) {
+                inpBus.placeholder = tabPapeleraActual === 'hallazgos'
+                    ? 'Buscar por ticket, área, hallazgo, ubicación...'
+                    : 'Buscar por fecha, supervisor, ubicación...';
+            }
+
+            poblarProyectosPapeleraSegunTab();
+            filtrarPapeleraLocal();
+        }
 
         function actualizarBarraLotePapelera() {
             const bar = document.getElementById('papeleraBatchBar');
             const countEl = document.getElementById('papeleraBatchCount');
-            const chkTodos = document.getElementById('chkPapeleraTodos');
+            const labelEl = document.getElementById('papeleraBatchLabel');
+            const esHallazgos = tabPapeleraActual === 'hallazgos';
 
-            const visiblesIds = listaPapeleraVisibleActual
-                .map(it => String(it.id || it.reporteId || ''))
+            const chkTodos = document.getElementById(esHallazgos ? 'chkPapeleraHallazgosTodos' : 'chkPapeleraTodos');
+            const setSel = esHallazgos ? seleccionPapeleraHallazgosIds : seleccionPapeleraIds;
+            const visiblesIds = (esHallazgos ? listaPapeleraHallazgosVisibleActual : listaPapeleraVisibleActual)
+                .map(it => String(esHallazgos ? (it.id || it.idHallazgo || '') : (it.id || it.reporteId || '')))
                 .filter(Boolean);
             const setVis = new Set(visiblesIds);
-            seleccionPapeleraIds.forEach(id => { if (!setVis.has(id)) seleccionPapeleraIds.delete(id); });
+            setSel.forEach(id => { if (!setVis.has(id)) setSel.delete(id); });
 
-            const selCount = seleccionPapeleraIds.size;
+            const selCount = setSel.size;
             if (countEl) countEl.textContent = String(selCount);
+            if (labelEl) labelEl.textContent = esHallazgos ? 'hallazgo(s) seleccionado(s)' : 'reporte(s) seleccionado(s)';
             if (bar) bar.style.display = selCount > 0 ? 'flex' : 'none';
             if (chkTodos) {
                 chkTodos.checked = visiblesIds.length > 0 && selCount === visiblesIds.length;
@@ -1610,18 +1668,57 @@
             actualizarBarraLotePapelera();
         }
 
-        function limpiarSeleccionPapelera() {
-            seleccionPapeleraIds.clear();
-            document.querySelectorAll('#papeleraCuerpo .chk-papelera-item').forEach(chk => {
-                chk.checked = false;
+        function toggleSeleccionPapeleraHallazgoItem(hid, checked) {
+            if (!modoAdmin || !hid) return;
+            if (checked) seleccionPapeleraHallazgosIds.add(hid);
+            else seleccionPapeleraHallazgosIds.delete(hid);
+            const tr = document.querySelector(`#papeleraHallazgosCuerpo tr[data-hid="${CSS.escape(hid)}"]`);
+            if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            actualizarBarraLotePapelera();
+        }
+
+        function toggleSeleccionTodosPapeleraHallazgos(checked) {
+            if (!modoAdmin) return;
+            listaPapeleraHallazgosVisibleActual.forEach(it => {
+                const hid = String(it.id || it.idHallazgo || '');
+                if (!hid) return;
+                if (checked) seleccionPapeleraHallazgosIds.add(hid);
+                else seleccionPapeleraHallazgosIds.delete(hid);
+            });
+            document.querySelectorAll('#papeleraHallazgosCuerpo .chk-papelera-hal-item').forEach(chk => {
+                chk.checked = !!checked;
                 const tr = chk.closest('tr');
-                if (tr) tr.classList.remove('row-selected-batch');
+                if (tr) tr.classList.toggle('row-selected-batch', !!checked);
             });
             actualizarBarraLotePapelera();
         }
 
+        function limpiarSeleccionPapelera() {
+            if (tabPapeleraActual === 'hallazgos') {
+                seleccionPapeleraHallazgosIds.clear();
+                document.querySelectorAll('#papeleraHallazgosCuerpo .chk-papelera-hal-item').forEach(chk => {
+                    chk.checked = false;
+                    const tr = chk.closest('tr');
+                    if (tr) tr.classList.remove('row-selected-batch');
+                });
+            } else {
+                seleccionPapeleraIds.clear();
+                document.querySelectorAll('#papeleraCuerpo .chk-papelera-item').forEach(chk => {
+                    chk.checked = false;
+                    const tr = chk.closest('tr');
+                    if (tr) tr.classList.remove('row-selected-batch');
+                });
+            }
+            actualizarBarraLotePapelera();
+        }
+
         async function restaurarSeleccionadosPapelera() {
-            if (!modoAdmin || !seleccionPapeleraIds.size) return;
+            if (!modoAdmin) return;
+            if (tabPapeleraActual === 'hallazgos') {
+                await restaurarSeleccionadosPapeleraHallazgos();
+                return;
+            }
+            if (!seleccionPapeleraIds.size) return;
             const ids = Array.from(seleccionPapeleraIds);
             const result = await swalConInput({
                 title: `¿Restaurar ${ids.length} reporte${ids.length === 1 ? '' : 's'}?`,
@@ -1643,6 +1740,8 @@
                 datosPapeleraGlobal = datosPapeleraGlobal.filter(x => !idSet.has(String(x.id || x.reporteId || '')));
                 seleccionPapeleraIds.clear();
                 hideLoading();
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
                 filtrarPapeleraLocal();
                 consultarDatos(true, false);
                 Swal.fire({
@@ -1657,8 +1756,52 @@
             }
         }
 
+        async function restaurarSeleccionadosPapeleraHallazgos() {
+            if (!modoAdmin || !seleccionPapeleraHallazgosIds.size) return;
+            const ids = Array.from(seleccionPapeleraHallazgosIds);
+            const result = await swalConInput({
+                title: `¿Restaurar ${ids.length} hallazgo${ids.length === 1 ? '' : 's'}?`,
+                html: `<p class="mb-0">Se restaurarán <strong>${ids.length}</strong> hallazgo(s) a Seguimiento de Hallazgos.</p>`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: `Sí, restaurar (${ids.length})`,
+                confirmButtonColor: '#16a34a',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.restaurarHallazgosDePapeleraLote(ids);
+                const idSet = new Set(ids);
+                datosPapeleraHallazgosGlobal = datosPapeleraHallazgosGlobal.filter(x => !idSet.has(String(x.id || x.idHallazgo || '')));
+                seleccionPapeleraHallazgosIds.clear();
+                hideLoading();
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
+                filtrarPapeleraLocal();
+                consultarDatos(true, false);
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} hallazgo(s) restaurados`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2000
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron restaurar los hallazgos seleccionados.', 'error');
+            }
+        }
+
         async function eliminarSeleccionadosPapelera() {
-            if (!modoAdmin || !seleccionPapeleraIds.size) return;
+            if (!modoAdmin) return;
+            if (tabPapeleraActual === 'hallazgos') {
+                await eliminarSeleccionadosPapeleraHallazgos();
+                return;
+            }
+            if (!seleccionPapeleraIds.size) return;
             const ids = Array.from(seleccionPapeleraIds);
             const result = await swalConInput({
                 title: `Eliminar ${ids.length} reporte${ids.length === 1 ? '' : 's'} DEFINITIVAMENTE`,
@@ -1687,6 +1830,8 @@
                 datosPapeleraGlobal = datosPapeleraGlobal.filter(x => !idSet.has(String(x.id || x.reporteId || '')));
                 seleccionPapeleraIds.clear();
                 hideLoading();
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
                 filtrarPapeleraLocal();
                 Swal.fire({
                     icon: 'success',
@@ -1700,7 +1845,52 @@
             }
         }
 
-        async function abrirPapelera() {
+        async function eliminarSeleccionadosPapeleraHallazgos() {
+            if (!modoAdmin || !seleccionPapeleraHallazgosIds.size) return;
+            const ids = Array.from(seleccionPapeleraHallazgosIds);
+            const result = await swalConInput({
+                title: `Eliminar ${ids.length} hallazgo${ids.length === 1 ? '' : 's'} DEFINITIVAMENTE`,
+                html: `
+                    <div class="text-start">
+                        <p>Se borrarán permanentemente <strong>${ids.length}</strong> hallazgo(s) seleccionados de la papelera.</p>
+                        <div class="alert alert-danger small mt-2 mb-0">
+                            <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
+                        </div>
+                    </div>
+                `,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: `Sí, borrar (${ids.length})`,
+                confirmButtonColor: '#dc2626',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.eliminarHallazgosDefinitivoLote(ids);
+                const idSet = new Set(ids);
+                datosPapeleraHallazgosGlobal = datosPapeleraHallazgosGlobal.filter(x => !idSet.has(String(x.id || x.idHallazgo || '')));
+                seleccionPapeleraHallazgosIds.clear();
+                hideLoading();
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} hallazgo(s) eliminados definitivamente`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron eliminar los hallazgos seleccionados.', 'error');
+            }
+        }
+
+        async function abrirPapelera(tabInicial = 'reportes') {
             if (!modoAdmin) {
                 Swal.fire('Acceso restringido', 'Solo el Modo Administrador puede acceder a la papelera.', 'warning');
                 return;
@@ -1708,24 +1898,24 @@
 
             proyectoPapeleraActual = 'TODOS';
             seleccionPapeleraIds.clear();
+            seleccionPapeleraHallazgosIds.clear();
             const inpBus = document.getElementById('papeleraBuscar');
             if (inpBus) inpBus.value = '';
 
             showLoading();
             try {
-                datosPapeleraGlobal = await window.SUPERVISION_FB.obtenerPapeleraGeneral();
+                const [repPapelera, halPapelera] = await Promise.all([
+                    window.SUPERVISION_FB.obtenerPapeleraGeneral(),
+                    typeof window.SUPERVISION_FB.obtenerPapeleraHallazgos === 'function'
+                        ? window.SUPERVISION_FB.obtenerPapeleraHallazgos()
+                        : Promise.resolve([])
+                ]);
+                datosPapeleraGlobal = Array.isArray(repPapelera) ? repPapelera : [];
+                datosPapeleraHallazgosGlobal = Array.isArray(halPapelera) ? halPapelera : [];
                 hideLoading();
 
-                const selProy = document.getElementById('papeleraFiltroProyecto');
-                if (selProy) {
-                    const prevVal = selProy.value || 'TODOS';
-                    const proys = Array.from(new Set(datosPapeleraGlobal.map(it => it.proyecto).filter(Boolean)))
-                        .sort((a, b) => a.localeCompare(b, 'es'));
-                    selProy.innerHTML = '<option value="TODOS">Todos los proyectos</option>' +
-                        proys.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
-                    selProy.value = (prevVal !== 'TODOS' && proys.includes(prevVal)) ? prevVal : 'TODOS';
-                }
-                filtrarPapeleraLocal();
+                actualizarContadoresTabsPapelera();
+                cambiarTabPapelera(tabInicial === 'hallazgos' ? 'hallazgos' : 'reportes');
                 modalPapelera.show();
             } catch (e) {
                 hideLoading();
@@ -1739,6 +1929,30 @@
             const inpBus = document.getElementById('papeleraBuscar');
             const filtro = selProy ? selProy.value : 'TODOS';
             const q = String(inpBus ? inpBus.value : '').trim().toLowerCase();
+
+            actualizarContadoresTabsPapelera();
+
+            if (tabPapeleraActual === 'hallazgos') {
+                let listaHal = filtro === 'TODOS'
+                    ? datosPapeleraHallazgosGlobal
+                    : datosPapeleraHallazgosGlobal.filter(it => it.proyecto === filtro);
+
+                if (q) {
+                    listaHal = listaHal.filter(it => {
+                        const blob = `${it.idHallazgo || ''} ${it.fechaCreacion || ''} ${it.proyecto || ''} ${it.supervisor || ''} ${it.ubicacion || ''} ${it.subUbicacion || ''} ${it.area || ''} ${it.hallazgo || ''} ${it.observacion || ''} ${it.eliminadoPor || ''}`.toLowerCase();
+                        return blob.includes(q);
+                    });
+                }
+
+                const lbl = document.getElementById('papeleraProyectoNombre');
+                if (lbl) {
+                    lbl.textContent = filtro === 'TODOS'
+                        ? `Hallazgos · General (${listaHal.length})`
+                        : `Hallazgos · ${filtro} (${listaHal.length})`;
+                }
+                renderizarPapeleraHallazgos(listaHal);
+                return;
+            }
 
             let lista = filtro === 'TODOS'
                 ? datosPapeleraGlobal
@@ -1754,8 +1968,8 @@
             const lbl = document.getElementById('papeleraProyectoNombre');
             if (lbl) {
                 lbl.textContent = filtro === 'TODOS'
-                    ? `General (${lista.length})`
-                    : `${filtro} (${lista.length})`;
+                    ? `Reportes · General (${lista.length})`
+                    : `Reportes · ${filtro} (${lista.length})`;
             }
             renderizarPapelera(lista);
         }
@@ -1815,6 +2029,74 @@
             actualizarBarraLotePapelera();
         }
 
+        function renderizarPapeleraHallazgos(items) {
+            const tbody = document.getElementById('papeleraHallazgosCuerpo');
+            const vacia = document.getElementById('papeleraHallazgosVacia');
+            if (!tbody) return;
+            listaPapeleraHallazgosVisibleActual = Array.isArray(items) ? items : [];
+            tbody.innerHTML = '';
+
+            if (!listaPapeleraHallazgosVisibleActual.length) {
+                if (vacia) vacia.style.display = 'block';
+                actualizarBarraLotePapelera();
+                return;
+            }
+            if (vacia) vacia.style.display = 'none';
+
+            listaPapeleraHallazgosVisibleActual.forEach((it) => {
+                const origIdx = datosPapeleraHallazgosGlobal.indexOf(it);
+                const hid = String(it.id || it.idHallazgo || '');
+                const isSelected = hid && seleccionPapeleraHallazgosIds.has(hid);
+                const proyBadge = it.proyecto ? `<span class="badge badge-proyecto me-1 mb-1">${escapeHtml(it.proyecto)}</span>` : '';
+                const ubicBadge = it.ubicacion ? `<span class="badge badge-ubicacion me-1 mb-1">${escapeHtml(it.ubicacion)}</span>` : '';
+                const subBadge = it.subUbicacion ? `<span class="badge badge-sub mb-1">${escapeHtml(it.subUbicacion)}</span>` : '';
+                const destinoHtml = (proyBadge || ubicBadge || subBadge)
+                    ? `<div class="d-flex flex-wrap align-items-center">${proyBadge}${ubicBadge}${subBadge}</div>`
+                    : '<span class="text-muted small">-</span>';
+
+                const prioCls = it.prioridad === 'Crítica' ? 'prio-critica' : (it.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
+                const fechaElim = it.fechaEliminacion || '-';
+                const horaElim = it.horaEliminacion ? ` ${it.horaEliminacion}` : '';
+                const porElim = it.eliminadoPor ? `<div class="small text-muted" style="font-size:0.74rem;">Por ${escapeHtml(it.eliminadoPor)}</div>` : '';
+
+                const tr = document.createElement('tr');
+                if (hid) tr.setAttribute('data-hid', hid);
+                if (isSelected) tr.classList.add('row-selected-batch');
+                tr.innerHTML = `
+                    <td class="text-center">
+                        <input type="checkbox" class="form-check-input chk-papelera-hal-item" data-hid="${escapeHtml(hid)}" ${isSelected ? 'checked' : ''} onchange="toggleSeleccionPapeleraHallazgoItem('${escapeHtml(hid).replace(/'/g, "\\'")}', this.checked)" aria-label="Seleccionar hallazgo eliminado">
+                    </td>
+                    <td>
+                        <div class="folio-code">${escapeHtml(it.idHallazgo || hid)}</div>
+                        <div class="small text-muted num-tabular">${escapeHtml(it.fechaCreacion || '-')}</div>
+                    </td>
+                    <td>
+                        ${destinoHtml}
+                        ${it.supervisor ? `<div class="small text-muted mt-1">${renderSupAdminHtml(it.supervisor, { size: 'xs' })}</div>` : ''}
+                    </td>
+                    <td>
+                        <div class="fw-semibold">${escapeHtml(it.hallazgo || '-')}</div>
+                        <div class="small text-muted">
+                            ${escapeHtml(it.area || 'General')} · <span class="prio-text ${prioCls}">${escapeHtml(it.prioridad || 'Media')}</span> · ${escapeHtml(it.estado || 'Abierto')}
+                        </div>
+                        ${it.observacion ? `<div class="small text-muted">${escapeHtml(it.observacion)}</div>` : ''}
+                    </td>
+                    <td>
+                        <div class="small num-tabular">${escapeHtml(fechaElim)}${escapeHtml(horaElim)}</div>
+                        ${porElim}
+                    </td>
+                    <td class="text-center">
+                        <div class="d-flex justify-content-center">
+                            <button class="btn btn-action btn-restore" onclick="confirmarRestaurarHallazgo(${origIdx})" title="Restaurar hallazgo"><i class="fas fa-undo"></i></button>
+                            <button class="btn btn-action btn-delete" onclick="confirmarEliminarDefinitivoHallazgo(${origIdx})" title="Borrar definitivamente"><i class="fas fa-trash-alt"></i></button>
+                        </div>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+            actualizarBarraLotePapelera();
+        }
+
         async function confirmarRestaurar(index) {
             if (!modoAdmin) return;
             const item = datosPapeleraGlobal[index];
@@ -1827,7 +2109,7 @@
                 title: 'Restaurar Reporte',
                 html: `
                     <div class="text-start">
-                        <p>El reporte se restaurará a su hoja original del mes en <strong>${escapeHtml(proyecto)}</strong>.</p>
+                        <p>El reporte se restaurará a su historial activo en <strong>${escapeHtml(proyecto)}</strong>.</p>
                         <div class="alert alert-info small mt-2 mb-0">
                             <strong>Proyecto:</strong> ${escapeHtml(proyecto)}<br>
                             <strong>Fecha:</strong> ${escapeHtml(item.fechaReporte || '-')}<br>
@@ -1851,6 +2133,8 @@
                 await window.SUPERVISION_FB.restaurarReporteDePapelera(item.id || item.reporteId);
                 hideLoading();
                 datosPapeleraGlobal = datosPapeleraGlobal.filter(x => (x.id || x.reporteId) !== (item.id || item.reporteId));
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
                 filtrarPapeleraLocal();
                 consultarDatos(true, false);
                 Swal.fire({
@@ -1862,6 +2146,57 @@
                 hideLoading();
                 console.error(e);
                 Swal.fire('Error', e.message || 'No se pudo restaurar el reporte.', 'error');
+            }
+        }
+
+        async function confirmarRestaurarHallazgo(index) {
+            if (!modoAdmin) return;
+            const item = datosPapeleraHallazgosGlobal[index];
+            if (!item) return;
+
+            const proyecto = item.proyecto || 'General';
+            const hid = item.id || item.idHallazgo;
+
+            const result = await swalConInput({
+                title: 'Restaurar Hallazgo',
+                html: `
+                    <div class="text-start">
+                        <p>El hallazgo <strong>${escapeHtml(item.idHallazgo || hid)}</strong> volverá a aparecer en Seguimiento de Hallazgos.</p>
+                        <div class="alert alert-info small mt-2 mb-0">
+                            <strong>Proyecto:</strong> ${escapeHtml(proyecto)}<br>
+                            <strong>Área:</strong> ${escapeHtml(item.area || 'General')}<br>
+                            <strong>Hallazgo:</strong> ${escapeHtml(item.hallazgo || '-')}
+                        </div>
+                    </div>
+                `,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, restaurar',
+                confirmButtonColor: '#16a34a',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.restaurarHallazgoDePapelera(hid);
+                hideLoading();
+                datosPapeleraHallazgosGlobal = datosPapeleraHallazgosGlobal.filter(x => (x.id || x.idHallazgo) !== hid);
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
+                filtrarPapeleraLocal();
+                consultarDatos(true, false);
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Hallazgo restaurado',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudo restaurar el hallazgo.', 'error');
             }
         }
 
@@ -1897,10 +2232,59 @@
                 await window.SUPERVISION_FB.eliminarReporteDefinitivo(item.id || item.reporteId);
                 hideLoading();
                 datosPapeleraGlobal = datosPapeleraGlobal.filter(x => (x.id || x.reporteId) !== (item.id || item.reporteId));
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
                 filtrarPapeleraLocal();
                 Swal.fire({
                     icon: 'success',
                     title: 'Eliminado definitivamente',
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudo eliminar definitivamente.', 'error');
+            }
+        }
+
+        async function confirmarEliminarDefinitivoHallazgo(index) {
+            if (!modoAdmin) return;
+            const item = datosPapeleraHallazgosGlobal[index];
+            if (!item) return;
+
+            const hid = item.id || item.idHallazgo;
+
+            const result = await swalConInput({
+                title: 'Eliminar Hallazgo DEFINITIVAMENTE',
+                html: `
+                    <div class="text-start">
+                        <p>El hallazgo <strong>${escapeHtml(item.idHallazgo || hid)}</strong> se eliminará permanentemente de la papelera.</p>
+                        <div class="alert alert-danger small mt-2 mb-0">
+                            <strong>ADVERTENCIA:</strong> Esta acción no se puede deshacer.
+                        </div>
+                    </div>
+                `,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, borrar definitivamente',
+                confirmButtonColor: '#c0392b',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.eliminarHallazgoDefinitivo(hid);
+                hideLoading();
+                datosPapeleraHallazgosGlobal = datosPapeleraHallazgosGlobal.filter(x => (x.id || x.idHallazgo) !== hid);
+                actualizarContadoresTabsPapelera();
+                poblarProyectosPapeleraSegunTab();
+                filtrarPapeleraLocal();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Hallazgo eliminado definitivamente',
                     toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
                 });
             } catch (e) {
@@ -2826,8 +3210,7 @@
                     </td>
                     <td><span class="prio-text ${prioCls}">${escapeHtml(h.prioridad)}</span></td>
                     <td>
-                        <div class="small fw-semibold">${escapeHtml(h.responsable || 'Sin asignar')}</div>
-                        <div class="small text-muted num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
+                        <div class="small fw-semibold num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
                         ${h.vencido ? '<div class="vencido-tag"><i class="fas fa-clock me-1"></i>Vencido</div>' : ''}
                     </td>
                     <td>
@@ -2863,6 +3246,116 @@
             }
         }
 
+        // =========================================================
+        // SELECCIÓN MÚLTIPLE DE HALLAZGOS (MODO ADMIN)
+        // =========================================================
+        let seleccionHallazgosIds = new Set();
+        let listaHallazgosVisibleActual = [];
+
+        function actualizarBarraLoteHallazgos() {
+            const bar = document.getElementById('hallazgosBatchBar');
+            const countEl = document.getElementById('hallazgosBatchCount');
+            const chkTodos = document.getElementById('chkHallazgosTodos');
+            const thSel = document.getElementById('thHallazgosSelect');
+            if (thSel) thSel.style.display = modoAdmin ? '' : 'none';
+
+            if (!modoAdmin) {
+                seleccionHallazgosIds.clear();
+                if (bar) bar.style.display = 'none';
+                if (chkTodos) { chkTodos.checked = false; chkTodos.indeterminate = false; }
+                return;
+            }
+
+            const visiblesIds = listaHallazgosVisibleActual
+                .map(h => String(h.id || h.idHallazgo || ''))
+                .filter(Boolean);
+            const setVis = new Set(visiblesIds);
+            seleccionHallazgosIds.forEach(id => { if (!setVis.has(id)) seleccionHallazgosIds.delete(id); });
+
+            const selCount = seleccionHallazgosIds.size;
+            if (countEl) countEl.textContent = String(selCount);
+            if (bar) bar.style.display = selCount > 0 ? 'flex' : 'none';
+
+            if (chkTodos) {
+                chkTodos.checked = visiblesIds.length > 0 && selCount === visiblesIds.length;
+                chkTodos.indeterminate = selCount > 0 && selCount < visiblesIds.length;
+            }
+        }
+
+        function toggleSeleccionHallazgoItem(hid, checked) {
+            if (!modoAdmin || !hid) return;
+            if (checked) seleccionHallazgosIds.add(hid);
+            else seleccionHallazgosIds.delete(hid);
+            const tr = document.querySelector(`#hallazgosCuerpo tr[data-hid="${CSS.escape(hid)}"]`);
+            if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            actualizarBarraLoteHallazgos();
+        }
+
+        function toggleSeleccionTodosHallazgos(checked) {
+            if (!modoAdmin) return;
+            listaHallazgosVisibleActual.forEach(h => {
+                const hid = String(h.id || h.idHallazgo || '');
+                if (!hid) return;
+                if (checked) seleccionHallazgosIds.add(hid);
+                else seleccionHallazgosIds.delete(hid);
+            });
+            document.querySelectorAll('#hallazgosCuerpo .chk-hallazgo-item').forEach(chk => {
+                chk.checked = !!checked;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.toggle('row-selected-batch', !!checked);
+            });
+            actualizarBarraLoteHallazgos();
+        }
+
+        function limpiarSeleccionHallazgos() {
+            seleccionHallazgosIds.clear();
+            document.querySelectorAll('#hallazgosCuerpo .chk-hallazgo-item').forEach(chk => {
+                chk.checked = false;
+                const tr = chk.closest('tr');
+                if (tr) tr.classList.remove('row-selected-batch');
+            });
+            actualizarBarraLoteHallazgos();
+        }
+
+        async function confirmarEliminarSeleccionadosHallazgos() {
+            if (!modoAdmin || !seleccionHallazgosIds.size) return;
+            const ids = Array.from(seleccionHallazgosIds);
+            const result = await swalConInput({
+                title: `¿Mover ${ids.length} hallazgo${ids.length === 1 ? '' : 's'} a la papelera?`,
+                html: `<p class="mb-0">Los <strong>${ids.length}</strong> hallazgo(s) seleccionados se moverán a la Papelera de Reciclaje y podrás restaurarlos cuando necesites.</p>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: `Sí, mover (${ids.length})`,
+                confirmButtonColor: '#dc2626',
+                cancelButtonText: 'Cancelar',
+                allowOutsideClick: false
+            });
+            restaurarEstadoBody();
+            if (!result.isConfirmed) return;
+
+            showLoading();
+            try {
+                await window.SUPERVISION_FB.moverHallazgosAPapeleraLote(
+                    ids,
+                    (sesionActual && (sesionActual.displayName || sesionActual.supervisor)) || 'ADMINISTRADOR'
+                );
+                const idSet = new Set(ids);
+                rawHallazgosTodosFB = rawHallazgosTodosFB.filter(x => !idSet.has(String(x.id || x.idHallazgo || '')));
+                seleccionHallazgosIds.clear();
+                reconstruirDatasetDashboardDesdeSnapshots();
+                hideLoading();
+                Swal.fire({
+                    icon: 'success',
+                    title: `${ids.length} hallazgo(s) movidos a la papelera`,
+                    toast: true, position: 'top-end', showConfirmButton: false, timer: 2200
+                });
+            } catch (e) {
+                hideLoading();
+                console.error(e);
+                Swal.fire('Error', e.message || 'No se pudieron mover los hallazgos seleccionados.', 'error');
+            }
+        }
+
         function renderizarHallazgos() {
             const tbody = document.getElementById('hallazgosCuerpo');
             const vacio = document.getElementById('hallazgosVacio');
@@ -2875,15 +3368,17 @@
                 else if (filtroEstadoHallazgo !== 'TODOS' && filtroEstadoHallazgo !== 'VENCIDOS' && h.estado !== filtroEstadoHallazgo) return false;
 
                 if (q) {
-                    const blob = `${h.idHallazgo} ${h.proyecto} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.supervisor}`.toLowerCase();
+                    const blob = `${h.idHallazgo} ${h.proyecto} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.supervisor}`.toLowerCase();
                     if (!blob.includes(q)) return false;
                 }
                 return true;
             });
 
+            listaHallazgosVisibleActual = filtrados;
             tbody.innerHTML = '';
             if (filtrados.length === 0) {
                 if (vacio) vacio.style.display = 'block';
+                actualizarBarraLoteHallazgos();
                 return;
             }
             if (vacio) vacio.style.display = 'none';
@@ -2891,14 +3386,26 @@
             filtrados.forEach(h => {
                 const prioCls = h.prioridad === 'Crítica' ? 'prio-critica' : (h.prioridad === 'Baja' ? 'prio-baja' : 'prio-media');
                 const estadoCls = h.estado === 'Cerrado' ? 'status-cerrado' : (h.estado === 'En Proceso' ? 'status-proceso' : 'status-abierto');
+                const hid = String(h.id || h.idHallazgo || '');
                 const idEsc = escapeHtml(h.idHallazgo);
+                const hidEscAttr = escapeHtml(hid).replace(/'/g, "\\'");
+                const isSelected = modoAdmin && hid && seleccionHallazgosIds.has(hid);
                 const fotosBadge = `${h.fotoAntesUrl ? `<button type="button" class="btn btn-link p-0 me-1 align-baseline text-danger" onclick="verFotosHallazgoPorId('${idEsc}', 'antes')" title="Ver foto Antes"><i class="fas fa-camera"></i></button>` : ''}${h.fotoDespuesUrl ? `<button type="button" class="btn btn-link p-0 align-baseline text-success" onclick="verFotosHallazgoPorId('${idEsc}', 'despues')" title="Ver foto Después"><i class="fas fa-check-circle"></i></button>` : ''}`;
                 const proyLine = (mostrandoTodosProy && h.proyecto)
                     ? `<div class="mb-1"><span class="badge badge-proyecto">${escapeHtml(h.proyecto)}</span></div>`
                     : '';
 
+                const tdSelect = modoAdmin
+                    ? `<td class="text-center col-select-admin">
+                            <input type="checkbox" class="form-check-input chk-hallazgo-item" data-hid="${escapeHtml(hid)}" ${isSelected ? 'checked' : ''} onchange="toggleSeleccionHallazgoItem('${hidEscAttr}', this.checked)" aria-label="Seleccionar hallazgo">
+                       </td>`
+                    : '';
+
                 const tr = document.createElement('tr');
+                if (hid) tr.setAttribute('data-hid', hid);
+                if (isSelected) tr.classList.add('row-selected-batch');
                 tr.innerHTML = `
+                    ${tdSelect}
                     <td>
                         <div class="folio-code">${idEsc}</div>
                         <div class="small text-muted num-tabular">${escapeHtml(h.fechaCreacion || '')}</div>
@@ -2916,8 +3423,7 @@
                     </td>
                     <td><span class="prio-text ${prioCls}">${escapeHtml(h.prioridad)}</span></td>
                     <td>
-                        <div class="small fw-semibold">${escapeHtml(h.responsable || 'Sin asignar')}</div>
-                        <div class="small text-muted num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
+                        <div class="small fw-semibold num-tabular">${escapeHtml(h.fechaLimite || 'Sin fecha')}</div>
                         ${h.vencido ? '<div class="vencido-tag"><i class="fas fa-clock me-1"></i>Vencido</div>' : ''}
                     </td>
                     <td>
@@ -2928,6 +3434,7 @@
                 `;
                 tbody.appendChild(tr);
             });
+            actualizarBarraLoteHallazgos();
         }
 
         function verFotosHallazgoPorId(idHallazgo, cual = 'antes') {
@@ -2958,16 +3465,15 @@
 
         async function eliminarHallazgoConfirm(idHallazgo) {
             if (!modoAdmin) return;
-            const h = datosHallazgosGlobal.find(x => x.idHallazgo === idHallazgo);
-            const proyecto = (h && h.proyecto) || document.getElementById('filtroProyecto').value;
-            if (!proyecto || proyecto === 'TODOS') return;
+            const h = datosHallazgosGlobal.find(x => x.idHallazgo === idHallazgo || x.id === idHallazgo);
+            const hid = (h && (h.id || h.idHallazgo)) || idHallazgo;
 
             const res = await Swal.fire({
-                title: `¿Eliminar hallazgo ${idHallazgo}?`,
-                text: 'Esta acción eliminará el ticket de seguimiento de la hoja de hallazgos.',
+                title: `¿Mover hallazgo ${idHallazgo} a la papelera?`,
+                text: 'El hallazgo se moverá a la Papelera de Reciclaje y podrás restaurarlo cuando necesites.',
                 icon: 'warning',
                 showCancelButton: true,
-                confirmButtonText: 'Sí, eliminar',
+                confirmButtonText: 'Sí, mover a papelera',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#dc2626'
             });
@@ -2975,15 +3481,19 @@
 
             showLoading();
             try {
-                await window.SUPERVISION_FB.eliminarHallazgoAdmin(idHallazgo);
-                rawHallazgosTodosFB = rawHallazgosTodosFB.filter(x => x.idHallazgo !== idHallazgo && x.id !== idHallazgo);
+                await window.SUPERVISION_FB.moverHallazgoAPapelera(
+                    hid,
+                    (sesionActual && (sesionActual.displayName || sesionActual.supervisor)) || 'ADMINISTRADOR'
+                );
+                rawHallazgosTodosFB = rawHallazgosTodosFB.filter(x => x.idHallazgo !== hid && x.id !== hid);
+                seleccionHallazgosIds.delete(String(hid));
                 reconstruirDatasetDashboardDesdeSnapshots();
                 hideLoading();
-                Swal.fire({ icon: 'success', title: 'Hallazgo eliminado', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
+                Swal.fire({ icon: 'success', title: 'Hallazgo movido a la papelera', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
             } catch (e) {
                 hideLoading();
                 console.error(e);
-                Swal.fire('Error', e.message || 'No se pudo eliminar el hallazgo.', 'error');
+                Swal.fire('Error', e.message || 'No se pudo mover el hallazgo a la papelera.', 'error');
             }
         }
 
@@ -3247,7 +3757,7 @@
 
             ctx.fillStyle = '#94a3b8';
             ctx.font = '19px "Segoe UI", Arial, sans-serif';
-            const metaLine = `Estado: ${h.estado || 'Abierto'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}${h.responsable ? '  |  Resp: ' + h.responsable : ''}`;
+            const metaLine = `Estado: ${h.estado || 'Abierto'}  |  Prioridad: ${h.prioridad || 'Media'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}`;
             ctx.fillText(metaLine.slice(0, 96), pad, H - 22);
 
             const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
@@ -3421,7 +3931,7 @@
                     body: [
                         ['Ubicación', `${h.ubicacion || '—'}${h.subUbicacion ? ' / ' + h.subUbicacion : ''}`, 'Área', h.area || 'General'],
                         ['Reportado por', h.supervisor || '—', 'Fecha Detección', `${h.fechaCreacion || '—'} ${h.hora || ''}`.trim()],
-                        ['Responsable', h.responsable || 'Sin asignar', 'Prioridad / Límite', `${h.prioridad || 'Media'} · ${h.fechaLimite || '—'}`],
+                        ['Prioridad', h.prioridad || 'Media', 'Fecha Límite', h.fechaLimite || '—'],
                         ['Cerrado por', h.cerradoPor || '—', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
                     ],
                     columnStyles: {

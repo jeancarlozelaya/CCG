@@ -1839,9 +1839,27 @@ window.SUPERVISION_FB = (function () {
 
     async function cerrarSesionGoogle() {
         await ensureInit();
+        try {
+            await Promise.race([
+                authReadyPromise,
+                new Promise((resolve) => setTimeout(resolve, 2500))
+            ]);
+        } catch (e) {}
+        if (auth) {
+            try {
+                await sdk.signOut(auth);
+            } catch (e) {
+                console.warn('Error en primer intento de signOut:', e);
+            }
+            if (auth.currentUser) {
+                try { await sdk.signOut(auth); } catch (e) {}
+            }
+        }
         invalidarCacheSupervisores();
-        await limpiarTodosBuckets();
-        if (auth) await sdk.signOut(auth);
+        _supPhotosMem = null;
+        _supPhotosMemAt = 0;
+        try { localStorage.removeItem(SUP_PHOTOS_CACHE_KEY); } catch (e) {}
+        try { await limpiarTodosBuckets(); } catch (e) {}
     }
 
     // =========================================================================
@@ -2807,6 +2825,9 @@ window.SUPERVISION_FB = (function () {
         const targetSup = supNombreOpcional || (prevCached && prevCached.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
         const hoy = new Date();
         const fechaHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+        if (prevCached && prevCached.fechaProgramada && String(prevCached.fechaProgramada) > fechaHoy) {
+            return;
+        }
         try {
             await sdk.updateDoc(sdk.doc(db, 'sup_programaciones', progId), {
                 estado: 'Realizada',
@@ -3615,9 +3636,12 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function eliminarHallazgoAdmin(hallazgoId) {
+    async function moverHallazgoAPapelera(hallazgoId, eliminadoPor = 'ADMINISTRADOR') {
         await ensureInit();
         const path = `sup_hallazgos/${hallazgoId}`;
+        const now = new Date();
+        const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         try {
             let targetSup = '';
             const prevCached = await obtenerDocEnCacheLocal('sup_hallazgos', hallazgoId);
@@ -3629,6 +3653,9 @@ window.SUPERVISION_FB = (function () {
             }
             await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), {
                 eliminado: true,
+                fechaEliminacion: fechaElim,
+                horaEliminacion: horaElim,
+                eliminadoPor: truncar(eliminadoPor, 100),
                 updatedAt: sdk.serverTimestamp()
             });
             await parchearEliminarCache('sup_hallazgos', [hallazgoId]);
@@ -3638,6 +3665,179 @@ window.SUPERVISION_FB = (function () {
             return { id: hallazgoId };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarHallazgoAdmin(hallazgoId, eliminadoPor = 'ADMINISTRADOR') {
+        return moverHallazgoAPapelera(hallazgoId, eliminadoPor);
+    }
+
+    async function moverHallazgosAPapeleraLote(hallazgoIds, eliminadoPor = 'ADMINISTRADOR') {
+        await ensureInit();
+        const ids = Array.from(new Set((hallazgoIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_hallazgos';
+        const now = new Date();
+        const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+        const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const actor = truncar(eliminadoPor, 100);
+        try {
+            const cambiosNotif = [];
+            for (const hid of ids) {
+                const prev = await obtenerDocEnCacheLocal('sup_hallazgos', hid);
+                if (prev && prev.supervisor) {
+                    cambiosNotif.push({ supervisor: prev.supervisor, col: 'sup_hallazgos', docId: hid, eliminado: true });
+                }
+            }
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(hid => {
+                    batch.update(sdk.doc(db, 'sup_hallazgos', hid), {
+                        eliminado: true,
+                        fechaEliminacion: fechaElim,
+                        horaEliminacion: horaElim,
+                        eliminadoPor: actor,
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                });
+                await batch.commit();
+            }
+            await parchearEliminarCache('sup_hallazgos', ids);
+            if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function obtenerPapeleraHallazgos() {
+        await ensureInit();
+        const path = 'sup_hallazgos';
+        try {
+            const q = sdk.query(sdk.collection(db, path), sdk.where('eliminado', '==', true), sdk.limit(500));
+            const snap = await sdk.getDocs(q);
+            const items = snap.docs.map(d => {
+                const h = d.data() || {};
+                return {
+                    id: d.id,
+                    idHallazgo: h.idHallazgo || d.id,
+                    reporteId: h.reporteId || '',
+                    proyecto: h.proyecto || '',
+                    ubicacion: h.ubicacion || '',
+                    subUbicacion: h.subUbicacion || '',
+                    area: h.area || '',
+                    hallazgo: h.hallazgo || '',
+                    observacion: h.observacion || '',
+                    prioridad: h.prioridad || 'Media',
+                    estado: h.estado || 'Abierto',
+                    supervisor: h.supervisor || '',
+                    fechaCreacion: h.fechaCreacion || '',
+                    fechaLimite: h.fechaLimite || '',
+                    fotoAntesUrl: h.fotoAntesUrl || '',
+                    fotoDespuesUrl: h.fotoDespuesUrl || '',
+                    fechaEliminacion: h.fechaEliminacion || '',
+                    horaEliminacion: h.horaEliminacion || '',
+                    eliminadoPor: h.eliminadoPor || ''
+                };
+            });
+            items.sort((a, b) => String(b.fechaEliminacion || b.fechaCreacion || '').localeCompare(String(a.fechaEliminacion || a.fechaCreacion || '')));
+            return items;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function restaurarHallazgoDePapelera(hallazgoId) {
+        await ensureInit();
+        const path = `sup_hallazgos/${hallazgoId}`;
+        try {
+            const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId)).catch(() => null);
+            const targetSup = snapPrev && snapPrev.exists() ? String(snapPrev.data()?.supervisor || '') : '';
+            await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId), {
+                eliminado: false,
+                fechaEliminacion: '',
+                horaEliminacion: '',
+                eliminadoPor: '',
+                updatedAt: sdk.serverTimestamp()
+            });
+            await marcarDeltaPendiente('sup_hallazgos');
+            if (targetSup) {
+                await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_hallazgos', docId: hallazgoId, eliminado: false }]);
+            }
+            return { id: hallazgoId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function restaurarHallazgosDePapeleraLote(hallazgoIds) {
+        await ensureInit();
+        const ids = Array.from(new Set((hallazgoIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_hallazgos';
+        try {
+            const cambiosNotif = [];
+            if (ids.length <= 50) {
+                const snaps = await Promise.all(ids.map(hid => sdk.getDoc(sdk.doc(db, 'sup_hallazgos', hid)).catch(() => null)));
+                snaps.forEach((s, idx) => {
+                    if (s && s.exists() && s.data()?.supervisor) {
+                        cambiosNotif.push({ supervisor: s.data().supervisor, col: 'sup_hallazgos', docId: ids[idx], eliminado: false });
+                    }
+                });
+            }
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(hid => {
+                    batch.update(sdk.doc(db, 'sup_hallazgos', hid), {
+                        eliminado: false,
+                        fechaEliminacion: '',
+                        horaEliminacion: '',
+                        eliminadoPor: '',
+                        updatedAt: sdk.serverTimestamp()
+                    });
+                });
+                await batch.commit();
+            }
+            await marcarDeltaPendiente('sup_hallazgos');
+            if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarHallazgoDefinitivo(hallazgoId) {
+        await ensureInit();
+        const path = `sup_hallazgos/${hallazgoId}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_hallazgos', hallazgoId));
+            await parchearEliminarCache('sup_hallazgos', [hallazgoId]);
+            return { id: hallazgoId };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
+    }
+
+    async function eliminarHallazgosDefinitivoLote(hallazgoIds) {
+        await ensureInit();
+        const ids = Array.from(new Set((hallazgoIds || []).map(x => String(x || '').trim()).filter(Boolean)));
+        if (!ids.length) return { count: 0 };
+        const path = 'sup_hallazgos';
+        try {
+            const CHUNK = 400;
+            for (let i = 0; i < ids.length; i += CHUNK) {
+                const batch = sdk.writeBatch(db);
+                ids.slice(i, i + CHUNK).forEach(hid => {
+                    batch.delete(sdk.doc(db, 'sup_hallazgos', hid));
+                });
+                await batch.commit();
+            }
+            await parchearEliminarCache('sup_hallazgos', ids);
+            return { count: ids.length };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
         }
     }
 
@@ -5310,6 +5510,13 @@ window.SUPERVISION_FB = (function () {
         actualizarFotosHallazgosDesdeDrive,
         actualizarHallazgo,
         eliminarHallazgoAdmin,
+        moverHallazgoAPapelera,
+        moverHallazgosAPapeleraLote,
+        obtenerPapeleraHallazgos,
+        restaurarHallazgoDePapelera,
+        restaurarHallazgosDePapeleraLote,
+        eliminarHallazgoDefinitivo,
+        eliminarHallazgosDefinitivoLote,
         moverReporteAPapelera,
         moverReportesAPapeleraLote,
         obtenerPapeleraGeneral,

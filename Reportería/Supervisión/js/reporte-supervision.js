@@ -1486,10 +1486,11 @@ function estamparFechaHoraEnFoto(dataUrl) {
 }
 
 async function handleCameraPhoto(file) {
-    if (!currentPreviewId || !db) return;
-    if (!selectedFiles[currentPreviewId]) selectedFiles[currentPreviewId] = [];
-    const previewContainer = document.getElementById(currentPreviewId);
-    const tempSpinner = $(`<div class="image-preview-item text-center p-3"><div class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Cargando...</span></div></div>`);
+    const targetPreviewId = currentPreviewId;
+    if (!targetPreviewId || !db) return;
+    if (!selectedFiles[targetPreviewId]) selectedFiles[targetPreviewId] = [];
+    const previewContainer = document.getElementById(targetPreviewId);
+    const tempSpinner = $(`<div class="image-preview-item text-center p-3" data-temp-spinner="1"><div class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Cargando...</span></div></div>`);
     if (previewContainer) previewContainer.appendChild(tempSpinner[0]);
     try {
         let base64Data = await compressImage(file, 0.88, 2000);
@@ -1497,22 +1498,9 @@ async function handleCameraPhoto(file) {
             base64Data = await estamparFechaHoraEnFoto(base64Data);
         }
         const newId = await saveImageToDB(base64Data);
-        selectedFiles[currentPreviewId].push(newId);
+        selectedFiles[targetPreviewId].push(newId);
         tempSpinner.remove();
-        const div = document.createElement("div");
-        div.classList.add("image-preview-item");
-        div.innerHTML = `<img src="${base64Data}" alt="Vista previa ${newId}" loading="lazy" decoding="async">`;
-        div.onclick = function() { openPhotoPreview(currentPreviewId, selectedFiles[currentPreviewId].length - 1); };
-        if (previewContainer) previewContainer.appendChild(div);
-        const $counter = $(`.foto-chip-count[data-count-for="${currentPreviewId}"]`);
-        if ($counter.length) {
-            $counter.text(selectedFiles[currentPreviewId].length);
-            if (selectedFiles[currentPreviewId].length > 0) $counter.addClass('has-fotos');
-            else $counter.removeClass('has-fotos');
-        }
-        if (previewContainer && window.PibrisaUI && typeof window.PibrisaUI.syncEvidenceBlock === 'function') {
-            window.PibrisaUI.syncEvidenceBlock(previewContainer, selectedFiles[currentPreviewId].length);
-        }
+        await renderFotosPreview(targetPreviewId, { preloaded: { [String(newId)]: base64Data } });
         await saveSession();
     } catch (error) {
         console.error("Error guardando foto en DB:", error);
@@ -1837,16 +1825,7 @@ async function aceptarFotoCapturada() {
         if (!selectedFiles[targetPreviewId]) selectedFiles[targetPreviewId] = [];
         selectedFiles[targetPreviewId].push(newId);
 
-        await renderFotosPreview(targetPreviewId);
-        const $counter = $(`.foto-chip-count[data-count-for="${targetPreviewId}"]`);
-        if ($counter.length) {
-            $counter.text(selectedFiles[targetPreviewId].length);
-            if (selectedFiles[targetPreviewId].length > 0) $counter.addClass('has-fotos');
-        }
-        const _pc = document.getElementById(targetPreviewId);
-        if (_pc && window.PibrisaUI && typeof window.PibrisaUI.syncEvidenceBlock === 'function') {
-            window.PibrisaUI.syncEvidenceBlock(_pc, selectedFiles[targetPreviewId].length);
-        }
+        await renderFotosPreview(targetPreviewId, { preloaded: { [String(newId)]: base64Data } });
         await saveSession();
     } catch (err) {
         console.error('Error aceptando foto:', err);
@@ -2000,7 +1979,10 @@ async function openPhotoPreview(previewId, startIndex = 0) {
                         abrirAnotadorFoto(item.src, async (nuevaBase64) => {
                             try {
                                 await updateImageInDB(item.id, nuevaBase64);
-                                await renderFotosPreview(previewId);
+                                await renderFotosPreview(previewId, {
+                                    preloaded: { [String(item.id)]: nuevaBase64 },
+                                    updatedIds: [item.id]
+                                });
                                 try { await saveSession(); } catch {}
                                 Swal.fire({ icon: 'success', title: 'Foto marcada guardada', toast: true, position: 'top-end', showConfirmButton: false, timer: 1800 });
                             } catch (err) {
@@ -3080,39 +3062,155 @@ function clearImageDB() {
     });
 }
 
-async function renderFotosPreview(previewId) {
+async function renderFotosPreview(previewId, options = {}) {
     const previewContainer = document.getElementById(previewId);
     if (!previewContainer) return;
-    previewContainer.innerHTML = '';
-    const idArray = selectedFiles[previewId] || [];
-    const $counter = $(`.foto-chip-count[data-count-for="${previewId}"]`);
-    if ($counter.length) {
-        $counter.text(idArray.length);
-        if (idArray.length > 0) $counter.addClass('has-fotos'); else $counter.removeClass('has-fotos');
+
+    const renderSeq = (previewContainer.__renderSeq || 0) + 1;
+    previewContainer.__renderSeq = renderSeq;
+
+    const preloaded = (options && options.preloaded && typeof options.preloaded === 'object') ? options.preloaded : null;
+    const updatedSet = new Set(Array.isArray(options && options.updatedIds) ? options.updatedIds.map(String) : []);
+    const idArray = Array.isArray(selectedFiles[previewId]) ? [...selectedFiles[previewId]] : [];
+
+    const syncCounters = (count) => {
+        const $counter = $(`.foto-chip-count[data-count-for="${previewId}"]`);
+        if ($counter.length) {
+            $counter.text(count);
+            if (count > 0) $counter.addClass('has-fotos'); else $counter.removeClass('has-fotos');
+        }
+        if (window.PibrisaUI && typeof window.PibrisaUI.syncEvidenceBlock === 'function') {
+            window.PibrisaUI.syncEvidenceBlock(previewContainer, count);
+        }
+    };
+
+    if (idArray.length === 0) {
+        previewContainer.innerHTML = '';
+        syncCounters(0);
+        return;
     }
-    if (window.PibrisaUI && typeof window.PibrisaUI.syncEvidenceBlock === 'function') {
-        window.PibrisaUI.syncEvidenceBlock(previewContainer, idArray.length);
+
+    if (!db && !preloaded) {
+        previewContainer.innerHTML = '<p class="text-danger">Error: DB de fotos no lista.</p>';
+        syncCounters(idArray.length);
+        return;
     }
-    if (!db && idArray.length > 0) { previewContainer.innerHTML = '<p class="text-danger">Error: DB de fotos no lista.</p>'; return; }
-    const fragment = document.createDocumentFragment();
+
+    const existingMap = new Map();
+    Array.from(previewContainer.children).forEach((child) => {
+        const eid = child.getAttribute && child.getAttribute('data-id');
+        if (eid && child.classList && child.classList.contains('image-preview-item')) {
+            existingMap.set(String(eid), child);
+        }
+    });
+
+    const resolvedItems = [];
+    const missingIds = [];
+
     for (let i = 0; i < idArray.length; i++) {
         const id = idArray[i];
+        const idStr = String(id);
+        const existingNode = existingMap.get(idStr) || null;
+        const needsUpdate = updatedSet.has(idStr);
+        const preloadedSrc = preloaded && Object.prototype.hasOwnProperty.call(preloaded, idStr) ? preloaded[idStr] : null;
+
+        if (existingNode && !needsUpdate && !preloadedSrc) {
+            resolvedItems.push({ id, idStr, node: existingNode, src: null, updated: false });
+            continue;
+        }
+        if (preloadedSrc) {
+            resolvedItems.push({ id, idStr, node: existingNode, src: preloadedSrc, updated: true });
+            continue;
+        }
         try {
-            const base64String = await getImageFromDB(id);
+            const base64String = db ? await getImageFromDB(id) : null;
+            if (previewContainer.__renderSeq !== renderSeq) return;
             if (base64String) {
-                const div = document.createElement("div");
-                div.classList.add("image-preview-item");
-                div.setAttribute('data-id', id);
-                div.setAttribute('data-index', i);
-                div.setAttribute('data-preview-id', previewId);
-                div.style.cursor = 'pointer';
-                div.onclick = function() { openPhotoPreview(previewId, i); };
-                div.innerHTML = `<img src="${base64String}" alt="Vista previa ${id}" loading="lazy" decoding="async">`;
-                fragment.appendChild(div);
-            } else { selectedFiles[previewId] = selectedFiles[previewId].filter(dbId => dbId !== id); saveSession(); }
-        } catch (error) { console.error(`Error al cargar imagen ID ${id}:`, error); }
+                resolvedItems.push({ id, idStr, node: existingNode, src: base64String, updated: true });
+            } else {
+                missingIds.push(id);
+            }
+        } catch (error) {
+            console.error(`Error al cargar imagen ID ${id}:`, error);
+        }
     }
-    previewContainer.appendChild(fragment);
+
+    if (previewContainer.__renderSeq !== renderSeq) return;
+
+    if (missingIds.length > 0 && Array.isArray(selectedFiles[previewId])) {
+        const missingSet = new Set(missingIds.map(String));
+        selectedFiles[previewId] = selectedFiles[previewId].filter(dbId => !missingSet.has(String(dbId)));
+        try { saveSession(); } catch {}
+    }
+
+    const desiredNodes = [];
+    const decodePromises = [];
+
+    for (let idx = 0; idx < resolvedItems.length; idx++) {
+        const item = resolvedItems[idx];
+        let div = item.node;
+
+        if (!div) {
+            div = document.createElement('div');
+            div.classList.add('image-preview-item');
+            div.setAttribute('data-id', item.id);
+            div.setAttribute('data-preview-id', previewId);
+            div.style.cursor = 'pointer';
+
+            const img = document.createElement('img');
+            img.alt = `Vista previa ${item.id}`;
+            img.decoding = 'sync';
+            img.src = item.src;
+            div.appendChild(img);
+
+            if (typeof img.decode === 'function') {
+                decodePromises.push(
+                    Promise.race([
+                        img.decode().catch(() => {}),
+                        new Promise(r => setTimeout(r, 120))
+                    ])
+                );
+            }
+        } else if (item.updated && item.src) {
+            let img = div.querySelector('img');
+            if (!img) {
+                img = document.createElement('img');
+                img.alt = `Vista previa ${item.id}`;
+                div.innerHTML = '';
+                div.appendChild(img);
+            }
+            img.decoding = 'sync';
+            img.src = item.src;
+        }
+
+        div.setAttribute('data-index', idx);
+        div.setAttribute('data-preview-id', previewId);
+        div.style.cursor = 'pointer';
+        div.onclick = function() { openPhotoPreview(previewId, idx); };
+        desiredNodes.push(div);
+    }
+
+    if (decodePromises.length > 0) {
+        await Promise.all(decodePromises);
+        if (previewContainer.__renderSeq !== renderSeq) return;
+    }
+
+    const keepSet = new Set(desiredNodes);
+    Array.from(previewContainer.children).forEach((child) => {
+        if (!keepSet.has(child) && !child.hasAttribute('data-temp-spinner')) {
+            previewContainer.removeChild(child);
+        }
+    });
+
+    for (let idx = 0; idx < desiredNodes.length; idx++) {
+        const node = desiredNodes[idx];
+        const currentAtIdx = previewContainer.children[idx] || null;
+        if (currentAtIdx !== node) {
+            previewContainer.insertBefore(node, currentAtIdx);
+        }
+    }
+
+    syncCounters(desiredNodes.length);
 }
 
 // =========================================================================

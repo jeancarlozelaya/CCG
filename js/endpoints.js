@@ -16,7 +16,7 @@
         DEVOLUCIONES_ENVIAR: 'https://script.google.com/macros/s/AKfycby4vHmykcI3nttQgVopnYwu9DyYrlt_MFN_NLYI0w6GXY-EwkZUkigLsoA-lcgi-kcgFg/exec',
         DEVOLUCIONES_OBTENER: 'https://script.google.com/macros/s/AKfycby4vHmykcI3nttQgVopnYwu9DyYrlt_MFN_NLYI0w6GXY-EwkZUkigLsoA-lcgi-kcgFg/exec',
         EMPLEADOS_ENVIAR: 'https://script.google.com/macros/s/AKfycbzqcWug6A0Je0f8qnxqEJMebDifpu49Xy8ANmsZuaXwL_Q027OQoCZeeC_7jl80C1NwTQ/exec',
-        EMPLEADOS_GLOBAL: 'https://script.google.com/macros/s/AKfycbxBNUAM6Ee_SD0t2n-muo-0qWb9_EJiBRl7fNEFBWi3hvBYjObx8yUvyLvy9c-exqA/exec',
+        EMPLEADOS_GLOBAL: 'https://script.google.com/macros/s/AKfycbw3tZCykeQY12DKJK80j7mBIm5hl2-bpJ2vswy5lPVG48j0jAm_Ry32cGCtiqEfr78/exec',
         EMPLEADOS_OBTENER: 'https://script.google.com/macros/s/AKfycbzqcWug6A0Je0f8qnxqEJMebDifpu49Xy8ANmsZuaXwL_Q027OQoCZeeC_7jl80C1NwTQ/exec',
         ENCUESTAS_ADMIN: 'https://script.google.com/macros/s/AKfycbyeZahBmO8b3TH9Oo9-XOQThnBwOo9u52R-1sTtGmbctT1W6wi-Pp3UjAOCDt1Z930/exec',
         ENCUESTA_BIENESTAR: 'https://script.google.com/macros/s/AKfycbyeZahBmO8b3TH9Oo9-XOQThnBwOo9u52R-1sTtGmbctT1W6wi-Pp3UjAOCDt1Z930/exec',

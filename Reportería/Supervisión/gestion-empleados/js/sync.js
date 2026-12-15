@@ -368,3 +368,4 @@ const PB_SYNC = {
         }
     }
 };
+window.PB_SYNC = PB_SYNC;

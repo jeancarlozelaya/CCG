@@ -222,6 +222,7 @@ const PB_DB = {
         } catch (e) {}
     }
 };
+window.PB_DB = PB_DB;
 
 // ==================== INTEGRACIÓN DE SUBPÁGINAS EN IFRAME ====================
 (function inicializarIntegracionSubpagina() {

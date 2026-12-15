@@ -1970,6 +1970,10 @@ window.SUPERVISION_FB = (function () {
                 const nomKey = String(data.nombre || '').trim().toLowerCase();
                 const acc = accesoPorSupId[d.id] || accesoPorNombre[nomKey] || null;
                 const matchUsr = uidPorNombre[nomKey];
+                const fotoFinal = String((matchUsr && matchUsr.photoUrl) || data.photoUrl || mapaFotos[nomKey] || '').trim();
+                if (nomKey && fotoFinal && !mapaFotos[nomKey]) {
+                    mapaFotos[nomKey] = fotoFinal;
+                }
                 return {
                     id: d.id,
                     nombre: data.nombre || '',
@@ -1977,9 +1981,10 @@ window.SUPERVISION_FB = (function () {
                     estado: data.estado || 'Activo',
                     rol: (acc && acc.rol === 'admin') ? 'admin' : 'supervisor',
                     linkedUid: (acc && acc.linkedUid) || data.linkedUid || (matchUsr ? matchUsr.uid : ''),
-                    photoUrl: (matchUsr && matchUsr.photoUrl) || mapaFotos[nomKey] || ''
+                    photoUrl: fotoFinal
                 };
             }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+            guardarCacheFotosSupervisores(mapaFotos);
             _adminRosterCache = lista;
             _adminRosterCacheAt = Date.now();
             try {
@@ -2372,6 +2377,19 @@ window.SUPERVISION_FB = (function () {
     // PROGRAMACIONES (TIEMPO REAL + LOTE + CANCELACIÓN)
     // =========================================================================
 
+    const TIPOS_ACTIVIDAD_AGENDA = [
+        'Supervisión',
+        'Entrega de Planillas',
+        'Visita Eventual',
+        'Realizar Pedido',
+        'Otra Actividad'
+    ];
+
+    function normalizarTipoActividad(tipo) {
+        const val = String(tipo || '').trim();
+        return TIPOS_ACTIVIDAD_AGENDA.includes(val) ? val : 'Supervisión';
+    }
+
     function construirDocProgramacion(item, sesion) {
         const fecha = truncar(item.fechaProgramada, 10);
         const horaIni = truncar(item.horaInicio || item.horaProgramada || '08:00', 5);
@@ -2384,10 +2402,16 @@ window.SUPERVISION_FB = (function () {
             item.supervisorUid || (sesion.role === 'admin' && supNombre !== sesion.supervisor ? slugId(supNombre, 'sup') : sesion.uid),
             128
         );
+        const tipoActividad = normalizarTipoActividad(item.tipoActividad);
+        const actividadDetalle = tipoActividad === 'Otra Actividad'
+            ? truncar(item.actividadDetalle || '', 120)
+            : '';
         const docData = {
             supervisorUid: supUid,
             supervisor: supNombre,
-            proyecto: truncar(item.proyecto, 120),
+            tipoActividad: tipoActividad,
+            actividadDetalle: actividadDetalle,
+            proyecto: truncar(item.proyecto || '', 120),
             ubicacion: truncar(item.ubicacion || '', 160),
             subUbicacion: truncar(item.subUbicacion || '', 160),
             fechaProgramada: fecha,
@@ -2496,11 +2520,15 @@ window.SUPERVISION_FB = (function () {
             horaFin = `${String(Math.floor(tot / 60)).padStart(2, '0')}:${String(tot % 60).padStart(2, '0')}`;
         }
         const est = x.estado || 'Programada';
+        const tipoActividad = normalizarTipoActividad(x.tipoActividad);
+        const actividadDetalle = tipoActividad === 'Otra Actividad' ? String(x.actividadDetalle || '') : '';
         return {
             id: docId,
             supervisorUid: x.supervisorUid || '',
             supervisor: x.supervisor || '',
             colaborador: x.supervisor || '',
+            tipoActividad: tipoActividad,
+            actividadDetalle: actividadDetalle,
             proyecto: x.proyecto || '',
             ubicacion: x.ubicacion || '',
             subUbicacion: x.subUbicacion || '',
@@ -2750,10 +2778,16 @@ window.SUPERVISION_FB = (function () {
             const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
             const supNombre = truncar(cambios.supervisor || cambios.colaborador, 100);
             const supUid = await resolverUidSupervisorPorNombreAdmin(supNombre);
+            const tipoActividad = normalizarTipoActividad(cambios.tipoActividad);
+            const actividadDetalle = tipoActividad === 'Otra Actividad'
+                ? truncar(cambios.actividadDetalle || '', 120)
+                : '';
             const updatePayload = {
                 supervisorUid: truncar(supUid, 128),
                 supervisor: supNombre,
-                proyecto: truncar(cambios.proyecto, 120),
+                tipoActividad: tipoActividad,
+                actividadDetalle: actividadDetalle,
+                proyecto: truncar(cambios.proyecto || '', 120),
                 ubicacion: truncar(cambios.ubicacion || '', 160),
                 subUbicacion: truncar(cambios.subUbicacion || '', 160),
                 fechaProgramada: fecha,
@@ -2771,6 +2805,8 @@ window.SUPERVISION_FB = (function () {
                 supervisorUid: updatePayload.supervisorUid,
                 supervisor: supNombre,
                 colaborador: supNombre,
+                tipoActividad: tipoActividad,
+                actividadDetalle: actividadDetalle,
                 proyecto: updatePayload.proyecto,
                 ubicacion: updatePayload.ubicacion,
                 subUbicacion: updatePayload.subUbicacion,
@@ -5061,9 +5097,18 @@ window.SUPERVISION_FB = (function () {
         try {
             const esAdmin = await verificarEsAdmin(user);
             if (!esAdmin) return cached;
-            const snap = await sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(200)));
+            const [usrSnap, supSnap] = await Promise.all([
+                sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(200))),
+                sdk.getDocs(sdk.query(sdk.collection(db, 'sup_supervisores'), sdk.limit(200))).catch(() => ({ docs: [] }))
+            ]);
             const mapa = {};
-            snap.docs.forEach((d) => {
+            (supSnap.docs || []).forEach((d) => {
+                const s = d.data() || {};
+                const nomKey = String(s.nombre || '').trim().toLowerCase();
+                const url = String(s.photoUrl || '').trim();
+                if (nomKey && url) mapa[nomKey] = url;
+            });
+            usrSnap.docs.forEach((d) => {
                 const u = d.data() || {};
                 const nomKey = String(u.nombre || '').trim().toLowerCase();
                 const url = String(u.photoUrl || '').trim();
@@ -5133,6 +5178,117 @@ window.SUPERVISION_FB = (function () {
 
         await actualizarFotoPerfil(uploadedUrl);
         return { photoUrl: uploadedUrl };
+    }
+
+    async function actualizarFotoPerfilUsuarioAdmin({ supervisorId = '', linkedUid = '', nombre = '', photoUrl = '' } = {}) {
+        const adminUser = await waitForAuthReady();
+        if (!adminUser) throw new Error('Debes iniciar sesión como administrador.');
+        const esAdmin = await verificarEsAdmin(adminUser);
+        if (!esAdmin) throw new Error('Solo los administradores pueden actualizar fotos de otros usuarios.');
+
+        const urlLimpia = truncar(photoUrl || '', 500);
+        const supId = truncar(supervisorId || '', 128);
+        const nomLimpio = truncar(nombre || '', 100);
+        let uidObjetivo = truncar(linkedUid || '', 128);
+
+        if (!uidObjetivo && nomLimpio) {
+            try {
+                const usrSnap = await sdk.getDocs(sdk.query(sdk.collection(db, 'sup_usuarios'), sdk.limit(150)));
+                const nomKey = nomLimpio.toLowerCase();
+                const found = usrSnap.docs.find((d) => String((d.data() || {}).nombre || '').trim().toLowerCase() === nomKey);
+                if (found) uidObjetivo = found.id;
+            } catch (e) {}
+        }
+
+        let actualizado = false;
+        if (supId) {
+            const supRef = sdk.doc(db, 'sup_supervisores', supId);
+            const supSnap = await sdk.getDoc(supRef).catch(() => null);
+            if (supSnap && supSnap.exists()) {
+                await sdk.updateDoc(supRef, {
+                    photoUrl: urlLimpia,
+                    updatedAt: sdk.serverTimestamp()
+                });
+                actualizado = true;
+            }
+        }
+
+        if (uidObjetivo) {
+            const usrRef = sdk.doc(db, 'sup_usuarios', uidObjetivo);
+            const usrSnap = await sdk.getDoc(usrRef).catch(() => null);
+            if (usrSnap && usrSnap.exists()) {
+                await sdk.updateDoc(usrRef, {
+                    photoUrl: urlLimpia,
+                    updatedAt: sdk.serverTimestamp()
+                });
+                actualizado = true;
+            }
+            if (uidObjetivo === adminUser.uid) {
+                try {
+                    await sdk.updateProfile(adminUser, { photoURL: urlLimpia });
+                } catch (eAuth) {}
+            }
+        }
+
+        if (!actualizado) {
+            throw new Error('No se encontró el perfil del usuario para actualizar su foto.');
+        }
+
+        const nomKey = nomLimpio.toLowerCase();
+        if (nomKey) {
+            const currentMap = leerCacheFotosSupervisores();
+            if (urlLimpia) currentMap[nomKey] = urlLimpia;
+            else delete currentMap[nomKey];
+            guardarCacheFotosSupervisores(currentMap);
+        }
+        _adminRosterCache = null;
+
+        return {
+            photoUrl: urlLimpia,
+            supervisorId: supId,
+            linkedUid: uidObjetivo,
+            esPropio: Boolean(uidObjetivo && uidObjetivo === adminUser.uid)
+        };
+    }
+
+    async function subirYGuardarFotoPerfilParaUsuario({ supervisorId = '', linkedUid = '', nombre = '', file } = {}) {
+        const adminUser = await waitForAuthReady();
+        if (!adminUser) throw new Error('Debes iniciar sesión como administrador.');
+        const esAdmin = await verificarEsAdmin(adminUser);
+        if (!esAdmin) throw new Error('Solo los administradores pueden editar fotos del equipo.');
+        if (!file) throw new Error('Selecciona una imagen válida.');
+
+        const endpoint = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_ENVIAR;
+        if (!endpoint) throw new Error('No se encontró el servicio de carga de imágenes.');
+
+        const dataUrl = await procesarAvatarCuadradoDataUrl(file, 256, 0.84);
+        const tag = String(linkedUid || supervisorId || nombre || 'usr').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36) || 'usr';
+        const nombreArchivo = `AVATAR_${tag}_${Date.now()}.jpg`;
+
+        const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+                action: 'subirFotoEvidencia',
+                proyecto: '_Perfiles',
+                nombreArchivo: nombreArchivo,
+                fotoBase64: dataUrl
+            })
+        });
+        const json = await resp.json().catch(() => null);
+        const uploadedUrl = json && json.status === 'success' && json.data && json.data.url
+            ? String(json.data.url).trim()
+            : '';
+        if (!uploadedUrl) {
+            throw new Error((json && json.message) || 'No se pudo subir la foto. Intenta de nuevo.');
+        }
+
+        return await actualizarFotoPerfilUsuarioAdmin({
+            supervisorId,
+            linkedUid,
+            nombre,
+            photoUrl: uploadedUrl
+        });
     }
 
     // =========================================================================
@@ -5619,8 +5775,11 @@ window.SUPERVISION_FB = (function () {
         leerCachePoliticaGps,
         actualizarFotoPerfil,
         subirYGuardarFotoPerfil,
+        actualizarFotoPerfilUsuarioAdmin,
+        subirYGuardarFotoPerfilParaUsuario,
         leerCacheFotosSupervisores,
         obtenerMapaFotosSupervisores,
+        TIPOS_ACTIVIDAD_AGENDA,
         obtenerResumenConsumoFirebase,
         forzarEnvioConsumoFirebase,
         registrarOperacionFirebase

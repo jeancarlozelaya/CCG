@@ -111,6 +111,38 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
+function esSupervisionProyecto(item) {
+    return !item || !item.tipoActividad || item.tipoActividad === 'Supervisión';
+}
+
+function obtenerTituloAgendaItem(item) {
+    if (!item) return '';
+    if (esSupervisionProyecto(item)) return item.proyecto || 'Supervisión';
+    if (item.tipoActividad === 'Otra Actividad') {
+        return (item.actividadDetalle || '').trim() || 'Otra Actividad';
+    }
+    return item.tipoActividad || 'Actividad';
+}
+
+function obtenerIconoTipoActividad(tipo) {
+    switch (tipo) {
+        case 'Entrega de Planillas': return 'fa-file-invoice-dollar';
+        case 'Visita Eventual': return 'fa-route';
+        case 'Realizar Pedido': return 'fa-box-open';
+        case 'Otra Actividad': return 'fa-calendar-day';
+        default: return 'fa-clipboard-check';
+    }
+}
+
+function obtenerSubtituloAgendaItem(item) {
+    if (!item) return '';
+    if (esSupervisionProyecto(item)) {
+        return [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
+    }
+    const lugar = [item.proyecto, item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ');
+    return lugar || 'Actividad general';
+}
+
 function obtenerFechaHoyISO() {
     const d = new Date();
     const y = d.getFullYear();
@@ -490,7 +522,13 @@ function recalcularResumenLocal() {
     if (!Array.isArray(resumenEquipoMes) || resumenEquipoMes.length === 0) return;
     const norm = v => String(v || '').trim().toLowerCase();
     resumenEquipoMes.forEach(row => {
-        const suyos = programacionMes.filter(it => norm(it.colaborador) === norm(row.supervisor) && !it.cancelada && it.estado !== 'Cancelada');
+        // El % de cumplimiento se calcula únicamente con supervisiones de proyectos
+        const suyos = programacionMes.filter(it =>
+            esSupervisionProyecto(it) &&
+            norm(it.colaborador) === norm(row.supervisor) &&
+            !it.cancelada &&
+            it.estado !== 'Cancelada'
+        );
         let real = 0, pend = 0, atras = 0;
         suyos.forEach(it => {
             const est = resolverEstadoLocal(it);
@@ -539,7 +577,7 @@ function reconstruirVistaDesdeSnapshots() {
             }
             let realizada = p.estado === 'Realizada' || Boolean(p.realizada);
             let fechaReal = p.fechaRealizada || p.fechaRealizacion || '';
-            if (!realizada) {
+            if (!realizada && esSupervisionProyecto(p)) {
                 const matchRep = reportesMes.find(r =>
                     (r.programacionId && r.programacionId === p.id) ||
                     (norm(r.supervisor) === norm(p.colaborador || p.supervisor) &&
@@ -604,6 +642,7 @@ function reconstruirVistaDesdeSnapshots() {
 
     progMesLista.forEach(p => {
         if (p.cancelada || p.estado === 'Cancelada') return;
+        if (!esSupervisionProyecto(p)) return;
         const row = buscarSup(p.colaborador || p.supervisor);
         if (!row) return;
         row.programadas++;
@@ -827,16 +866,21 @@ function renderizarKPIs() {
     let realizadas = 0;
     let pendientes = 0;
     let atrasadas = 0;
-    let canceladas = 0;
+    let total = 0;
+    let otrasActivas = 0;
     items.forEach(it => {
         const est = resolverEstadoLocal(it);
-        if (est === 'Cancelada') canceladas++;
-        else if (est === 'Realizada') realizadas++;
+        if (est === 'Cancelada') return;
+        if (!esSupervisionProyecto(it)) {
+            otrasActivas++;
+            return;
+        }
+        total++;
+        if (est === 'Realizada') realizadas++;
         else if (est === 'Atrasada') atrasadas++;
         else pendientes++;
     });
 
-    const total = items.length - canceladas;
     const pct = total > 0 ? Math.round((realizadas / total) * 100) : 0;
 
     // Reportes reales y hallazgos desde resumenEquipoMes
@@ -847,7 +891,8 @@ function renderizarKPIs() {
     const halTotal = halAbiertos + halCerrados;
 
     document.getElementById('kpiTotal').textContent = String(total);
-    document.getElementById('kpiTotalSub').textContent = `${MESES_ES[mesActivo - 1]} ${anioActivo}`;
+    const subOtras = otrasActivas > 0 ? ` · +${otrasActivas} act.` : '';
+    document.getElementById('kpiTotalSub').textContent = `${MESES_ES[mesActivo - 1]} ${anioActivo}${subOtras}`;
 
     document.getElementById('kpiRealizadas').textContent = String(realizadas);
     document.getElementById('kpiRealizadasSub').textContent = `${totalReportes} reporte${totalReportes === 1 ? '' : 's'} enviado${totalReportes === 1 ? '' : 's'} en el mes`;
@@ -964,10 +1009,13 @@ function renderizarCalendario() {
         let previewsHtml = '';
         if (tieneEventos) {
             const topDos = listaPreview.slice(0, 2).map(ev => {
-                const proy = escapeHtml(ev.proyecto || '');
+                const tituloEv = escapeHtml(obtenerTituloAgendaItem(ev));
                 const hora = escapeHtml(ev.horaInicio || '');
-                const clsLine = ev.esBorrador ? ' cal-preview-draft' : (resolverEstadoLocal(ev) === 'Cancelada' ? ' cal-preview-cancel' : '');
-                return `<div class="cal-preview-line${clsLine}"><strong>${hora}</strong> ${proy}</div>`;
+                const esAct = !esSupervisionProyecto(ev);
+                const clsLine = ev.esBorrador
+                    ? ' cal-preview-draft'
+                    : (resolverEstadoLocal(ev) === 'Cancelada' ? ' cal-preview-cancel' : (esAct ? ' cal-preview-act' : ''));
+                return `<div class="cal-preview-line${clsLine}"><strong>${hora}</strong> ${tituloEv}</div>`;
             }).join('');
             const extra = listaPreview.length > 2 ? `<div class="cal-more">+${listaPreview.length - 2} más</div>` : '';
             previewsHtml = `<div class="cal-previews">${topDos}${extra}</div>`;
@@ -977,7 +1025,7 @@ function renderizarCalendario() {
         btn.innerHTML = `
             <div class="cal-cell-top">
                 <span class="cal-day-num">${diaNum}</span>
-                ${tieneEventos ? `<span class="cal-count ${countCls}" title="${conteoMostrar} supervisión(es)">${conteoMostrar}</span>` : ''}
+                ${tieneEventos ? `<span class="cal-count ${countCls}" title="${conteoMostrar} actividad(es) agendada(s)">${conteoMostrar}</span>` : ''}
             </div>
             ${previewsHtml}
         `;
@@ -1068,13 +1116,16 @@ function renderizarDetalleDia() {
     lista.innerHTML = eventos.map(item => {
         const idEsc = escapeHtml(item.id);
         const est = resolverEstadoLocal(item);
+        const esSup = esSupervisionProyecto(item);
         const esHoyProg = String(item.fechaProgramada || '') === hoyIsoDia;
         const esFuturaProg = String(item.fechaProgramada || '') > hoyIsoDia;
-        const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General (todo el proyecto)';
+        const tituloMostrar = obtenerTituloAgendaItem(item);
+        const ubicTexto = obtenerSubtituloAgendaItem(item);
         const rangoHora = `${formatearHora12(item.horaInicio)} – ${formatearHora12(item.horaFin)}`;
-        const cardCls = est === 'Borrador'
+        const baseCls = est === 'Borrador'
             ? 'agenda-item is-draft'
             : (est === 'Cancelada' ? 'agenda-item is-cancelled' : (est === 'Realizada' ? 'agenda-item is-done' : 'agenda-item'));
+        const cardCls = esSup ? baseCls : `${baseCls} is-activity`;
 
         let accionesHtml = '';
         if (est === 'Borrador') {
@@ -1094,7 +1145,7 @@ function renderizarDetalleDia() {
         } else if (est === 'Realizada') {
             accionesHtml = `
                 <div class="agenda-actions agenda-actions-done">
-                    <span class="small text-success fw-semibold"><i class="fas fa-check-double me-1"></i>Supervisión completada${item.fechaRealizacion ? ' · ' + escapeHtml(item.fechaRealizacion) : ''}</span>
+                    <span class="small text-success fw-semibold"><i class="fas fa-check-double me-1"></i>${esSup ? 'Supervisión completada' : 'Actividad completada'}${item.fechaRealizacion ? ' · ' + escapeHtml(item.fechaRealizacion) : ''}</span>
                     ${esAdmin ? `
                         <button type="button" class="btn btn-action btn-del-prog" onclick="eliminarProgramacionConfirm('${idEsc}')" title="Eliminar programación completada">
                             <i class="fas fa-trash-alt"></i>
@@ -1120,18 +1171,22 @@ function renderizarDetalleDia() {
                     <i class="fas fa-trash-alt"></i>
                 </button>
             ` : '';
-            const btnIniciar = esHoyProg
-                ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                        <i class="fas fa-play me-1"></i>Iniciar
-                    </button>`
-                : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar supervisiones del día actual'}">
+            const btnPrincipal = esHoyProg
+                ? (esSup
+                    ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                            <i class="fas fa-play me-1"></i>Iniciar
+                       </button>`
+                    : `<button type="button" class="btn btn-success btn-sm fw-semibold" onclick="completarActividadProgramada('${idEsc}')">
+                            <i class="fas fa-check me-1"></i>Completar
+                       </button>`)
+                : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar tareas del día actual'}">
                         <i class="fas fa-lock me-1"></i>Solo el día
                     </button>`;
             accionesHtml = `
                 <div class="agenda-actions">
-                    ${btnIniciar}
+                    ${btnPrincipal}
                     <div class="d-inline-flex align-items-center gap-1">
-                        <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar supervisión indicando motivo">
+                        <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar indicando motivo">
                             <i class="fas fa-ban me-1"></i>Cancelar
                         </button>
                         ${adminBtns}
@@ -1146,13 +1201,18 @@ function renderizarDetalleDia() {
                 : `<i class="far fa-user me-1"></i>${escapeHtml(item.colaborador)}`)
             : '';
 
+        const actividadEtiqueta = !esSup
+            ? `<div class="agenda-act-meta"><i class="fas ${obtenerIconoTipoActividad(item.tipoActividad)}"></i><span>Actividad · No afecta cumplimiento</span></div>`
+            : '';
+
         return `
             <div class="${cardCls}">
                 <div class="agenda-item-top">
                     <span class="agenda-time"><i class="far fa-clock me-1"></i>${escapeHtml(rangoHora)}</span>
                     ${renderEstadoHtml(item)}
                 </div>
-                <div class="agenda-title">${escapeHtml(item.proyecto)}</div>
+                ${actividadEtiqueta}
+                <div class="agenda-title">${escapeHtml(tituloMostrar)}</div>
                 <div class="agenda-sub">${escapeHtml(ubicTexto)}</div>
                 ${esAdmin ? `<div class="agenda-sub mt-1">${supAvatarHtml}</div>` : ''}
                 ${item.notas ? `<div class="agenda-sub"><i class="far fa-sticky-note me-1"></i>${escapeHtml(item.notas)}</div>` : ''}
@@ -1214,11 +1274,14 @@ function renderizarPlanSemanal() {
             : delDia.map(item => {
                 const idEsc = escapeHtml(item.id);
                 const est = resolverEstadoLocal(item);
-                const ubicTexto = [item.ubicacion, item.subUbicacion].filter(Boolean).join(' · ') || 'General';
+                const esSup = esSupervisionProyecto(item);
+                const tituloSem = obtenerTituloAgendaItem(item);
+                const ubicTexto = obtenerSubtituloAgendaItem(item);
                 const rango = `${item.horaInicio} – ${item.horaFin}`;
-                const slotCls = est === 'Borrador'
+                const baseSlotCls = est === 'Borrador'
                     ? 'week-slot-card is-draft'
                     : (est === 'Cancelada' ? 'week-slot-card is-cancelled' : 'week-slot-card');
+                const slotCls = esSup ? baseSlotCls : `${baseSlotCls} is-activity`;
 
                 let slotAcciones = '';
                 if (est === 'Borrador') {
@@ -1256,15 +1319,19 @@ function renderizarPlanSemanal() {
                             <i class="fas fa-trash-alt"></i>
                         </button>
                     ` : '';
-                    const btnIniciarSem = esHoyProg
-                        ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
-                                <i class="fas fa-play me-1"></i>Iniciar
-                            </button>`
-                        : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar supervisiones del día actual'}">
+                    const btnPrincipalSem = esHoyProg
+                        ? (esSup
+                            ? `<button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="iniciarSupervisionProgramada('${idEsc}')">
+                                    <i class="fas fa-play me-1"></i>Iniciar
+                               </button>`
+                            : `<button type="button" class="btn btn-success btn-sm fw-semibold" onclick="completarActividadProgramada('${idEsc}')">
+                                    <i class="fas fa-check me-1"></i>Completar
+                               </button>`)
+                        : `<button type="button" class="btn btn-outline-secondary btn-sm fw-semibold" disabled title="${esFuturaProg ? 'Disponible únicamente el día programado' : 'Solo se pueden completar tareas del día actual'}">
                                 <i class="fas fa-lock me-1"></i>Solo el día
                             </button>`;
                     slotAcciones = `
-                        ${btnIniciarSem}
+                        ${btnPrincipalSem}
                         <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" onclick="cancelarProgramacionConfirm('${idEsc}')" title="Cancelar">
                             <i class="fas fa-ban"></i>
                         </button>
@@ -1278,11 +1345,16 @@ function renderizarPlanSemanal() {
                         : escapeHtml(item.colaborador))
                     : '';
 
+                const actTagSem = !esSup
+                    ? `<div class="agenda-act-meta mb-1"><i class="fas ${obtenerIconoTipoActividad(item.tipoActividad)}"></i><span>Actividad · No afecta cumplimiento</span></div>`
+                    : '';
+
                 return `
                     <div class="${slotCls}">
                         <div class="agenda-time">${escapeHtml(rango)}</div>
                         <div>
-                            <div class="agenda-title">${escapeHtml(item.proyecto)} <span class="fw-normal text-muted">· ${escapeHtml(ubicTexto)}</span></div>
+                            ${actTagSem}
+                            <div class="agenda-title">${escapeHtml(tituloSem)} <span class="fw-normal text-muted">· ${escapeHtml(ubicTexto)}</span></div>
                             <div class="agenda-sub">
                                 ${esAdmin ? `${supSemHtml}${item.notas ? ' · ' : ''}` : ''}${escapeHtml(item.notas || '')}
                             </div>
@@ -1301,7 +1373,7 @@ function renderizarPlanSemanal() {
                 <div class="week-day-head">
                     <div>
                         <span class="week-day-label">${escapeHtml(fInfo.diaSemana)} · ${escapeHtml(formatearFechaCorta(diaIso))}</span>
-                        <span class="week-day-count">${activasDia} ${activasDia === 1 ? 'supervisión' : 'supervisiones'}</span>
+                        <span class="week-day-count">${activasDia} ${activasDia === 1 ? 'actividad' : 'actividades'}</span>
                     </div>
                     ${esPasadoSem ? '' : `
                         <button type="button" class="btn btn-outline-primary btn-sm fw-semibold" onclick="abrirModalProgramacion('', '${escapeHtml(diaIso)}')">
@@ -1580,7 +1652,7 @@ function detectarChoqueHorarioLocal() {
 
         if (choque) {
             const etiquetaOrigen = choque.esBorrador ? ' (en borrador pendiente de envío)' : '';
-            txt.textContent = `Choque de horario: ${colaborador} ya tiene programado ${choque.proyecto} de ${choque.horaInicio} a ${choque.horaFin} ese día${etiquetaOrigen}.`;
+            txt.textContent = `Choque de horario: ${colaborador} ya tiene programado ${obtenerTituloAgendaItem(choque)} de ${choque.horaInicio} a ${choque.horaFin} ese día${etiquetaOrigen}.`;
             alerta.style.display = 'flex';
             if (btnGuardar) btnGuardar.disabled = true;
             return txt.textContent;
@@ -1632,6 +1704,36 @@ function actualizarRestriccionesFechaHoraModal() {
     }
 }
 
+function sincronizarCamposTipoActividadModal() {
+    const selTipo = document.getElementById('mpTipoActividad');
+    const colDet = document.getElementById('mpColActividadDetalle');
+    const inpDet = document.getElementById('mpActividadDetalle');
+    const notaNoCumpl = document.getElementById('mpNotaNoCumplimiento');
+    const selProy = document.getElementById('mpProyecto');
+    const lblProy = document.getElementById('mpLabelProyecto');
+    const tipo = selTipo ? selTipo.value : 'Supervisión';
+    const esSup = !tipo || tipo === 'Supervisión';
+    const esOtra = tipo === 'Otra Actividad';
+
+    if (colDet) colDet.style.display = esOtra ? 'block' : 'none';
+    if (inpDet) {
+        inpDet.required = esOtra;
+        if (!esOtra) inpDet.value = '';
+    }
+    if (notaNoCumpl) notaNoCumpl.style.display = esSup ? 'none' : 'block';
+    if (selProy) {
+        selProy.required = esSup;
+        if (selProy.options.length > 0) {
+            selProy.options[0].textContent = esSup
+                ? 'Seleccionar Proyecto...'
+                : 'Sin proyecto específico (Actividad general)';
+        }
+    }
+    if (lblProy) {
+        lblProy.textContent = esSup ? 'Proyecto' : 'Proyecto (Opcional)';
+    }
+}
+
 function abrirModalProgramacion(id = '', fechaDefault = '') {
     if (!sesionActual) return;
     const esAdmin = sesionActual.role === 'admin';
@@ -1642,7 +1744,7 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     if (guardadoItem) {
         const estGuardado = resolverEstadoLocal(guardadoItem);
         if (estGuardado === 'Realizada' || estGuardado === 'Cancelada') {
-            Swal.fire('No editable', 'No se puede editar una supervisión que ya fue realizada o cancelada.', 'info');
+            Swal.fire('No editable', 'No se puede editar una actividad que ya fue realizada o cancelada.', 'info');
             return;
         }
         if (!esAdmin) {
@@ -1656,7 +1758,7 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     const hoyIso = obtenerFechaHoyISO();
 
     if (!item && fechaDefault && fechaDefault < hoyIso) {
-        Swal.fire('Fecha no disponible', 'No se pueden programar supervisiones en días pasados.', 'warning');
+        Swal.fire('Fecha no disponible', 'No se pueden programar actividades en días pasados.', 'warning');
         return;
     }
 
@@ -1679,6 +1781,15 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     document.getElementById('mpHoraFin').value = horasSug.fin;
     actualizarRestriccionesFechaHoraModal();
 
+    const selTipo = document.getElementById('mpTipoActividad');
+    const inpDet = document.getElementById('mpActividadDetalle');
+    const tipoDefault = (item && item.tipoActividad) ? item.tipoActividad : 'Supervisión';
+    if (selTipo) selTipo.value = tipoDefault;
+    sincronizarCamposTipoActividadModal();
+    if (inpDet && tipoDefault === 'Otra Actividad') {
+        inpDet.value = item.actividadDetalle || '';
+    }
+
     const selCol = document.getElementById('mpColaborador');
     const colCol = document.getElementById('mpColColaborador');
     const colProy = document.getElementById('mpColProyecto');
@@ -1696,7 +1807,7 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
     if (colCol) colCol.style.display = esAdmin ? 'block' : 'none';
     if (colProy) colProy.className = esAdmin ? 'col-md-6' : 'col-12';
 
-    const proyDefault = item ? item.proyecto : '';
+    const proyDefault = item ? (item.proyecto || '') : '';
     document.getElementById('mpProyecto').value = proyDefault;
     actualizarUbicacionesModal(item ? (item.ubicacion || '') : '');
     actualizarSubUbicacionesModal(item ? (item.subUbicacion || '') : '');
@@ -1706,10 +1817,10 @@ function abrirModalProgramacion(id = '', fechaDefault = '') {
         titulo.innerHTML = '<i class="fas fa-edit me-2 text-primary"></i>Editar Borrador de Agenda';
         if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-check me-1"></i>Actualizar borrador';
     } else if (guardadoItem) {
-        titulo.innerHTML = '<i class="fas fa-edit me-2 text-primary"></i>Editar Supervisión Programada';
+        titulo.innerHTML = '<i class="fas fa-edit me-2 text-primary"></i>Editar Actividad Programada';
         if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-save me-1"></i>Guardar cambios';
     } else {
-        titulo.innerHTML = '<i class="fas fa-calendar-plus me-2 text-primary"></i>Programar Supervisión';
+        titulo.innerHTML = '<i class="fas fa-calendar-plus me-2 text-primary"></i>Programar en Agenda';
         if (btnGuardar) btnGuardar.innerHTML = '<i class="fas fa-plus me-1"></i>Agregar a la agenda';
     }
 
@@ -1726,6 +1837,11 @@ async function guardarProgramacion(ev) {
     }
 
     const id = document.getElementById('mpId').value.trim();
+    const tipoActividad = (document.getElementById('mpTipoActividad')?.value || 'Supervisión').trim();
+    const esSup = tipoActividad === 'Supervisión';
+    const actividadDetalle = tipoActividad === 'Otra Actividad'
+        ? (document.getElementById('mpActividadDetalle')?.value || '').trim()
+        : '';
     const fechaProgramada = document.getElementById('mpFechaProgramada').value.trim();
     const horaInicio = document.getElementById('mpHoraInicio').value.trim();
     const horaFin = document.getElementById('mpHoraFin').value.trim();
@@ -1739,15 +1855,24 @@ async function guardarProgramacion(ev) {
     const subUbicacion = (!selSub.disabled && selSub.value) ? selSub.value.trim() : '';
     const notas = document.getElementById('mpNotas').value.trim();
 
-    if (!fechaProgramada || !horaInicio || !horaFin || !colaborador || !proyecto) {
-        Swal.fire('Campos incompletos', 'Completa Fecha, Hora de inicio, Hora de fin y Proyecto.', 'warning');
+    if (!fechaProgramada || !horaInicio || !horaFin || !colaborador) {
+        Swal.fire('Campos incompletos', 'Completa Fecha, Hora de inicio, Hora de fin y Colaborador.', 'warning');
         return;
     }
-    if (!selUbi.disabled && !ubicacion) {
+    if (tipoActividad === 'Otra Actividad' && actividadDetalle.length < 2) {
+        Swal.fire('Detalle requerido', 'Especifica cuál es la actividad a programar.', 'warning');
+        document.getElementById('mpActividadDetalle')?.focus();
+        return;
+    }
+    if (esSup && !proyecto) {
+        Swal.fire('Proyecto requerido', 'Selecciona el proyecto para la supervisión.', 'warning');
+        return;
+    }
+    if (esSup && !selUbi.disabled && !ubicacion) {
         Swal.fire('Ubicación requerida', 'Selecciona la ubicación correspondiente al proyecto.', 'warning');
         return;
     }
-    if (!selSub.disabled && !subUbicacion) {
+    if (esSup && !selSub.disabled && !subUbicacion) {
         Swal.fire('Sub Ubicación requerida', 'Selecciona la sub ubicación correspondiente.', 'warning');
         return;
     }
@@ -1758,6 +1883,8 @@ async function guardarProgramacion(ev) {
         const draftObj = {
             id: id || ('DRAFT-' + Date.now() + '-' + Math.floor(Math.random() * 900 + 100)),
             esBorrador: true,
+            tipoActividad,
+            actividadDetalle,
             fechaProgramada,
             horaInicio,
             horaFin,
@@ -1817,6 +1944,8 @@ async function guardarProgramacion(ev) {
 
     try {
         await window.SUPERVISION_FB.editarProgramacionAdmin(id, {
+            tipoActividad,
+            actividadDetalle,
             fechaProgramada,
             horaInicio,
             horaFin,
@@ -1896,15 +2025,17 @@ async function enviarBorradoresAgenda() {
     try {
         const res = await window.SUPERVISION_FB.guardarProgramacionesLote(
             borradoresAgenda.map(b => ({
+                tipoActividad: b.tipoActividad || 'Supervisión',
+                actividadDetalle: b.actividadDetalle || '',
                 fechaProgramada: b.fechaProgramada,
                 horaInicio: b.horaInicio,
                 horaFin: b.horaFin,
                 supervisor: b.colaborador,
                 colaborador: b.colaborador,
-                proyecto: b.proyecto,
-                ubicacion: b.ubicacion,
-                subUbicacion: b.subUbicacion,
-                notas: b.notas
+                proyecto: b.proyecto || '',
+                ubicacion: b.ubicacion || '',
+                subUbicacion: b.subUbicacion || '',
+                notas: b.notas || ''
             })),
             sesionActual
         );
@@ -1941,15 +2072,15 @@ async function cancelarProgramacionConfirm(id) {
     if (est === 'Realizada' || est === 'Cancelada') return;
 
     const { value: motivo, isConfirmed } = await Swal.fire({
-        title: 'Cancelar supervisión programada',
+        title: esSupervisionProyecto(item) ? 'Cancelar supervisión programada' : 'Cancelar actividad programada',
         html: `
             <div class="text-start small text-muted mb-2">
-                <strong>${escapeHtml(formatearFechaCorta(item.fechaProgramada))}</strong> (${escapeHtml(item.horaInicio)}–${escapeHtml(item.horaFin)}) · ${escapeHtml(item.proyecto)}
+                <strong>${escapeHtml(formatearFechaCorta(item.fechaProgramada))}</strong> (${escapeHtml(item.horaInicio)}–${escapeHtml(item.horaFin)}) · ${escapeHtml(obtenerTituloAgendaItem(item))}
             </div>
         `,
         input: 'textarea',
         inputLabel: 'Motivo de la cancelación (obligatorio)',
-        inputPlaceholder: 'Ej. Programación por equivocación, reprogramación solicitada por cliente...',
+        inputPlaceholder: 'Ej. Programación por equivocación, reprogramación solicitada...',
         inputAttributes: { maxlength: 300, rows: 3 },
         showCancelButton: true,
         confirmButtonText: 'Confirmar cancelación',
@@ -1970,30 +2101,32 @@ async function cancelarProgramacionConfirm(id) {
 
         Swal.fire({
             icon: 'success',
-            title: 'Supervisión cancelada',
+            title: esSupervisionProyecto(item) ? 'Supervisión cancelada' : 'Actividad cancelada',
             toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
         });
     } catch (e) {
         marcarRefrescoAgenda(false);
-        Swal.fire('Error', e.message || 'No se pudo cancelar la supervisión.', 'error');
+        Swal.fire('Error', e.message || 'No se pudo cancelar la actividad.', 'error');
     }
 }
 
 async function eliminarProgramacionConfirm(id) {
     if (!sesionActual || sesionActual.role !== 'admin') {
-        Swal.fire('Solo administrador', 'Solo el administrador puede eliminar una supervisión programada. Puedes cancelarla indicando el motivo.', 'warning');
+        Swal.fire('Solo administrador', 'Solo el administrador puede eliminar una programación. Puedes cancelarla indicando el motivo.', 'warning');
         return;
     }
     const item = programacionMes.find(p => p.id === id);
     if (!item) return;
     const est = resolverEstadoLocal(item);
     const notaExtra = est === 'Realizada'
-        ? '\n\nEsta tarea ya fue completada. Al eliminarla solo se quita de la programación (el reporte enviado se conserva).'
+        ? (esSupervisionProyecto(item)
+            ? '\n\nEsta tarea ya fue completada. Al eliminarla solo se quita de la programación (el reporte enviado se conserva).'
+            : '\n\nEsta actividad ya fue completada y se eliminará de la agenda.')
         : '';
 
     const res = await Swal.fire({
-        title: est === 'Realizada' ? '¿Eliminar tarea completada?' : '¿Eliminar supervisión programada?',
-        text: `${formatearFechaCorta(item.fechaProgramada)} (${item.horaInicio}–${item.horaFin}) · ${item.proyecto}${notaExtra}`,
+        title: est === 'Realizada' ? '¿Eliminar tarea completada?' : '¿Eliminar actividad programada?',
+        text: `${formatearFechaCorta(item.fechaProgramada)} (${item.horaInicio}–${item.horaFin}) · ${obtenerTituloAgendaItem(item)}${notaExtra}`,
         icon: 'warning',
         showCancelButton: true,
         confirmButtonText: 'Sí, eliminar',
@@ -2048,6 +2181,52 @@ function iniciarSupervisionProgramada(id) {
     window.location.href = `Reporte de Supervisión.html?${params.toString()}`;
 }
 
+async function completarActividadProgramada(id) {
+    const item = programacionMes.find(p => p.id === id);
+    if (!item || !sesionActual) return;
+    const est = resolverEstadoLocal(item);
+    if (est === 'Realizada' || est === 'Cancelada' || item.esBorrador) return;
+
+    const hoyIso = obtenerFechaHoyISO();
+    const fechaProg = String(item.fechaProgramada || '');
+    if (fechaProg !== hoyIso) {
+        const esFutura = fechaProg > hoyIso;
+        Swal.fire({
+            icon: 'info',
+            title: 'Solo tareas del día',
+            text: esFutura
+                ? `Esta actividad está programada para el ${formatearFechaCorta(fechaProg)}. Solo puedes completarla el día programado.`
+                : `Esta actividad correspondía al ${formatearFechaCorta(fechaProg)}. Solo se pueden completar tareas programadas para hoy.`
+        });
+        return;
+    }
+
+    const res = await Swal.fire({
+        title: '¿Marcar actividad como realizada?',
+        text: `${obtenerTituloAgendaItem(item)} (${formatearHora12(item.horaInicio)} – ${formatearHora12(item.horaFin)})`,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonText: 'Sí, completar',
+        cancelButtonText: 'Cancelar',
+        confirmButtonColor: '#16a34a'
+    });
+    if (!res.isConfirmed) return;
+
+    marcarRefrescoAgenda(true);
+    try {
+        await window.SUPERVISION_FB.marcarProgramacionRealizada(id, item.colaborador || sesionActual.supervisor || '');
+        await cargarAgendaMes({ forzarRefresco: false, silencioso: true, recargarCache: true });
+        Swal.fire({
+            icon: 'success',
+            title: 'Actividad completada',
+            toast: true, position: 'top-end', showConfirmButton: false, timer: 1800
+        });
+    } catch (e) {
+        marcarRefrescoAgenda(false);
+        Swal.fire('Error', e.message || 'No se pudo completar la actividad.', 'error');
+    }
+}
+
 // =========================================================
 // ARRANQUE
 // =========================================================
@@ -2061,6 +2240,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('filtroMes')?.addEventListener('change', () => cargarAgendaMes());
     document.getElementById('filtroAnio')?.addEventListener('change', () => cargarAgendaMes());
 
+    document.getElementById('mpTipoActividad')?.addEventListener('change', sincronizarCamposTipoActividadModal);
     document.getElementById('mpProyecto')?.addEventListener('change', () => {
         actualizarUbicacionesModal('');
         actualizarSubUbicacionesModal('');

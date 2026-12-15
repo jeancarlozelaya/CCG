@@ -156,10 +156,11 @@ service cloud.firestore {
 
     function isValidSupSupervisor(data) {
       return data.keys().hasAll(['nombre', 'estado', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['nombre', 'estado', 'linkedUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['nombre', 'estado', 'linkedUid', 'photoUrl', 'createdAt', 'updatedAt']) &&
         isValidString(data.nombre, 2, 100) &&
         data.estado in ['Activo', 'Deshabilitado'] &&
         (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        isOptionalBoundedString(data, 'photoUrl', 500) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -262,14 +263,21 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'supervisorUid', 'supervisor', 'proyecto', 'ubicacion', 'subUbicacion',
+          'supervisorUid', 'supervisor', 'tipoActividad', 'actividadDetalle',
+          'proyecto', 'ubicacion', 'subUbicacion',
           'fechaProgramada', 'horaProgramada', 'horaFin', 'mes', 'anio', 'notas', 'estado',
           'fechaRealizada', 'motivoCancelacion', 'canceladoPor', 'fechaCancelacion',
           'eliminado', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.supervisorUid) &&
         isValidString(data.supervisor, 2, 100) &&
-        isValidString(data.proyecto, 2, 120) &&
+        (!('tipoActividad' in data) || data.tipoActividad in ['Supervisión', 'Entrega de Planillas', 'Visita Eventual', 'Realizar Pedido', 'Otra Actividad']) &&
+        (!('actividadDetalle' in data) || isValidString(data.actividadDetalle, 0, 120)) &&
+        (
+          ((!('tipoActividad' in data) || data.tipoActividad == 'Supervisión') && isValidString(data.proyecto, 2, 120)) ||
+          ('tipoActividad' in data && data.tipoActividad != 'Supervisión' && isValidString(data.proyecto, 0, 120))
+        ) &&
+        (!('tipoActividad' in data) || data.tipoActividad != 'Otra Actividad' || ('actividadDetalle' in data && isValidString(data.actividadDetalle, 2, 120))) &&
         isValidString(data.ubicacion, 0, 160) &&
         isValidString(data.subUbicacion, 0, 160) &&
         isValidString(data.fechaProgramada, 10, 10) &&
@@ -583,6 +591,7 @@ service cloud.firestore {
             )
           ) ||
           (isAdmin() && existing().role != 'admin' && incoming().role == existing().role && incoming().nombre == existing().nombre) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt'])) ||
           (
             isOwner(uid) &&
             isAuthorizedSupervisor() &&

@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <script data-pb-theme-boot>(function(){try{var t=localStorage.getItem('pibrisa_theme')||'auto';if(t==='oscuro'||(t==='auto'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)){var d=document.documentElement;d.classList.add('modo-oscuro');d.style.backgroundColor='#0f172a';d.style.colorScheme='dark';}}catch(e){}})();</script>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2C73D2">
+    <link rel="apple-touch-icon" href="../../Imágenes/Icono.png">
+    <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
+    <link rel="manifest" href="../../manifest.json">
+    <title>Gestión de Empleados</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/gestion-empleados-sup.css?v=3.5.9">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+    <script src="js/supervision-catalogos.js?v=3.5.9" defer></script>
+    <script src="js/supervision-auth.js?v=3.5.9" defer></script>
+    <script src="../../js/pibrisa-ui.js?v=3.5.9" defer></script>
+    <script src="js/gestion-empleados-sup.js?v=3.5.9" defer></script>
+</head>
+<body>
+    <div id="main-content">
+        <!-- ENCABEZADO Y BANNER OFFLINE INMOVILIZADOS -->
+        <div class="pb-sticky-header" id="pb-sticky-header">
+            <div class="header">
+                <div class="header-left">
+                    <a href="Pag - Reporte de Supervisión.html" class="header-btn" title="Volver al menú de Supervisión" aria-label="Volver al menú de Supervisión">
+                        <i class="fas fa-arrow-left"></i>
+                    </a>
+                </div>
+                <div class="header-title">Pisos Brillantes</div>
+                <div class="header-actions">
+                    <!-- BOTÓN ASISTENCIA PENDIENTE -->
+                    <button id="btn-asistencia-header" class="header-btn asistencia-btn" style="display: none;" title="Registrar asistencia del día">
+                        <i class="fas fa-calendar-check"></i>
+                        <span id="badge-asistencia" class="badge-pendientes">1</span>
+                    </button>
+
+                    <!-- INDICADOR WIFI -->
+                    <div class="conexion-indicator online" id="conexion-indicator" title="Estado de conexión">
+                        <i class="fas fa-wifi" id="conexion-icon"></i>
+                        <div class="conexion-tooltip" id="conexion-tooltip">Conectado a internet</div>
+                    </div>
+
+                    <!-- TEMA CLARO / OSCURO -->
+                    <button class="header-btn" id="btnTema" type="button" onclick="toggleTemaSupEmp()" title="Cambiar tema claro/oscuro" aria-label="Cambiar tema">
+                        <i class="fas fa-moon" id="iconTema"></i>
+                    </button>
+
+                    <!-- BOTÓN CONFIGURACIÓN -->
+                    <button class="header-btn admin-active" id="btnConfig" type="button" onclick="abrirConfig()" title="Configuraciones y respaldo local" aria-label="Configuraciones">
+                        <i class="fas fa-cog"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="offline-banner" id="offline-banner">
+                <i class="fas fa-plug-circle-xmark"></i> Sin conexión a internet: puedes seguir trabajando localmente en este dispositivo.
+            </div>
+        </div>
+
+        <!-- ACCESO RESTRINGIDO (SOLO ADMINISTRADORES) -->
+        <section id="geGateRestringido" class="ge-gate" style="display: none;">
+            <div class="ge-gate-card">
+                <div class="ge-gate-icon">
+                    <i class="fas fa-user-shield"></i>
+                </div>
+                <h2 class="h5 fw-bold mb-2">Acceso exclusivo para administradores</h2>
+                <p class="small text-muted mb-4">
+                    El módulo global de Gestión de Empleados está habilitado únicamente para administradores mientras finalizamos su configuración. Inicia sesión con una cuenta de administrador en el menú de Supervisión.
+                </p>
+                <a href="Pag - Reporte de Supervisión.html" class="btn btn-primary fw-semibold px-4">
+                    <i class="fas fa-arrow-left me-2"></i>Volver al menú de Supervisión
+                </a>
+            </div>
+        </section>
+
+        <!-- WORKSPACE PRINCIPAL -->
+        <div class="container" id="main-workspace" style="display: none;">
+            <h1>Gestión de Empleados</h1>
+
+            <div class="admin-indicator active" id="indicadorAdmin">
+                <i class="fas fa-user-shield"></i>
+                <span id="adminNombreTexto">Modo Administrador</span>
+                <span class="local-chip" title="Almacenamiento 100% local en este dispositivo (sin lecturas ni escrituras en Firebase)">
+                    <i class="fas fa-database me-1"></i>Modo Local (sin Firebase)
+                </span>
+            </div>
+
+            <!-- SELECTOR DE PERFIL GLOBAL (PROYECTO / UBICACIÓN / SUB-UBICACIÓN) -->
+            <div class="sync-toolbar" id="perfil-toolbar">
+                <div class="perfil-selectors-row">
+                    <div class="perfil-field">
+                        <label for="filtro-proyecto"><i class="fas fa-building"></i>Proyecto (Perfil)</label>
+                        <select id="filtro-proyecto" class="form-select form-select-sm"></select>
+                    </div>
+                    <div class="perfil-field" id="wrap-filtro-ubicacion" style="display: none;">
+                        <label for="filtro-ubicacion"><i class="fas fa-map-marker-alt"></i>Ubicación</label>
+                        <select id="filtro-ubicacion" class="form-select form-select-sm"></select>
+                    </div>
+                    <div class="perfil-field" id="wrap-filtro-sububicacion" style="display: none;">
+                        <label for="filtro-sububicacion"><i class="fas fa-layer-group"></i>Sub-ubicación</label>
+                        <select id="filtro-sububicacion" class="form-select form-select-sm"></select>
+                    </div>
+                </div>
+                <div class="perfil-meta-box">
+                    <span class="perfil-active-badge" id="perfil-resumen-badge">
+                        <i class="fas fa-globe-americas"></i>
+                        <span id="perfil-resumen-texto">Todos los proyectos</span>
+                    </span>
+                    <button type="button" class="btn btn-outline-primary btn-sm" onclick="abrirConfig()" title="Configurar meta de asistencia del perfil o respaldo local">
+                        <i class="fas fa-bullseye me-1"></i>Meta: <strong id="meta-perfil-badge">Auto</strong>
+                    </button>
+                </div>
+            </div>
+
+            <!-- PESTAÑAS INMOVILIZADAS JUSTO DEBAJO DEL ENCABEZADO -->
+            <div class="card pb-tabs-card" id="pb-tabs-card">
+                <div class="card-body p-0">
+                    <ul class="nav nav-tabs" id="myTab" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active nav-pane-trigger" id="dashboard-tab" type="button" role="tab"
+                                    data-pane="dashboard" data-title="Resumen de Colaboradores">
+                                <i class="fas fa-home me-2"></i>Dashboard
+                            </button>
+                        </li>
+
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
+                                <i class="fas fa-users me-2"></i>Colaboradores
+                            </a>
+                            <ul class="dropdown-menu">
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="registrar-colaborador" data-title="Registrar Colaborador"><i class="fas fa-user-plus me-2"></i>Registrar Colaborador</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="personal-activo" data-title="Personal Activo"><i class="fas fa-address-book me-2"></i>Personal Activo</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="planilla-quincenal" data-title="Planilla Quincenal"><i class="fas fa-calendar-alt me-2"></i>Planilla Quincenal</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="control-asistencia" data-title="Control de Asistencia"><i class="fas fa-clipboard-list me-2"></i>Control de Asistencia</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="vencimiento-contratos" data-title="Vencimiento de Contratos"><i class="fas fa-file-signature me-2"></i>Vencimiento de Contratos</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="egresados" data-title="Colaboradores Egresados"><i class="fas fa-user-slash me-2"></i>Colaboradores Egresados</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="rotacion" data-title="Tasa de Rotación"><i class="fas fa-chart-line me-2"></i>Tasa de Rotación</a></li>
+                            </ul>
+                        </li>
+
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
+                                <i class="fas fa-clock me-2"></i>Ausentismo
+                            </a>
+                            <ul class="dropdown-menu">
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="registrar-ausencia" data-title="Registrar Ausencia"><i class="fas fa-user-clock me-2"></i>Registrar Ausencia</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="historial-ausencias" data-title="Historial de Ausencias"><i class="fas fa-history me-2"></i>Historial de Ausencias</a></li>
+                            </ul>
+                        </li>
+
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
+                                <i class="fas fa-clipboard-check me-2"></i>Desempeño
+                            </a>
+                            <ul class="dropdown-menu">
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="registrar-disciplina" data-title="Registrar Disciplina"><i class="fas fa-edit me-2"></i>Registrar Disciplina</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="disciplina" data-title="Historial de Disciplina"><i class="fas fa-gavel me-2"></i>Historial de Disciplina</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="registrar-evaluacion" data-title="Registrar Evaluación"><i class="fas fa-star-half-alt me-2"></i>Registrar Evaluación</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="evaluaciones" data-title="Historial de Evaluaciones"><i class="fas fa-chart-bar me-2"></i>Historial de Evaluaciones</a></li>
+                            </ul>
+                        </li>
+
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle" data-bs-toggle="dropdown" href="#" role="button" aria-expanded="false">
+                                <i class="fas fa-exclamation-triangle me-2"></i>Incidentes
+                            </a>
+                            <ul class="dropdown-menu">
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="registrar-incidente" data-title="Registrar Incidente"><i class="fas fa-edit me-2"></i>Registrar Incidente</a></li>
+                                <li><a class="dropdown-item nav-pane-trigger" data-pane="historial-incidentes" data-title="Historial de Incidentes"><i class="fas fa-history me-2"></i>Historial de Incidentes</a></li>
+                            </ul>
+                        </li>
+
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link nav-pane-trigger" id="cumpleaneros-tab" type="button" role="tab"
+                                    data-pane="cumpleaneros" data-title="Cumpleañeros del Mes">
+                                <i class="fas fa-birthday-cake me-2"></i>Cumpleañeros<span id="cumple-tab-gift" class="cumple-tab-gift" style="display: none;" title="¡Hoy hay cumpleaños!" aria-label="Hoy hay cumpleaños">🎁</span>
+                            </button>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- CONTENIDO PRINCIPAL -->
+            <div class="card pb-body-card">
+                <div class="card-body p-0">
+                    <div class="tab-content" id="myTabContent">
+                        <div class="tab-title">
+                            <h2 id="subpagina-titulo">Resumen de Colaboradores</h2>
+                        </div>
+
+                        <!-- ============================================================
+                             1. DASHBOARD (Resumen de Colaboradores)
+                             ============================================================ -->
+                        <section class="subpage-pane active" id="pane-dashboard">
+                            <div class="dashboard-grid">
+                                <div class="stat-card personnel-card">
+                                    <div class="icon text-primary"><i class="fas fa-users"></i></div>
+                                    <p>Personal</p>
+                                    <div class="personnel-content">
+                                        <div class="personnel-item">
+                                            <i class="fas fa-user-check text-primary"></i>
+                                            <span id="total-activos">0</span>
+                                            <small>Activos</small>
+                                        </div>
+                                        <div class="personnel-item">
+                                            <i class="fas fa-user-shield text-success"></i>
+                                            <span id="presentes-hoy">0</span>
+                                            <small>Presentes</small>
+                                        </div>
+                                        <div class="personnel-item">
+                                            <i class="fas fa-user-clock text-info"></i>
+                                            <span id="ausencias-hoy">0</span>
+                                            <small>Ausentes</small>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="stat-card demographics-card">
+                                    <div class="icon text-primary"><i class="fas fa-venus-mars"></i></div>
+                                    <p>Demografía</p>
+                                    <div class="demographics-content">
+                                        <div class="demo-item">
+                                            <i class="fas fa-male text-info"></i>
+                                            <span id="total-hombres">0</span>
+                                            <small>Hombres</small>
+                                        </div>
+                                        <div class="demo-item">
+                                            <i class="fas fa-female text-danger"></i>
+                                            <span id="total-mujeres">0</span>
+                                            <small>Mujeres</small>
+                                        </div>
+                                        <div class="demo-item">
+                                            <i class="fas fa-birthday-cake text-warning"></i>
+                                            <span id="edad-promedio">0</span>
+                                            <small>Edad Prom.</small>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #e8f8f5;">
+                                    <div class="icon text-success"><i class="fas fa-shield-alt"></i></div>
+                                    <h3 id="dias-sin-incidentes-dash">0</h3>
+                                    <p>Días sin Incidentes</p>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #fff3cd;">
+                                    <div class="icon text-warning"><i class="fas fa-sync-alt"></i></div>
+                                    <h3 id="tasa-rotacion-mes">0%</h3>
+                                    <p>Rotación del Mes</p>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #d4edda;">
+                                    <div class="icon text-success"><i class="fas fa-user-check"></i></div>
+                                    <h3 id="porcentaje-asistencia-mes">0%</h3>
+                                    <p>% Asistencia del Mes</p>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #d1ecf1;">
+                                    <div class="icon text-info"><i class="fas fa-user-clock"></i></div>
+                                    <h3 id="porcentaje-ausentismo-mes">0%</h3>
+                                    <p>% Ausentismo del Mes</p>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #f8d7da;">
+                                    <div class="icon text-danger"><i class="fas fa-gavel"></i></div>
+                                    <h3 id="porcentaje-disciplina-mes">0%</h3>
+                                    <p>% Acciones Disciplinarias (Mes)</p>
+                                </div>
+
+                                <div class="stat-card" style="background-color: #d4edda;">
+                                    <div class="icon text-success"><i class="fas fa-star"></i></div>
+                                    <h3 id="porcentaje-aprobacion-evaluaciones">0%</h3>
+                                    <p>% Aprobación Evaluaciones (Mes)</p>
+                                </div>
+                            </div>
+
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="card">
+                                        <div class="card-header d-flex justify-content-between align-items-center">
+                                            <span>Últimos 5 Ingresos Registrados</span>
+                                            <button class="btn btn-sm btn-light" type="button" onclick="verTodosIngresos()">Ver todos</button>
+                                        </div>
+                                        <div class="card-body">
+                                            <div class="table-responsive">
+                                                <table class="table table-hover mb-0" id="ultimos-ingresos">
+                                                    <thead><tr><th>Fecha</th><th>Nombre</th><th>Proyecto / Ubicación</th></tr></thead>
+                                                    <tbody></tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="card">
+                                        <div class="card-header d-flex justify-content-between align-items-center">
+                                            <span>Últimos 5 Egresos Registrados</span>
+                                            <button class="btn btn-sm btn-light" type="button" onclick="verTodosEgresos()">Ver todos</button>
+                                        </div>
+                                        <div class="card-body">
+                                            <div class="table-responsive">
+                                                <table class="table table-hover mb-0" id="ultimos-egresos">
+                                                    <thead><tr><th>Fecha</th><th>Nombre</th><th>Motivo</th></tr></thead>
+                                                    <tbody></tbody>
+                                                </table>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             2. REGISTRAR COLABORADOR
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-registrar-colaborador">
+                            <form id="form-registrar-empleado">
+                                <div id="contenedor-formularios-registro"></div>
+                                <div class="form-actions">
+                                    <button type="button" class="btn btn-success" id="btn-agregar-registro">
+                                        <i class="fas fa-plus me-2"></i>Agregar
+                                    </button>
+                                    <button type="submit" class="btn btn-primary" id="btn-guardar-registros">
+                                        <i class="fas fa-save me-2"></i>Guardar
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
+                        <!-- ============================================================
+                             3. PERSONAL ACTIVO
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-personal-activo">
+                            <div class="search-container">
+                                <i class="fas fa-search"></i>
+                                <input type="text" class="form-control" id="buscador-activos" placeholder="Buscar por nombre, identidad o proyecto...">
+                            </div>
+                            <div id="grid-activos" class="row g-3"></div>
+                        </section>
+
+                        <!-- ============================================================
+                             4. PLANILLA QUINCENAL + HORAS EXTRAS
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-planilla-quincenal">
+                            <div class="row justify-content-center mb-3">
+                                <div class="col-md-4">
+                                    <label for="planilla-date-picker" class="form-label fw-semibold">Seleccionar Fecha para Quincena:</label>
+                                    <input type="date" class="form-control" id="planilla-date-picker">
+                                </div>
+                            </div>
+
+                            <div class="search-container">
+                                <i class="fas fa-search"></i>
+                                <input type="text" class="form-control" id="buscador-planilla" placeholder="Buscar por nombre...">
+                            </div>
+
+                            <div class="planilla-wrapper">
+                                <table class="table table-bordered table-hover" id="tabla-planilla">
+                                    <thead></thead>
+                                    <tbody></tbody>
+                                </table>
+                            </div>
+
+                            <div id="planilla-simbologia" class="mt-3"></div>
+
+                            <div class="card mt-4">
+                                <div class="card-header">
+                                    <i class="fas fa-clock me-2"></i>Registro de Horas Extras - Quincena Seleccionada
+                                </div>
+                                <div class="card-body">
+                                    <div id="bloque-agregar-horas-extras" class="mb-4">
+                                        <h5 class="mb-3"><i class="fas fa-plus-circle me-2"></i>Agregar Horas Extras</h5>
+                                        <form id="form-registrar-horas-extras">
+                                            <div id="contenedor-formularios-horas-extras"></div>
+                                            <div class="form-actions">
+                                                <button type="button" class="btn btn-success" id="btn-agregar-hora-extra">
+                                                    <i class="fas fa-plus me-2"></i>Agregar
+                                                </button>
+                                                <button type="button" class="btn btn-primary" id="btn-registrar-horas-extras">
+                                                    <i class="fas fa-save me-2"></i>Registrar Horas Extras
+                                                </button>
+                                            </div>
+                                        </form>
+                                    </div>
+                                    <div id="historial-horas-extras-quincena"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             5. CONTROL DE ASISTENCIA
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-control-asistencia">
+                            <div class="card mb-4">
+                                <div class="card-body text-center">
+                                    <p class="mb-3">Registra la asistencia diaria del perfil seleccionado. Si hay días faltantes del mes, se completan automáticamente.</p>
+                                    <div class="d-flex justify-content-center gap-2 flex-wrap">
+                                        <button type="button" class="btn btn-primary btn-lg" id="btn-registrar-asistencia">
+                                            <i class="fas fa-user-check me-2"></i>Registrar Activos del Mes
+                                        </button>
+                                        <button type="button" class="btn btn-warning btn-lg" id="btn-rectificar-mes-asistencia">
+                                            <i class="fas fa-sync-alt me-2"></i>Rectificar Mes Seleccionado
+                                        </button>
+                                        <button type="button" class="btn btn-danger btn-lg" id="btn-descargar-asistencia-pdf">
+                                            <i class="fas fa-file-pdf me-2"></i>Descargar PDF
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="asistencia-reporte-pdf-area">
+                                <div class="card mb-4">
+                                    <div class="card-header">Evolución de Asistencia</div>
+                                    <div class="card-body">
+                                        <div class="d-flex flex-wrap gap-2 mb-3">
+                                            <select id="filtro-ano-asistencia" class="form-select" style="width: auto;"></select>
+                                            <select id="filtro-mes-asistencia" class="form-select" style="width: auto;"></select>
+                                            <button type="button" id="btn-filtrar-asistencia-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                        </div>
+                                        <div class="chart-container" style="height: 350px;">
+                                            <canvas id="graficoAsistencia"></canvas>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="row mb-4 g-3">
+                                    <div class="col-md-4">
+                                        <div class="stat-card" style="background-color: #d4edda;">
+                                            <div class="icon text-success"><i class="fas fa-user-check"></i></div>
+                                            <h3 id="asistencia-porcentaje-asistencia">0%</h3>
+                                            <p>% Asistencia del Período</p>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="stat-card" style="background-color: #d1ecf1;">
+                                            <div class="icon text-info"><i class="fas fa-user-clock"></i></div>
+                                            <h3 id="asistencia-porcentaje-ausentismo">0%</h3>
+                                            <p>% Ausentismo del Período</p>
+                                        </div>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <div class="stat-card" style="background-color: #fff3cd;">
+                                            <div class="icon text-warning"><i class="fas fa-sync-alt"></i></div>
+                                            <h3 id="asistencia-porcentaje-rotacion">0%</h3>
+                                            <p>% Rotación del Período</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Asistencia</div>
+                                <div class="card-body">
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-asistencia">
+                                            <thead>
+                                                <tr>
+                                                    <th>Fecha</th>
+                                                    <th>Perfil</th>
+                                                    <th>Presentes</th>
+                                                    <th>Ausentes</th>
+                                                    <th>Egresos</th>
+                                                    <th>Ingresos</th>
+                                                    <th>Meta</th>
+                                                    <th>Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             6. VENCIMIENTO DE CONTRATOS
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-vencimiento-contratos">
+                            <div class="search-container">
+                                <i class="fas fa-search"></i>
+                                <input type="text" class="form-control" id="buscador-contratos" placeholder="Buscar por nombre o identidad...">
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header card-header-warning">
+                                    <i class="fas fa-exclamation-triangle me-2"></i>Contratos por Vencer (Próximos 60 días)
+                                </div>
+                                <div class="card-body" id="contratos-por-vencer-list"></div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header card-header-danger">
+                                    <i class="fas fa-times-circle me-2"></i>Contratos Vencidos (Requieren Acción)
+                                </div>
+                                <div class="card-body" id="contratos-vencidos-list"></div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             7. COLABORADORES EGRESADOS
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-egresados">
+                            <div class="search-container">
+                                <i class="fas fa-search"></i>
+                                <input type="text" class="form-control" id="buscador-egresados" placeholder="Buscar por nombre, identidad o motivo...">
+                            </div>
+                            <div id="grid-egresados" class="row g-3"></div>
+                        </section>
+
+                        <!-- ============================================================
+                             8. TASA DE ROTACIÓN
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-rotacion">
+                            <div class="rotacion-periodos">
+                                <div class="periodo-card"><h4>Rotación General</h4><div class="porcentaje" id="rotacion-general">0%</div><div class="detalle" id="detalle-general">0 egresos</div></div>
+                                <div class="periodo-card"><h4>Rotación del Mes</h4><div class="porcentaje" id="rotacion-mes">0%</div><div class="detalle" id="detalle-mes">0 egresos</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"><h4>Últimos 3 Meses</h4><div class="porcentaje" id="rotacion-3meses">0%</div><div class="detalle" id="detalle-3meses">0 egresos</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><h4>Últimos 6 Meses</h4><div class="porcentaje" id="rotacion-6meses">0%</div><div class="detalle" id="detalle-6meses">0 egresos</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);"><h4>Últimos 12 Meses</h4><div class="porcentaje" id="rotacion-12meses">0%</div><div class="detalle" id="detalle-12meses">0 egresos</div></div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Egresos por Mes</div>
+                                <div class="card-body">
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        <select id="filtro-ano-rotacion" class="form-select" style="width: auto;"></select>
+                                        <button type="button" id="btn-filtrar-rotacion-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                    </div>
+                                    <div class="chart-container"><canvas id="graficoRotacionAnual"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Motivos de Egreso</div>
+                                <div class="card-body">
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Mes Actual</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoMotivosMes"></canvas></div>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Histórico</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoMotivosHistorico"></canvas></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Egresos</div>
+                                <div class="card-body">
+                                    <div class="date-range-container">
+                                        <div class="form-group"><label for="rotacion-fecha-inicio" class="form-label">Fecha Inicio</label><input type="date" id="rotacion-fecha-inicio" class="form-control"></div>
+                                        <div class="form-group"><label for="rotacion-fecha-fin" class="form-label">Fecha Fin</label><input type="date" id="rotacion-fecha-fin" class="form-control"></div>
+                                    </div>
+                                    <div class="search-container">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" class="form-control" id="buscador-rotacion" placeholder="Buscar por nombre, identidad o motivo...">
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-rotacion">
+                                            <thead><tr><th>Fecha Egreso</th><th>Nombre</th><th>Identidad</th><th>Proyecto</th><th>Motivo</th><th>Acciones</th></tr></thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="paginacion-rotacion" class="d-flex justify-content-center mt-3"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             9. REGISTRAR AUSENCIA
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-registrar-ausencia">
+                            <form id="form-registrar-ausencia">
+                                <div id="contenedor-formularios-ausencias"></div>
+                                <div class="form-actions">
+                                    <button type="button" class="btn btn-success" id="btn-agregar-ausencia">
+                                        <i class="fas fa-plus me-2"></i>Agregar
+                                    </button>
+                                    <button type="submit" class="btn btn-primary" id="btn-guardar-ausencias">
+                                        <i class="fas fa-save me-2"></i>Guardar
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
+                        <!-- ============================================================
+                             10. HISTORIAL DE AUSENCIAS
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-historial-ausencias">
+                            <div class="rotacion-periodos">
+                                <div class="periodo-card"><h4>Ausentismo General</h4><div class="porcentaje" id="ausencia-general">0%</div><div class="detalle" id="detalle-ausencia-general">0 ausencias</div></div>
+                                <div class="periodo-card"><h4>Ausentismo del Mes</h4><div class="porcentaje" id="ausencia-mes">0%</div><div class="detalle" id="detalle-ausencia-mes">0 ausencias</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"><h4>Últimos 3 Meses</h4><div class="porcentaje" id="ausencia-3meses">0%</div><div class="detalle" id="detalle-ausencia-3meses">0 ausencias</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><h4>Últimos 6 Meses</h4><div class="porcentaje" id="ausencia-6meses">0%</div><div class="detalle" id="detalle-ausencia-6meses">0 ausencias</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);"><h4>Últimos 12 Meses</h4><div class="porcentaje" id="ausencia-12meses">0%</div><div class="detalle" id="detalle-ausencia-12meses">0 ausencias</div></div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                    <span>Ausencias por Mes</span>
+                                    <button type="button" class="btn btn-sm btn-light" onclick="mostrarResumenAusencias()">
+                                        <i class="fas fa-users me-1"></i>Ver Resumen por Colaborador
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        <select id="filtro-ano-ausencias" class="form-select" style="width: auto;"></select>
+                                        <button type="button" id="btn-filtrar-ausencias-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                    </div>
+                                    <div class="chart-container"><canvas id="graficoAusenciasAnual"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Distribución por Motivo</div>
+                                <div class="card-body">
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Mes Actual</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoAusenciaMotivoMes"></canvas></div>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Histórico</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoAusenciaMotivoHistorico"></canvas></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Ausencias</div>
+                                <div class="card-body">
+                                    <div class="date-range-container">
+                                        <div class="form-group"><label for="ausencias-fecha-inicio" class="form-label">Fecha Inicio</label><input type="date" id="ausencias-fecha-inicio" class="form-control"></div>
+                                        <div class="form-group"><label for="ausencias-fecha-fin" class="form-label">Fecha Fin</label><input type="date" id="ausencias-fecha-fin" class="form-control"></div>
+                                    </div>
+                                    <div class="search-container">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" class="form-control" id="buscador-ausencias" placeholder="Buscar por nombre o motivo...">
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-ausencias">
+                                            <thead><tr><th>Colaborador</th><th>Fecha Inicio</th><th>Fecha Fin</th><th>Días</th><th>Motivo</th><th>Acciones</th></tr></thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="paginacion-ausencias" class="d-flex justify-content-center mt-3"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             11. REGISTRAR DISCIPLINA
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-registrar-disciplina">
+                            <form id="form-registrar-disciplina">
+                                <div id="contenedor-formularios-disciplina"></div>
+                                <div class="form-actions">
+                                    <button type="button" class="btn btn-success" id="btn-agregar-disciplina">
+                                        <i class="fas fa-plus me-2"></i>Agregar
+                                    </button>
+                                    <button type="submit" class="btn btn-primary" id="btn-guardar-disciplina">
+                                        <i class="fas fa-save me-2"></i>Guardar
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
+                        <!-- ============================================================
+                             12. HISTORIAL DE DISCIPLINA
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-disciplina">
+                            <div class="rotacion-periodos">
+                                <div class="periodo-card"><h4>Total Llamados</h4><div class="porcentaje" id="disc-general">0</div><div class="detalle">Histórico</div></div>
+                                <div class="periodo-card"><h4>Llamados del Mes</h4><div class="porcentaje" id="disc-mes">0</div><div class="detalle" id="detalle-disc-mes">0% del personal</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"><h4>Últimos 3 Meses</h4><div class="porcentaje" id="disc-3meses">0</div><div class="detalle">Registros</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><h4>Últimos 6 Meses</h4><div class="porcentaje" id="disc-6meses">0</div><div class="detalle">Registros</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);"><h4>Últimos 12 Meses</h4><div class="porcentaje" id="disc-12meses">0</div><div class="detalle">Registros</div></div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                    <span>Llamados de Atención por Mes</span>
+                                    <button type="button" class="btn btn-sm btn-light" onclick="mostrarResumenDisciplina()">
+                                        <i class="fas fa-users me-1"></i>Ver Resumen por Colaborador
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        <select id="filtro-ano-disciplina" class="form-select" style="width: auto;"></select>
+                                        <button type="button" id="btn-filtrar-disciplina-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                    </div>
+                                    <div class="chart-container"><canvas id="graficoDisciplinaAnual"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Acciones Disciplinarias</div>
+                                <div class="card-body">
+                                    <div class="date-range-container">
+                                        <div class="form-group"><label for="disc-fecha-inicio" class="form-label">Fecha Inicio</label><input type="date" id="disc-fecha-inicio" class="form-control"></div>
+                                        <div class="form-group"><label for="disc-fecha-fin" class="form-label">Fecha Fin</label><input type="date" id="disc-fecha-fin" class="form-control"></div>
+                                    </div>
+                                    <div class="search-container">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" class="form-control" id="buscador-disciplina" placeholder="Buscar por colaborador o motivo...">
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-disciplina">
+                                            <thead><tr><th>Colaborador</th><th>Fecha Falta</th><th>Fecha Llamado</th><th>Motivo</th><th>Acciones</th></tr></thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="paginacion-disciplina" class="d-flex justify-content-center mt-3"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             13. REGISTRAR EVALUACIÓN (22 CRITERIOS)
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-registrar-evaluacion">
+                            <form id="form-registrar-evaluacion">
+                                <div class="formulario-item">
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-md-5">
+                                            <label for="eval-colaborador" class="form-label fw-semibold">Colaborador <span class="text-danger">*</span></label>
+                                            <div class="autocomplete-container">
+                                                <input type="text" class="form-control" id="eval-colaborador" placeholder="Escribe para buscar colaborador..." autocomplete="off" required>
+                                                <div class="autocomplete-list" id="eval-colaborador-list"></div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-3">
+                                            <label for="eval-fecha" class="form-label fw-semibold">Fecha de Evaluación <span class="text-danger">*</span></label>
+                                            <input type="date" class="form-control" id="eval-fecha" required>
+                                        </div>
+                                        <div class="col-md-4 d-flex align-items-end">
+                                            <div class="alert alert-info mb-0 w-100 py-2 text-center fw-bold">
+                                                Nota Estimada: <span id="eval-nota-preview">100</span> / 100
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div id="contenedor-criterios-evaluacion"></div>
+
+                                    <div class="row g-3 mt-2">
+                                        <div class="col-md-6">
+                                            <label for="eval-comentarios" class="form-label fw-semibold">Comentarios Generales</label>
+                                            <textarea class="form-control" id="eval-comentarios" rows="2" placeholder="Fortalezas y observaciones..."></textarea>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label for="eval-mejora" class="form-label fw-semibold">Plan de Mejora / Recomendaciones</label>
+                                            <textarea class="form-control" id="eval-mejora" rows="2" placeholder="Acciones de mejora sugeridas..."></textarea>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="form-actions">
+                                    <button type="submit" class="btn btn-primary" id="btn-guardar-evaluacion">
+                                        <i class="fas fa-save me-2"></i>Guardar Evaluación
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
+                        <!-- ============================================================
+                             14. HISTORIAL DE EVALUACIONES
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-evaluaciones">
+                            <div class="rotacion-periodos">
+                                <div class="periodo-card"><h4>Promedio General</h4><div class="porcentaje" id="eval-prom-general">0</div><div class="detalle" id="eval-det-general">0 evaluaciones</div></div>
+                                <div class="periodo-card"><h4>Promedio del Mes</h4><div class="porcentaje" id="eval-prom-mes">0</div><div class="detalle" id="eval-det-mes">0 evaluaciones</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"><h4>Últimos 3 Meses</h4><div class="porcentaje" id="eval-prom-3m">0</div><div class="detalle" id="eval-det-3m">0 evaluaciones</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><h4>Últimos 6 Meses</h4><div class="porcentaje" id="eval-prom-6m">0</div><div class="detalle" id="eval-det-6m">0 evaluaciones</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);"><h4>Últimos 12 Meses</h4><div class="porcentaje" id="eval-prom-12m">0</div><div class="detalle" id="eval-det-12m">0 evaluaciones</div></div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                    <span>Progreso Anual de Evaluaciones (Nota Promedio)</span>
+                                    <button type="button" class="btn btn-sm btn-light" onclick="mostrarResumenEvaluaciones()">
+                                        <i class="fas fa-users me-1"></i>Ver Resumen por Colaborador
+                                    </button>
+                                </div>
+                                <div class="card-body">
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        <select id="filtro-ano-evaluaciones" class="form-select" style="width: auto;"></select>
+                                        <button type="button" id="btn-filtrar-evaluaciones-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                    </div>
+                                    <div class="chart-container"><canvas id="graficoEvaluacionesAnual"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Distribución de Desempeño</div>
+                                <div class="card-body">
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Mes Actual</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoEvalDistMes"></canvas></div>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <h6 class="text-center">Histórico</h6>
+                                            <div class="chart-container" style="height: 250px;"><canvas id="graficoEvalDistHist"></canvas></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4" id="card-alerta-bajo-rendimiento" style="display: none;">
+                                <div class="card-header card-header-danger">
+                                    <i class="fas fa-exclamation-circle me-2"></i>Alerta de Bajo Rendimiento (Nota &lt; 70)
+                                </div>
+                                <div class="card-body" id="lista-bajo-rendimiento"></div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Evaluaciones</div>
+                                <div class="card-body">
+                                    <div class="date-range-container">
+                                        <div class="form-group"><label for="eval-fecha-inicio" class="form-label">Fecha Inicio</label><input type="date" id="eval-fecha-inicio" class="form-control"></div>
+                                        <div class="form-group"><label for="eval-fecha-fin" class="form-label">Fecha Fin</label><input type="date" id="eval-fecha-fin" class="form-control"></div>
+                                    </div>
+                                    <div class="search-container">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" class="form-control" id="buscador-evaluaciones" placeholder="Buscar por colaborador o comentario...">
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-evaluaciones">
+                                            <thead><tr><th>Fecha</th><th>Colaborador</th><th>Nota</th><th>Nivel</th><th>Acciones</th></tr></thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="paginacion-evaluaciones" class="d-flex justify-content-center mt-3"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             15. REGISTRAR INCIDENTE
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-registrar-incidente">
+                            <form id="form-registrar-incidente">
+                                <div id="contenedor-formularios-incidentes"></div>
+                                <div class="form-actions">
+                                    <button type="button" class="btn btn-success" id="btn-agregar-incidente">
+                                        <i class="fas fa-plus me-2"></i>Agregar
+                                    </button>
+                                    <button type="submit" class="btn btn-primary" id="btn-guardar-incidentes">
+                                        <i class="fas fa-save me-2"></i>Guardar
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
+                        <!-- ============================================================
+                             16. HISTORIAL DE INCIDENTES (CON BODY MAP)
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-historial-incidentes">
+                            <div class="card mb-4" id="incident-card-main">
+                                <div class="card-body text-center">
+                                    <i class="fas fa-shield-alt"></i>
+                                    <h3 id="dias-sin-incidentes">0</h3>
+                                    <h4>Días sin Incidentes</h4>
+                                </div>
+                            </div>
+
+                            <div class="rotacion-periodos">
+                                <div class="periodo-card"><h4>Total Incidentes</h4><div class="porcentaje" id="incidentes-historico">0</div></div>
+                                <div class="periodo-card"><h4>Incidentes del Mes</h4><div class="porcentaje" id="incidentes-mes">0</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);"><h4>Últimos 3 Meses</h4><div class="porcentaje" id="incidentes-3meses">0</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);"><h4>Últimos 6 Meses</h4><div class="porcentaje" id="incidentes-6meses">0</div></div>
+                                <div class="periodo-card" style="background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);"><h4>Últimos 12 Meses</h4><div class="porcentaje" id="incidentes-12meses">0</div></div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Incidentes por Mes</div>
+                                <div class="card-body">
+                                    <div class="d-flex flex-wrap gap-2 mb-3">
+                                        <select id="filtro-ano-incidentes" class="form-select" style="width: auto;"></select>
+                                        <button type="button" id="btn-filtrar-incidentes-grafico" class="btn btn-primary btn-sm">Filtrar</button>
+                                    </div>
+                                    <div class="chart-container"><canvas id="graficoIncidentesAnual"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Partes del Cuerpo Afectadas (Histórico)</div>
+                                <div class="card-body">
+                                    <div class="row">
+                                        <div class="col-md-5 col-lg-4 mb-3">
+                                            <h6 class="text-center">Mapa de Incidentes</h6>
+                                            <div id="body-map-container">
+                                                <img src="../../Imágenes/Requisas/Cuerpo.png" alt="Diagrama corporal" class="body-map-image" loading="lazy" decoding="async">
+                                                <div class="hotspot" id="hotspot-cabeza" title="Cabeza">0</div>
+                                                <div class="hotspot" id="hotspot-ojos" title="Ojos">0</div>
+                                                <div class="hotspot" id="hotspot-torso" title="Torso">0</div>
+                                                <div class="hotspot" id="hotspot-brazo-izquierdo" title="Brazo Izquierdo">0</div>
+                                                <div class="hotspot" id="hotspot-brazo-derecho" title="Brazo Derecho">0</div>
+                                                <div class="hotspot" id="hotspot-mano-izquierda" title="Mano Izquierda">0</div>
+                                                <div class="hotspot" id="hotspot-mano-derecha" title="Mano Derecha">0</div>
+                                                <div class="hotspot" id="hotspot-pierna-izquierda" title="Pierna Izquierda">0</div>
+                                                <div class="hotspot" id="hotspot-pierna-derecha" title="Pierna Derecha">0</div>
+                                                <div class="hotspot" id="hotspot-pie-izquierdo" title="Pie Izquierdo">0</div>
+                                                <div class="hotspot" id="hotspot-pie-derecho" title="Pie Derecho">0</div>
+                                                <div class="hotspot" id="hotspot-otro" title="Otro">0</div>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-7 col-lg-8">
+                                            <h6 class="text-center">Conteo por Parte Afectada</h6>
+                                            <div class="chart-container" style="height: 450px;"><canvas id="graficoPartesCuerpo"></canvas></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card mb-4">
+                                <div class="card-header">Categorías SISO</div>
+                                <div class="card-body">
+                                    <div class="incidentes-simbologia">
+                                        <span class="simb-fat">FAT · Fatalidad</span>
+                                        <span class="simb-lwc">LWC · Tiempo Perdido</span>
+                                        <span class="simb-mtc">MTC · Tratamiento Médico</span>
+                                        <span class="simb-fac">FAC · Primeros Auxilios</span>
+                                        <span class="simb-nm">N-M · Cuasi Accidente</span>
+                                    </div>
+                                    <div class="chart-container" style="height: 260px;"><canvas id="graficoCategoriasSISO"></canvas></div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Historial de Incidentes</div>
+                                <div class="card-body">
+                                    <div class="date-range-container">
+                                        <div class="form-group"><label for="inc-fecha-inicio" class="form-label">Fecha Inicio</label><input type="date" id="inc-fecha-inicio" class="form-control"></div>
+                                        <div class="form-group"><label for="inc-fecha-fin" class="form-label">Fecha Fin</label><input type="date" id="inc-fecha-fin" class="form-control"></div>
+                                    </div>
+                                    <div class="search-container">
+                                        <i class="fas fa-search"></i>
+                                        <input type="text" class="form-control" id="buscador-incidentes" placeholder="Buscar por colaborador, causa o categoría...">
+                                    </div>
+                                    <div class="table-responsive">
+                                        <table class="table table-hover" id="tabla-incidentes">
+                                            <thead><tr><th>Fecha</th><th>Colaborador</th><th>Categoría</th><th>Partes Afectadas</th><th>Causa / Descripción</th><th>Acciones</th></tr></thead>
+                                            <tbody></tbody>
+                                        </table>
+                                    </div>
+                                    <div id="paginacion-incidentes" class="d-flex justify-content-center mt-3"></div>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- ============================================================
+                             17. CUMPLEAÑEROS DEL MES
+                             ============================================================ -->
+                        <section class="subpage-pane" id="pane-cumpleaneros">
+                            <div id="grid-cumpleaneros" class="row g-4"></div>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL CONFIGURACIÓN (META DEL PERFIL + RESPALDO LOCAL JSON) -->
+    <div class="cfg-modal-backdrop" id="cfgModalBackdrop" onclick="cerrarConfig()"></div>
+    <div class="cfg-modal-wrapper" id="cfgModalWrapper">
+        <div class="cfg-modal-content">
+            <div class="cfg-modal-header">
+                <h5><i class="fas fa-cog me-2"></i>Configuraciones</h5>
+                <button type="button" class="btn-close" onclick="cerrarConfig()" aria-label="Close"></button>
+            </div>
+            <div class="cfg-modal-body">
+                <div class="config-section-title">Perfil Activo &amp; Meta de Asistencia</div>
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-bullseye"></i>
+                            <span>Meta de Personal (<span id="cfg-perfil-label">Global</span>)</span>
+                        </div>
+                        <p class="setting-description">
+                            Define la meta diaria de colaboradores presentes para el perfil actual. Déjalo vacío o en 0 para usar el total de personal activo automáticamente.
+                        </p>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <input type="number" min="0" max="9999" id="cfg-meta-input" class="form-control form-control-sm" style="width: 95px;" placeholder="Auto">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="guardarMetaPerfilConfig()">
+                            <i class="fas fa-save me-1"></i>Guardar
+                        </button>
+                    </div>
+                </div>
+
+                <div class="config-section-title mt-3">Almacenamiento Local (Sin consumo de Firebase)</div>
+                <div class="setting-item">
+                    <div class="setting-info">
+                        <div class="setting-title">
+                            <i class="fas fa-database"></i>
+                            <span>Respaldo de Datos Locales (JSON)</span>
+                        </div>
+                        <p class="setting-description">
+                            Todos los registros se guardan únicamente en este navegador (IndexedDB) para pruebas sin consumir lecturas ni escrituras de Firebase. Puedes exportar o importar un respaldo cuando desees.
+                        </p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-outline-primary btn-sm" onclick="exportarRespaldoLocal()">
+                            <i class="fas fa-download me-1"></i>Exportar
+                        </button>
+                        <button type="button" class="btn btn-outline-success btn-sm" onclick="document.getElementById('inputImportarJson').click()">
+                            <i class="fas fa-upload me-1"></i>Importar
+                        </button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" onclick="limpiarDatosLocales()">
+                            <i class="fas fa-trash-alt me-1"></i>Limpiar todo
+                        </button>
+                        <input type="file" id="inputImportarJson" accept="application/json,.json" style="display: none;">
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

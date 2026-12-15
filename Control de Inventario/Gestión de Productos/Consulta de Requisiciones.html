@@ -1097,19 +1097,21 @@
             
             // Mostrar las requisiciones por fecha (código existente)
             const requisicionesAgrupadas = data.reduce((acc, requisicion) => {
-                const fecha = requisicion.fecha;
-                if (!acc[fecha]) {
-                    acc[fecha] = {
-                        fecha: fecha,
+                const fechaParsed = parsearFechaRequisicion(requisicion.fecha);
+                const claveFecha = fechaParsed ? fechaParsed.iso : String(requisicion.fecha || "").trim();
+                if (!acc[claveFecha]) {
+                    acc[claveFecha] = {
+                        fecha: requisicion.fecha,
+                        fechaTimestamp: fechaParsed ? fechaParsed.timestamp : 0,
                         requisiciones: []
                     };
                 }
-                acc[fecha].requisiciones.push(requisicion);
+                acc[claveFecha].requisiciones.push(requisicion);
                 return acc;
             }, {});
 
             const fechasOrdenadas = Object.values(requisicionesAgrupadas).sort(function(a, b) {
-                return new Date(b.fecha.split('/').reverse().join('-')) - new Date(a.fecha.split('/').reverse().join('-'));
+                return b.fechaTimestamp - a.fechaTimestamp;
             });
             
             fechasOrdenadas.forEach(function(grupoFecha) {
@@ -1273,20 +1275,22 @@
             
             // Paso 1: Agrupar requisiciones por fecha
             const requisicionesAgrupadas = data.reduce((acc, requisicion) => {
-                const fecha = requisicion.fecha;
-                if (!acc[fecha]) {
-                    acc[fecha] = {
-                        fecha: fecha,
+                const fechaParsed = parsearFechaRequisicion(requisicion.fecha);
+                const claveFecha = fechaParsed ? fechaParsed.iso : String(requisicion.fecha || "").trim();
+                if (!acc[claveFecha]) {
+                    acc[claveFecha] = {
+                        fecha: requisicion.fecha,
+                        fechaTimestamp: fechaParsed ? fechaParsed.timestamp : 0,
                         requisiciones: []
                     };
                 }
-                acc[fecha].requisiciones.push(requisicion);
+                acc[claveFecha].requisiciones.push(requisicion);
                 return acc;
             }, {});
 
             // Paso 2: Convertir el objeto agrupado a un array para poder ordenarlo
             const fechasOrdenadas = Object.values(requisicionesAgrupadas).sort(function(a, b) {
-                return new Date(b.fecha.split('/').reverse().join('-')) - new Date(a.fecha.split('/').reverse().join('-'));
+                return b.fechaTimestamp - a.fechaTimestamp;
             });
             
             // Paso 3: Iterar sobre las fechas agrupadas y crear una tarjeta por fecha
@@ -1348,12 +1352,90 @@
             $('#resultContainer').show();
         }
 
+        function parsearFechaRequisicion(fechaValor) {
+            if (fechaValor === null || fechaValor === undefined) return null;
+            if (fechaValor instanceof Date && !isNaN(fechaValor.getTime())) {
+                const d = fechaValor.getDate();
+                const m = fechaValor.getMonth() + 1;
+                const y = fechaValor.getFullYear();
+                return {
+                    dia: d,
+                    mes: m,
+                    anio: y,
+                    iso: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+                    display: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`,
+                    timestamp: new Date(y, m - 1, d).getTime()
+                };
+            }
+
+            const raw = String(fechaValor).trim();
+            if (!raw) return null;
+
+            // 1) Formato ISO o con hora: YYYY-MM-DD, YYYY/MM/DD, YYYY-MM-DDTHH:mm:ss...
+            let m = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/);
+            if (m) {
+                const anio = parseInt(m[1], 10);
+                const mes = parseInt(m[2], 10);
+                const dia = parseInt(m[3], 10);
+                if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) {
+                    return {
+                        dia,
+                        mes,
+                        anio,
+                        iso: `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`,
+                        display: `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`,
+                        timestamp: new Date(anio, mes - 1, dia).getTime()
+                    };
+                }
+            }
+
+            // 2) Formato latino: DD/MM/YYYY o DD-MM-YYYY (con posible hora al final)
+            m = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[T\s].*)?$/);
+            if (m) {
+                let p1 = parseInt(m[1], 10);
+                let p2 = parseInt(m[2], 10);
+                const anio = parseInt(m[3], 10);
+                let dia = p1;
+                let mes = p2;
+                // Si el segundo valor supera 12 y el primero es <= 12, proviene de MM/DD/YYYY
+                if (mes > 12 && dia <= 12) {
+                    dia = p2;
+                    mes = p1;
+                }
+                if (mes >= 1 && mes <= 12 && dia >= 1 && dia <= 31) {
+                    return {
+                        dia,
+                        mes,
+                        anio,
+                        iso: `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`,
+                        display: `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`,
+                        timestamp: new Date(anio, mes - 1, dia).getTime()
+                    };
+                }
+            }
+
+            // 3) Fallback estándar de Date
+            const fallback = new Date(raw);
+            if (!isNaN(fallback.getTime())) {
+                const dia = fallback.getDate();
+                const mes = fallback.getMonth() + 1;
+                const anio = fallback.getFullYear();
+                return {
+                    dia,
+                    mes,
+                    anio,
+                    iso: `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`,
+                    display: `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`,
+                    timestamp: new Date(anio, mes - 1, dia).getTime()
+                };
+            }
+            return null;
+        }
+
         function formatearFecha(fechaStr) {
-            const fecha = new Date(fechaStr);
-            const dia = String(fecha.getDate()).padStart(2, '0');
-            const mes = String(fecha.getMonth() + 1).padStart(2, '0');
-            const anio = fecha.getFullYear();
-            return `${dia}/${mes}/${anio}`;
+            const parsed = parsearFechaRequisicion(fechaStr);
+            if (parsed) return parsed.display;
+            return fechaStr ? String(fechaStr) : 'Sin fecha';
         }
 
 

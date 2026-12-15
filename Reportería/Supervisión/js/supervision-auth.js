@@ -944,6 +944,7 @@ window.SUPERVISION_AUTH = (function () {
                             <i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Por favor espera un momento...
                         </div>
                     </div>
+                    <input type="file" id="pbAdminUserPhotoInput" accept="image/*" style="display:none;">
                 </div>
             `,
             showConfirmButton: false,
@@ -957,6 +958,9 @@ window.SUPERVISION_AUTH = (function () {
                 const inputPass = document.getElementById('pbNewSupPass');
                 const btnToggleNewPass = document.getElementById('pbToggleNewSupPass');
                 const btnAdd = document.getElementById('pbBtnAddSup');
+                const inputFotoEquipo = document.getElementById('pbAdminUserPhotoInput');
+                let photoTarget = null;
+                let subiendoFotoId = '';
 
                 document.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
 
@@ -1081,8 +1085,19 @@ window.SUPERVISION_AUTH = (function () {
                             ? (sup.email ? 'Editar' : 'Editar / Correo')
                             : (sup.email ? 'Correo / Clave' : 'Asignar correo');
                         const iconoEditar = esSuperAdmin ? 'fa-pen' : 'fa-key';
+                        const cargandoEstaFoto = subiendoFotoId === sup.id;
+                        const btnFotoHtml = `
+                            <button type="button" class="pb-sup-act-btn is-brand" data-action="upload-photo" data-id="${idEsc}" data-nombre="${nomEsc}" data-uid="${uidEsc}" ${cargandoEstaFoto ? 'disabled' : ''} title="${fotoSup ? 'Cambiar foto de perfil' : 'Subir foto de perfil'}">
+                                <i class="fas ${cargandoEstaFoto ? 'fa-spinner fa-spin' : 'fa-camera'}"></i><span>${cargandoEstaFoto ? 'Subiendo...' : 'Foto'}</span>
+                            </button>
+                            ${fotoSup ? `
+                            <button type="button" class="pb-sup-act-btn is-warn" data-action="remove-photo" data-id="${idEsc}" data-nombre="${nomEsc}" data-uid="${uidEsc}" ${cargandoEstaFoto ? 'disabled' : ''} title="Quitar foto de perfil">
+                                <i class="fas fa-times"></i><span>Quitar foto</span>
+                            </button>` : ''}
+                        `;
                         const accionesFilaHtml = puedeGestionarFila
                             ? `
+                                ${btnFotoHtml}
                                 ${botonRolAdmin}
                                 <button type="button" class="pb-sup-act-btn is-brand ${isEditing ? 'is-open' : ''}" data-action="edit" data-id="${idEsc}">
                                     <i class="fas ${iconoEditar}"></i><span>${etiquetaEditar}</span>
@@ -1094,7 +1109,7 @@ window.SUPERVISION_AUTH = (function () {
                                     <i class="fas fa-trash-alt"></i><span>${isConfirmDel ? 'Confirmar' : 'Eliminar'}</span>
                                 </button>
                             `
-                            : `<span style="font-size:0.74rem; opacity:0.7; padding:4px 6px;"><i class="fas fa-lock me-1"></i>Gestionado por admin principal</span>`;
+                            : `${btnFotoHtml}<span style="font-size:0.74rem; opacity:0.7; padding:4px 6px;"><i class="fas fa-lock me-1"></i>Gestionado por admin principal</span>`;
 
                         return `
                             <div class="pb-sup-row">
@@ -1183,6 +1198,42 @@ window.SUPERVISION_AUTH = (function () {
                     });
                 });
 
+                inputFotoEquipo?.addEventListener('change', async function () {
+                    const file = this.files && this.files[0];
+                    this.value = '';
+                    const target = photoTarget;
+                    photoTarget = null;
+                    if (!file || !target || subiendoFotoId) return;
+                    if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.subirYGuardarFotoPerfilParaUsuario !== 'function') {
+                        mostrarMsg('Servicio de actualización de fotos no disponible.', 'err');
+                        return;
+                    }
+                    ocultarMsg();
+                    subiendoFotoId = target.id;
+                    renderLista();
+                    try {
+                        const res = await window.SUPERVISION_FB.subirYGuardarFotoPerfilParaUsuario({
+                            supervisorId: target.id,
+                            linkedUid: target.linkedUid,
+                            nombre: target.nombre,
+                            file
+                        });
+                        const nuevaUrl = (res && res.photoUrl) || '';
+                        rosterActual = rosterActual.map(item => item.id === target.id ? { ...item, photoUrl: nuevaUrl } : item);
+                        if (res && res.esPropio) {
+                            updateSessionPhotoUrl(nuevaUrl);
+                        }
+                        huboCambios = true;
+                        subiendoFotoId = '';
+                        renderLista();
+                        mostrarMsg(`Foto de perfil actualizada para ${target.nombre}.`, 'ok');
+                    } catch (err) {
+                        subiendoFotoId = '';
+                        renderLista();
+                        mostrarMsg(err?.message || 'No se pudo actualizar la foto de perfil.', 'err');
+                    }
+                });
+
                 listaEl?.addEventListener('click', async (ev) => {
                     const btn = ev.target.closest('button[data-action]');
                     if (!btn) return;
@@ -1192,6 +1243,42 @@ window.SUPERVISION_AUTH = (function () {
                     const email = btn.getAttribute('data-email') || '';
                     const linkedUid = btn.getAttribute('data-uid') || '';
                     ocultarMsg();
+
+                    if (action === 'upload-photo') {
+                        if (subiendoFotoId || !inputFotoEquipo) return;
+                        photoTarget = { id, nombre, linkedUid };
+                        inputFotoEquipo.value = '';
+                        inputFotoEquipo.click();
+                        return;
+                    }
+
+                    if (action === 'remove-photo') {
+                        if (subiendoFotoId) return;
+                        if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.actualizarFotoPerfilUsuarioAdmin !== 'function') return;
+                        subiendoFotoId = id;
+                        renderLista();
+                        try {
+                            const res = await window.SUPERVISION_FB.actualizarFotoPerfilUsuarioAdmin({
+                                supervisorId: id,
+                                linkedUid,
+                                nombre,
+                                photoUrl: ''
+                            });
+                            rosterActual = rosterActual.map(item => item.id === id ? { ...item, photoUrl: '' } : item);
+                            if (res && res.esPropio) {
+                                updateSessionPhotoUrl('');
+                            }
+                            huboCambios = true;
+                            subiendoFotoId = '';
+                            renderLista();
+                            mostrarMsg(`Foto de perfil eliminada para ${nombre}.`, 'ok');
+                        } catch (err) {
+                            subiendoFotoId = '';
+                            renderLista();
+                            mostrarMsg(err?.message || 'No se pudo quitar la foto de perfil.', 'err');
+                        }
+                        return;
+                    }
 
                     if (action === 'edit') {
                         editingId = (editingId === id) ? '' : id;

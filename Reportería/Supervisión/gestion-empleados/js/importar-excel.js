@@ -394,16 +394,22 @@
                 : '';
 
             let enviadoDirecto = false;
-            if (urlScript && perfil.spreadsheetId && navigator.onLine) {
+            let perfilDestino = perfil;
+            if (urlScript && navigator.onLine) {
                 try {
-                    await PB_SYNC._enviarPostDirecto(urlScript, {
-                        accion: 'registrar_colaboradores_masivo',
-                        perfilId: perfil.id,
-                        spreadsheetId: perfil.spreadsheetId,
-                        modoImportacion: 'excel',
-                        datos: JSON.stringify(validos)
-                    });
-                    enviadoDirecto = true;
+                    if (!perfilDestino.spreadsheetId && window.PB_SYNC && typeof window.PB_SYNC.asegurarLibroPerfil === 'function') {
+                        perfilDestino = await PB_SYNC.asegurarLibroPerfil(perfilDestino);
+                    }
+                    if (perfilDestino && perfilDestino.spreadsheetId) {
+                        await PB_SYNC._enviarPostDirecto(urlScript, {
+                            accion: 'registrar_colaboradores_masivo',
+                            perfilId: perfilDestino.id,
+                            spreadsheetId: perfilDestino.spreadsheetId,
+                            modoImportacion: 'excel',
+                            datos: JSON.stringify(validos)
+                        });
+                        enviadoDirecto = true;
+                    }
                 } catch (errEnvio) {
                     console.warn('No se pudo subir directo a Google Sheets, se guarda en cola local:', errEnvio);
                 }

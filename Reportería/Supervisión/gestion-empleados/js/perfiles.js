@@ -7,8 +7,8 @@
 
     const STORAGE_KEY_PERFILES = 'pibrisa_sup_rrhh_perfiles_v1';
     const STORAGE_KEY_ACTIVO = 'pibrisa_sup_rrhh_perfil_activo_v1';
-    const STORAGE_KEY_SCRIPT_URL = 'pibrisa_sup_rrhh_script_url_v1';
     const DB_PREFIX = 'PisosBrillantesSupRRHH_';
+    try { localStorage.removeItem('pibrisa_sup_rrhh_script_url_v1'); } catch (e) {}
 
     function hoyISO() {
         const d = new Date();
@@ -80,15 +80,10 @@
     const PB_PERFILES = {
         STORAGE_KEY_PERFILES,
         STORAGE_KEY_ACTIVO,
-        STORAGE_KEY_SCRIPT_URL,
         DB_PREFIX,
         hoyISO,
 
         obtenerScriptUrl() {
-            try {
-                const manual = String(localStorage.getItem(STORAGE_KEY_SCRIPT_URL) || '').trim();
-                if (manual) return manual;
-            } catch (e) {}
             const desdeEndpoints = (global.PIBRISA_ENDPOINTS && global.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL)
                 ? String(global.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL).trim()
                 : '';
@@ -99,27 +94,6 @@
                 }
             } catch (e) {}
             return '';
-        },
-
-        guardarScriptUrl(url) {
-            const limpia = String(url || '').trim();
-            if (limpia) {
-                let parsed;
-                try {
-                    parsed = new URL(limpia);
-                } catch (e) {
-                    throw new Error('La URL ingresada no tiene un formato válido.');
-                }
-                const esHostValido = parsed.protocol === 'https:' && parsed.hostname === 'script.google.com';
-                const esRutaValida = parsed.pathname.startsWith('/macros/s/') && parsed.pathname.endsWith('/exec');
-                if (!esHostValido || !esRutaValida) {
-                    throw new Error('La URL debe ser una implementación válida de Google Apps Script terminada en /exec.');
-                }
-                localStorage.setItem(STORAGE_KEY_SCRIPT_URL, limpia);
-            } else {
-                localStorage.removeItem(STORAGE_KEY_SCRIPT_URL);
-            }
-            return limpia;
         },
 
         listar() {

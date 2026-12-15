@@ -80,6 +80,26 @@ const PB_SYNC = {
         return Boolean(res && res.success);
     },
 
+    async asegurarLibroPerfil(perfil) {
+        if (!perfil) return null;
+        if (perfil.spreadsheetId) return perfil;
+        const url = this.obtenerUrlScript();
+        if (!url || !navigator.onLine) return perfil;
+
+        await this.descargarPerfilesDesdeServidor();
+        const actualizado = window.PB_PERFILES.obtenerPorId(perfil.id);
+        if (actualizado && actualizado.spreadsheetId) return actualizado;
+
+        const creado = await this.crearPerfilEnServidor({
+            id: perfil.id,
+            proyecto: perfil.proyecto,
+            ubicacion: perfil.ubicacion || '',
+            metaEmpleadosDiarios: perfil.metaEmpleadosDiarios,
+            fechaInicioIncidentes: perfil.fechaInicioIncidentes
+        });
+        return window.PB_PERFILES.guardarPerfilDesdeServidor(creado);
+    },
+
     async _enviarPostDirecto(url, paramsObj) {
         const body = new URLSearchParams();
         for (const [k, v] of Object.entries(paramsObj)) {
@@ -116,7 +136,7 @@ const PB_SYNC = {
 
     async descargarDesdeServidor(mostrarOverlay = true) {
         const url = this.obtenerUrlScript();
-        const perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+        let perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
 
         if (!perfil) {
             return false;
@@ -125,9 +145,9 @@ const PB_SYNC = {
         if (!url) {
             if (mostrarOverlay) {
                 Swal.fire({
-                    icon: 'info',
-                    title: 'Falta configurar Google Apps Script',
-                    html: 'Aún no has guardado la URL del nuevo Google Apps Script.<br><br>Abre <strong>Configuración (ícono de engranaje)</strong> y pega la URL terminada en <code>/exec</code> para conectar con Google Sheets.',
+                    icon: 'error',
+                    title: 'No se encontró el servicio de Google Sheets',
+                    html: 'Recarga la página para cargar la configuración más reciente del sistema.',
                     confirmButtonText: 'Entendido',
                     confirmButtonColor: '#2C73D2'
                 });
@@ -135,12 +155,20 @@ const PB_SYNC = {
             return false;
         }
 
-        if (!perfil.spreadsheetId) {
+        if (!perfil.spreadsheetId && navigator.onLine) {
+            try {
+                perfil = await this.asegurarLibroPerfil(perfil);
+            } catch (e) {
+                console.warn('No se pudo vincular automáticamente el libro del perfil:', e);
+            }
+        }
+
+        if (!perfil || !perfil.spreadsheetId) {
             if (mostrarOverlay) {
                 Swal.fire({
                     icon: 'warning',
                     title: 'Perfil aún sin libro en Google Sheets',
-                    html: `El perfil <strong>${window.PB_PERFILES.formatearEtiqueta(perfil)}</strong> se creó antes de conectar Google Apps Script.<br>Edítalo o créalo de nuevo con la URL configurada para vincular su libro en Google Drive.`,
+                    html: `No se pudo vincular el libro de Google Sheets para <strong>${window.PB_PERFILES.formatearEtiqueta(perfil)}</strong>. Verifica tu conexión e intenta de nuevo.`,
                     confirmButtonText: 'Entendido'
                 });
             }
@@ -235,10 +263,13 @@ const PB_SYNC = {
 
         const url = this.obtenerUrlScript();
         if (!url) {
-            throw new Error('Configura primero la URL del Google Apps Script en el menú de Configuración.');
+            throw new Error('No se encontró el endpoint de Google Sheets. Recarga la página e intenta de nuevo.');
         }
 
-        const perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+        let perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+        if (perfil && !perfil.spreadsheetId) {
+            perfil = await this.asegurarLibroPerfil(perfil);
+        }
         if (!perfil || !perfil.spreadsheetId) {
             throw new Error('El perfil activo no tiene un libro de Google Sheets vinculado.');
         }
@@ -270,9 +301,9 @@ const PB_SYNC = {
         const url = this.obtenerUrlScript();
         if (!url) {
             await Swal.fire({
-                icon: 'info',
-                title: 'Falta URL de Google Apps Script',
-                html: 'Guarda la URL del nuevo Google Apps Script en <strong>Configuración</strong> para sincronizar con Google Sheets.<br><br><span class="small text-muted">Mientras tanto, tus cambios siguen seguros localmente por perfil.</span>',
+                icon: 'error',
+                title: 'No se encontró el servicio de Google Sheets',
+                html: 'Recarga la página para obtener la configuración actualizada del sistema.',
                 confirmButtonText: 'Entendido',
                 confirmButtonColor: '#2C73D2'
             });

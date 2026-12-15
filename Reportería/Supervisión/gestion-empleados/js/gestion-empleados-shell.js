@@ -578,25 +578,6 @@
         }
 
         // ==================== PERFILES (PROYECTO / UBICACIÓN + META DIARIA + INCIDENTES) ====================
-        function actualizarEstadoScriptConfigUI() {
-            const inputUrl = document.getElementById('cfg-script-url');
-            const estadoEl = document.getElementById('cfg-script-estado');
-            const urlActual = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
-                ? window.PB_PERFILES.obtenerScriptUrl()
-                : '';
-
-            if (inputUrl && document.activeElement !== inputUrl) {
-                inputUrl.value = urlActual;
-            }
-            if (estadoEl) {
-                if (urlActual) {
-                    estadoEl.innerHTML = '<span class="text-success fw-semibold"><i class="fas fa-check-circle me-1"></i>Google Apps Script configurado. Cada perfil crea su propio libro de Google Sheets y carpeta de fotos en Drive.</span>';
-                } else {
-                    estadoEl.innerHTML = '<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Sin URL configurada todavía. Mientras tanto los perfiles se guardan en este navegador.</span>';
-                }
-            }
-        }
-
         function renderSelectorPerfiles() {
             const lista = window.PB_PERFILES ? window.PB_PERFILES.listar() : [];
             const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
@@ -612,7 +593,6 @@
             const bodyCard = document.getElementById('pb-body-card');
             const cfgResumen = document.getElementById('cfg-resumen-perfil');
 
-            actualizarEstadoScriptConfigUI();
             if (!selectEl) return;
 
             if (lista.length === 0 || !activo) {
@@ -1581,94 +1561,17 @@
                 abrirGestorPerfiles();
             });
 
-            $('#btn-guardar-script-url').on('click', async () => {
-                const input = document.getElementById('cfg-script-url');
-                const estadoEl = document.getElementById('cfg-script-estado');
-                const valor = input ? input.value.trim() : '';
-
-                try {
-                    const guardada = window.PB_PERFILES.guardarScriptUrl(valor);
-                    if (!guardada) {
-                        actualizarEstadoScriptConfigUI();
-                        Swal.fire({
-                            toast: true, position: 'top-end', icon: 'info',
-                            title: 'URL de Google Apps Script eliminada', showConfirmButton: false, timer: 2000
-                        });
-                        return;
-                    }
-
-                    if (!navigator.onLine) {
-                        actualizarEstadoScriptConfigUI();
-                        Swal.fire({
-                            toast: true, position: 'top-end', icon: 'success',
-                            title: 'URL guardada (se conectará al tener internet)', showConfirmButton: false, timer: 2200
-                        });
-                        return;
-                    }
-
-                    if (estadoEl) {
-                        estadoEl.innerHTML = '<span class="text-primary"><i class="fas fa-spinner fa-spin me-1"></i>Verificando conexión con Google Apps Script...</span>';
-                    }
-
-                    const resp = await fetch(`${guardada}?accion=ping&t=${Date.now()}`, {
-                        credentials: 'omit',
-                        redirect: 'follow',
-                        cache: 'no-store'
-                    });
-                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                    const pingData = await resp.json();
-                    if (!pingData || !pingData.success) {
-                        throw new Error((pingData && pingData.mensaje) || 'El script no respondió como se esperaba.');
-                    }
-
-                    await PB_SYNC.descargarPerfilesDesdeServidor();
-                    renderSelectorPerfiles();
-
-                    const activo = window.PB_PERFILES.obtenerActivo();
-                    if (activo) {
-                        if (activo.spreadsheetId) {
-                            await PB_SYNC.descargarDesdeServidor(false);
-                        }
-                        await cargarVistaDesdeIndexedDB();
-                        await actualizarBadgePendientes();
-                        const destino = subpaginaActual && subpaginaActual.url
-                            ? subpaginaActual
-                            : { url: 'gestion-empleados/pages/dashboard.html', title: 'Resumen de Colaboradores', icon: 'fas fa-home' };
-                        abrirSubpaginaInline(destino.url, destino.title, destino.icon, null, false);
-                    }
-
-                    Swal.fire({
-                        toast: true,
-                        position: 'top-end',
-                        icon: 'success',
-                        title: 'Conectado correctamente a Google Sheets',
-                        showConfirmButton: false,
-                        timer: 2400
-                    });
-                } catch (err) {
-                    if (estadoEl) {
-                        estadoEl.innerHTML = `<span class="text-danger"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(err.message || 'Error al verificar la URL.')}</span>`;
-                    }
-                    Swal.fire('No se pudo conectar', err.message || 'Verifica que el Google Apps Script esté implementado como Aplicación Web accesible por cualquier persona.', 'error');
-                }
-            });
-
             $('#btn-descargar-servidor').on('click', async () => {
                 const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
                     ? window.PB_SYNC.obtenerUrlScript()
                     : '';
                 if (!urlScript) {
-                    const conf = await Swal.fire({
-                        icon: 'info',
-                        title: 'Configura el Google Apps Script',
-                        html: 'Aún no has ingresado la URL del nuevo Google Apps Script para conectar con Google Sheets.',
-                        showCancelButton: true,
-                        confirmButtonText: 'Abrir Configuración',
-                        cancelButtonText: 'Cerrar',
+                    return Swal.fire({
+                        icon: 'error',
+                        title: 'No se encontró el servicio de Google Sheets',
+                        text: 'Recarga la página para cargar la configuración más reciente.',
                         confirmButtonColor: '#2C73D2'
                     });
-                    if (conf.isConfirmed) abrirConfig();
-                    return;
                 }
 
                 if (navigator.onLine) {
@@ -1869,16 +1772,12 @@
                 : '';
             if (!urlScript) {
                 document.getElementById('modal-sync').classList.remove('active');
-                const conf = await Swal.fire({
-                    icon: 'info',
-                    title: 'Falta URL de Google Apps Script',
-                    html: 'Guarda la URL del nuevo Google Apps Script en <strong>Configuración</strong> para sincronizar con Google Sheets.',
-                    showCancelButton: true,
-                    confirmButtonText: 'Abrir Configuración',
-                    cancelButtonText: 'Cerrar',
+                await Swal.fire({
+                    icon: 'error',
+                    title: 'No se encontró el servicio de Google Sheets',
+                    text: 'Recarga la página para cargar la configuración más reciente.',
                     confirmButtonColor: '#2C73D2'
                 });
-                if (conf.isConfirmed) abrirConfig();
                 return;
             }
             if (!isOnline) {

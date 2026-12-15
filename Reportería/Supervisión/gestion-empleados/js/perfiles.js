@@ -1,0 +1,224 @@
+// ==================== GESTOR DE PERFILES (PROYECTO / UBICACIÓN) ====================
+// Almacenamiento 100% local en este dispositivo (sin Firebase ni catálogos de Supervisión).
+// Cada perfil tiene su propia base IndexedDB aislada y su propia meta diaria de empleados.
+(function (global) {
+    'use strict';
+
+    const STORAGE_KEY_PERFILES = 'pibrisa_sup_rrhh_perfiles_v1';
+    const STORAGE_KEY_ACTIVO = 'pibrisa_sup_rrhh_perfil_activo_v1';
+    const DB_PREFIX = 'PisosBrillantesSupRRHH_';
+
+    function normalizarTexto(val) {
+        return String(val || '').trim().replace(/\s+/g, ' ');
+    }
+
+    function normalizarClave(proyecto, ubicacion) {
+        return (normalizarTexto(proyecto) + '||' + normalizarTexto(ubicacion)).toLowerCase();
+    }
+
+    function parsearMeta(val) {
+        const num = parseInt(String(val || '').trim(), 10);
+        if (!Number.isFinite(num) || num < 1) return null;
+        return Math.min(99999, num);
+    }
+
+    function leerPerfilesRaw() {
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY_PERFILES);
+            const arr = raw ? JSON.parse(raw) : [];
+            if (!Array.isArray(arr)) return [];
+            return arr
+                .filter(p => p && typeof p === 'object' && p.id && normalizarTexto(p.proyecto))
+                .map(p => ({
+                    id: String(p.id),
+                    proyecto: normalizarTexto(p.proyecto),
+                    ubicacion: normalizarTexto(p.ubicacion || ''),
+                    metaEmpleadosDiarios: parsearMeta(p.metaEmpleadosDiarios) || 1,
+                    creadoEn: p.creadoEn || new Date().toISOString(),
+                    actualizadoEn: p.actualizadoEn || p.creadoEn || new Date().toISOString()
+                }));
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function guardarPerfilesRaw(lista) {
+        localStorage.setItem(STORAGE_KEY_PERFILES, JSON.stringify(lista));
+    }
+
+    function formatearEtiqueta(perfil) {
+        if (!perfil) return 'Sin perfil seleccionado';
+        const p = normalizarTexto(perfil.proyecto);
+        const u = normalizarTexto(perfil.ubicacion);
+        return u ? `${p} / ${u}` : p;
+    }
+
+    const PB_PERFILES = {
+        STORAGE_KEY_PERFILES,
+        STORAGE_KEY_ACTIVO,
+        DB_PREFIX,
+
+        listar() {
+            return leerPerfilesRaw().sort((a, b) =>
+                formatearEtiqueta(a).localeCompare(formatearEtiqueta(b), 'es', { sensitivity: 'base' })
+            );
+        },
+
+        obtenerPorId(id) {
+            if (!id) return null;
+            return leerPerfilesRaw().find(p => p.id === String(id)) || null;
+        },
+
+        obtenerActivoId() {
+            const lista = leerPerfilesRaw();
+            if (lista.length === 0) {
+                try { localStorage.removeItem(STORAGE_KEY_ACTIVO); } catch (e) {}
+                return '';
+            }
+            let saved = '';
+            try { saved = localStorage.getItem(STORAGE_KEY_ACTIVO) || ''; } catch (e) {}
+            if (saved && lista.some(p => p.id === saved)) {
+                return saved;
+            }
+            const primero = this.listar()[0];
+            if (primero) {
+                try { localStorage.setItem(STORAGE_KEY_ACTIVO, primero.id); } catch (e) {}
+                return primero.id;
+            }
+            return '';
+        },
+
+        obtenerActivo() {
+            const id = this.obtenerActivoId();
+            return id ? this.obtenerPorId(id) : null;
+        },
+
+        obtenerMetaActiva() {
+            const activo = this.obtenerActivo();
+            return (activo && activo.metaEmpleadosDiarios >= 1) ? activo.metaEmpleadosDiarios : 1;
+        },
+
+        obtenerNombreDB(id) {
+            const targetId = id || this.obtenerActivoId();
+            return DB_PREFIX + (targetId || 'default');
+        },
+
+        formatearEtiqueta,
+
+        seleccionar(id) {
+            const existe = this.obtenerPorId(id);
+            if (!existe) return null;
+            localStorage.setItem(STORAGE_KEY_ACTIVO, existe.id);
+            return existe;
+        },
+
+        crear({ proyecto, ubicacion = '', metaEmpleadosDiarios }) {
+            const proy = normalizarTexto(proyecto);
+            const ubic = normalizarTexto(ubicacion);
+            const meta = parsearMeta(metaEmpleadosDiarios);
+
+            if (!proy) {
+                throw new Error('Debes ingresar el nombre del proyecto.');
+            }
+            if (!meta) {
+                throw new Error('La meta de empleados diarios debe ser un número entero mayor o igual a 1.');
+            }
+
+            const lista = leerPerfilesRaw();
+            const nuevaClave = normalizarClave(proy, ubic);
+            if (lista.some(p => normalizarClave(p.proyecto, p.ubicacion) === nuevaClave)) {
+                throw new Error(ubic
+                    ? `Ya existe un perfil para "${proy} / ${ubic}".`
+                    : `Ya existe un perfil para el proyecto "${proy}".`);
+            }
+
+            const ahora = new Date().toISOString();
+            const nuevo = {
+                id: 'perf_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                proyecto: proy,
+                ubicacion: ubic,
+                metaEmpleadosDiarios: meta,
+                creadoEn: ahora,
+                actualizadoEn: ahora
+            };
+
+            lista.push(nuevo);
+            guardarPerfilesRaw(lista);
+            localStorage.setItem(STORAGE_KEY_ACTIVO, nuevo.id);
+            return nuevo;
+        },
+
+        actualizar(id, { proyecto, ubicacion = '', metaEmpleadosDiarios }) {
+            const lista = leerPerfilesRaw();
+            const idx = lista.findIndex(p => p.id === String(id));
+            if (idx === -1) {
+                throw new Error('No se encontró el perfil seleccionado.');
+            }
+
+            const proy = normalizarTexto(proyecto);
+            const ubic = normalizarTexto(ubicacion);
+            const meta = parsearMeta(metaEmpleadosDiarios);
+
+            if (!proy) {
+                throw new Error('Debes ingresar el nombre del proyecto.');
+            }
+            if (!meta) {
+                throw new Error('La meta de empleados diarios debe ser un número entero mayor o igual a 1.');
+            }
+
+            const nuevaClave = normalizarClave(proy, ubic);
+            if (lista.some((p, i) => i !== idx && normalizarClave(p.proyecto, p.ubicacion) === nuevaClave)) {
+                throw new Error(ubic
+                    ? `Ya existe otro perfil para "${proy} / ${ubic}".`
+                    : `Ya existe otro perfil para el proyecto "${proy}".`);
+            }
+
+            lista[idx] = {
+                ...lista[idx],
+                proyecto: proy,
+                ubicacion: ubic,
+                metaEmpleadosDiarios: meta,
+                actualizadoEn: new Date().toISOString()
+            };
+
+            guardarPerfilesRaw(lista);
+            return lista[idx];
+        },
+
+        async eliminar(id) {
+            const lista = leerPerfilesRaw();
+            const target = lista.find(p => p.id === String(id));
+            if (!target) return false;
+
+            const nuevaLista = lista.filter(p => p.id !== String(id));
+            guardarPerfilesRaw(nuevaLista);
+
+            // Eliminar base IndexedDB exclusiva de este perfil
+            try {
+                if (global.PB_DB && typeof global.PB_DB.cerrar === 'function') {
+                    await global.PB_DB.cerrar();
+                }
+                await new Promise((resolve) => {
+                    const req = indexedDB.deleteDatabase(DB_PREFIX + target.id);
+                    req.onsuccess = () => resolve();
+                    req.onerror = () => resolve();
+                    req.onblocked = () => resolve();
+                });
+            } catch (e) {}
+
+            // Seleccionar siguiente perfil si el eliminado era el activo
+            const activoActual = localStorage.getItem(STORAGE_KEY_ACTIVO);
+            if (activoActual === target.id) {
+                if (nuevaLista.length > 0) {
+                    const ordenados = this.listar();
+                    localStorage.setItem(STORAGE_KEY_ACTIVO, ordenados[0].id);
+                } else {
+                    localStorage.removeItem(STORAGE_KEY_ACTIVO);
+                }
+            }
+            return true;
+        }
+    };
+
+    global.PB_PERFILES = PB_PERFILES;
+})(window);

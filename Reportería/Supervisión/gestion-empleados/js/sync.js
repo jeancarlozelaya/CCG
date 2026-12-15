@@ -1,19 +1,225 @@
-// ==================== MOTOR DE SINCRONIZACIÓN (MODO LOCAL POR PERFIL) ====================
-// En esta versión global de Supervisión todos los datos se guardan localmente en IndexedDB
-// por cada perfil (Proyecto / Ubicación) sin consumir lecturas ni escrituras de Firebase
-// ni tocar los endpoints de Google Apps Script del proyecto CCG.
+// ==================== MOTOR DE SINCRONIZACIÓN (GOOGLE APPS SCRIPT MULTI-PROYECTO) ====================
+// Conecta cada perfil (Proyecto / Ubicación) con su libro de Google Sheets mediante
+// PIBRISA-12-Gestion-Empleados-Global.gs.
+// Mensajería (Permisos, Buzón, Carnets) aún NO se envía al script (se conectará con Gestión y Bienestar).
 const PB_SYNC = {
     enProgreso: false,
-    MODO_LOCAL: true,
+
+    obtenerUrlScript() {
+        return (typeof getScriptUrlGlobal === 'function') ? getScriptUrlGlobal() : '';
+    },
+
+    async descargarPerfilesDesdeServidor() {
+        const url = this.obtenerUrlScript();
+        if (!url || !navigator.onLine) return false;
+        try {
+            const resp = await fetch(`${url}?accion=listar_perfiles&t=${Date.now()}`, {
+                credentials: 'omit',
+                redirect: 'follow',
+                cache: 'no-store'
+            });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const data = await resp.json();
+            if (data && data.success && Array.isArray(data.perfiles)) {
+                window.PB_PERFILES.sincronizarListaDesdeServidor(data.perfiles);
+                return true;
+            }
+        } catch (err) {
+            console.warn('No se pudo cargar la lista remota de perfiles:', err);
+        }
+        return false;
+    },
+
+    async crearPerfilEnServidor(perfilData) {
+        const url = this.obtenerUrlScript();
+        if (!url) return null;
+        if (!navigator.onLine) {
+            throw new Error('Sin conexión a internet para crear el libro de Google Sheets.');
+        }
+        const res = await this._enviarPostDirecto(url, {
+            accion: 'crear_perfil',
+            id: perfilData.id || '',
+            proyecto: perfilData.proyecto,
+            ubicacion: perfilData.ubicacion || '',
+            metaEmpleadosDiarios: perfilData.metaEmpleadosDiarios,
+            fechaInicioIncidentes: perfilData.fechaInicioIncidentes
+        });
+        if (!res || !res.success || !res.perfil) {
+            throw new Error((res && (res.error || res.mensaje)) || 'No se pudo crear el perfil en Google Sheets.');
+        }
+        return res.perfil;
+    },
+
+    async editarPerfilEnServidor(id, perfilData) {
+        const url = this.obtenerUrlScript();
+        if (!url) return null;
+        if (!navigator.onLine) {
+            throw new Error('Sin conexión a internet para actualizar el perfil en Google Sheets.');
+        }
+        const res = await this._enviarPostDirecto(url, {
+            accion: 'editar_perfil',
+            id: id,
+            proyecto: perfilData.proyecto,
+            ubicacion: perfilData.ubicacion || '',
+            metaEmpleadosDiarios: perfilData.metaEmpleadosDiarios,
+            fechaInicioIncidentes: perfilData.fechaInicioIncidentes
+        });
+        if (!res || !res.success || !res.perfil) {
+            throw new Error((res && (res.error || res.mensaje)) || 'No se pudo actualizar el perfil en Google Sheets.');
+        }
+        return res.perfil;
+    },
+
+    async eliminarPerfilEnServidor(id) {
+        const url = this.obtenerUrlScript();
+        if (!url || !navigator.onLine) return false;
+        const res = await this._enviarPostDirecto(url, {
+            accion: 'eliminar_perfil',
+            id: id
+        });
+        return Boolean(res && res.success);
+    },
+
+    async _enviarPostDirecto(url, paramsObj) {
+        const body = new URLSearchParams();
+        for (const [k, v] of Object.entries(paramsObj)) {
+            if (v !== undefined && v !== null) {
+                body.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+            }
+        }
+
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+            credentials: 'omit',
+            redirect: 'follow',
+            body: body.toString()
+        });
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
+        const text = await res.text();
+        if (text.trim().startsWith('{')) {
+            const json = JSON.parse(text);
+            if (json.success === false || json.error === true) {
+                throw new Error(json.error || json.mensaje || 'Error en Google Apps Script');
+            }
+            return json;
+        }
+        if (text.trim() !== 'Éxito') {
+            throw new Error(text || 'Respuesta inesperada de Google Apps Script');
+        }
+        return { success: true, text: text.trim() };
+    },
 
     async descargarDesdeServidor(mostrarOverlay = true) {
+        const url = this.obtenerUrlScript();
+        const perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+
+        if (!perfil) {
+            return false;
+        }
+
+        if (!url) {
+            if (mostrarOverlay) {
+                Swal.fire({
+                    icon: 'info',
+                    title: 'Falta configurar Google Apps Script',
+                    html: 'Aún no has guardado la URL del nuevo Google Apps Script.<br><br>Abre <strong>Configuración (ícono de engranaje)</strong> y pega la URL terminada en <code>/exec</code> para conectar con Google Sheets.',
+                    confirmButtonText: 'Entendido',
+                    confirmButtonColor: '#2C73D2'
+                });
+            }
+            return false;
+        }
+
+        if (!perfil.spreadsheetId) {
+            if (mostrarOverlay) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Perfil aún sin libro en Google Sheets',
+                    html: `El perfil <strong>${window.PB_PERFILES.formatearEtiqueta(perfil)}</strong> se creó antes de conectar Google Apps Script.<br>Edítalo o créalo de nuevo con la URL configurada para vincular su libro en Google Drive.`,
+                    confirmButtonText: 'Entendido'
+                });
+            }
+            return false;
+        }
+
+        if (!navigator.onLine) {
+            if (mostrarOverlay) {
+                Swal.fire('Sin conexión', 'No hay internet para descargar datos desde Google Sheets. Seguirás trabajando con la copia local.', 'warning');
+            }
+            return false;
+        }
+
+        const pendientesCount = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal').length;
+        if (pendientesCount > 0 && mostrarOverlay) {
+            const confirmacion = await Swal.fire({
+                title: 'Tienes cambios sin sincronizar',
+                html: `Hay <strong>${pendientesCount} cambio(s)</strong> pendientes de subir a Google Sheets.<br><br>
+                       Si descargas ahora sin sincronizar primero, la vista local volverá al estado del libro.<br><br>
+                       ¿Qué deseas hacer?`,
+                icon: 'warning',
+                showCancelButton: true,
+                showDenyButton: true,
+                confirmButtonText: 'Sincronizar primero',
+                denyButtonText: 'Descargar de todas formas',
+                cancelButtonText: 'Cancelar'
+            });
+
+            if (confirmacion.isConfirmed) {
+                return await this.sincronizarTodo();
+            } else if (!confirmacion.isDenied) {
+                return false;
+            }
+        }
+
         if (mostrarOverlay) {
             $('#overlay').css('display', 'flex');
-            $('#loadingMessage p').text('Actualizando vista local del perfil...');
+            $('#loadingMessage p').text('Descargando datos desde Google Sheets...');
         }
+
         try {
+            const qs = `accion=obtener_datos&perfilId=${encodeURIComponent(perfil.id)}&spreadsheetId=${encodeURIComponent(perfil.spreadsheetId)}&t=${Date.now()}`;
+            const respuesta = await fetch(`${url}?${qs}`, {
+                credentials: 'omit',
+                redirect: 'follow',
+                cache: 'no-store'
+            });
+            if (!respuesta.ok) throw new Error(`HTTP ${respuesta.status}`);
+            const data = await respuesta.json();
+
+            if (data.error) {
+                throw new Error(data.mensaje || data.error);
+            }
+
+            if (data.perfil && data.perfil.id) {
+                window.PB_PERFILES.guardarPerfilDesdeServidor(data.perfil);
+            }
+
+            const datosNormalizados = {
+                activos: (data.activos || []).map(corregirFecha),
+                ingresos: (data.ingresos || []).map(corregirFecha),
+                egresos: (data.egresos || []).map(corregirFecha),
+                ausencias: (data.ausencias || []).map(corregirFecha),
+                disciplina: (data.disciplina || []).map(corregirFecha),
+                evaluaciones: (data.evaluaciones || []).map(corregirFecha),
+                incidentes: (data.incidentes || []).map(corregirFecha),
+                horasExtras: (data.horasExtras || []).map(corregirFecha),
+                asistencia: (data.asistencia || []).map(corregirFecha)
+            };
+
+            await PB_DB.guardarCache('principal', datosNormalizados);
             PB_DB.notificarCambio('servidor_descargado');
             return true;
+        } catch (error) {
+            console.error('Error descargando desde Google Sheets:', error);
+            if (mostrarOverlay) {
+                Swal.fire('Error de conexión', 'No se pudo descargar desde Google Sheets: ' + error.message, 'error');
+            }
+            return false;
         } finally {
             if (mostrarOverlay) {
                 $('#overlay').hide();
@@ -22,90 +228,112 @@ const PB_SYNC = {
         }
     },
 
-    async _procesarItem() {
-        // Sin sincronización en la nube aún (modo local por perfil)
-        throw new Error('La sincronización con Firebase aún no está activada. Todos los cambios permanecen guardados localmente por perfil.');
+    async _procesarItem(item) {
+        if (item.destino === 'permisos' || item.destino === 'buzon' || item.destino === 'carnets') {
+            throw new Error('Mensajería aún no está conectada al Google Apps Script (pendiente módulo de Gestión y Bienestar).');
+        }
+
+        const url = this.obtenerUrlScript();
+        if (!url) {
+            throw new Error('Configura primero la URL del Google Apps Script en el menú de Configuración.');
+        }
+
+        const perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+        if (!perfil || !perfil.spreadsheetId) {
+            throw new Error('El perfil activo no tiene un libro de Google Sheets vinculado.');
+        }
+
+        const params = {
+            accion: item.accion,
+            perfilId: perfil.id,
+            spreadsheetId: perfil.spreadsheetId,
+            ...(item.payload || {})
+        };
+        await this._enviarPostDirecto(url, params);
+
+        if (item.fotos && item.fotos.length > 0) {
+            for (const fotoObj of item.fotos) {
+                await this._enviarPostDirecto(url, {
+                    accion: 'subir_foto',
+                    perfilId: perfil.id,
+                    spreadsheetId: perfil.spreadsheetId,
+                    colaborador: fotoObj.colaborador,
+                    archivo: fotoObj.archivoBase64,
+                    esEdicion: fotoObj.esEdicion ? 'true' : 'false'
+                });
+            }
+        }
     },
 
     async sincronizarTodo() {
-        const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
-            ? window.PB_PERFILES.obtenerActivo()
-            : null;
-        const nombrePerfil = perfil ? window.PB_PERFILES.formatearEtiqueta(perfil) : 'actual';
-        await Swal.fire({
-            icon: 'info',
-            title: 'Modo Local Activo',
-            html: `Todos los registros del perfil <strong>${nombrePerfil}</strong> están guardados localmente en este dispositivo.<br><br>
-                   <span class="small text-muted">Aún no se envían datos a Firebase para no consumir lecturas ni escrituras mientras finalizamos la configuración.</span>`,
-            confirmButtonText: 'Entendido',
-            confirmButtonColor: '#2C73D2'
-        });
-        return false;
-    },
-
-    async abrirModalColaPendientes(onUpdateCallback) {
-        const pendientes = await PB_DB.obtenerPendientes();
-        const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
-            ? window.PB_PERFILES.obtenerActivo()
-            : null;
-        const nombrePerfil = perfil ? window.PB_PERFILES.formatearEtiqueta(perfil) : 'sin perfil';
-
-        if (pendientes.length === 0) {
-            Swal.fire({
-                icon: 'success',
-                title: 'Registro local al día',
-                text: `No hay operaciones en cola para el perfil "${nombrePerfil}".`,
-                confirmButtonText: 'Entendido'
+        if (this.enProgreso) return false;
+        const url = this.obtenerUrlScript();
+        if (!url) {
+            await Swal.fire({
+                icon: 'info',
+                title: 'Falta URL de Google Apps Script',
+                html: 'Guarda la URL del nuevo Google Apps Script en <strong>Configuración</strong> para sincronizar con Google Sheets.<br><br><span class="small text-muted">Mientras tanto, tus cambios siguen seguros localmente por perfil.</span>',
+                confirmButtonText: 'Entendido',
+                confirmButtonColor: '#2C73D2'
             });
-            return;
+            return false;
+        }
+        if (!navigator.onLine) {
+            Swal.fire('Sin internet', 'Conéctate a internet antes de sincronizar.', 'warning');
+            return false;
         }
 
-        let listaHtml = '<div id="lista-cola-pendientes" style="max-height: 400px; overflow-y: auto; padding-right: 4px;">';
-        pendientes.forEach((p, idx) => {
-            const fecha = new Date(p.timestamp).toLocaleString('es-ES');
-            const badgeFotos = (p.fotos && p.fotos.length > 0)
-                ? `<span class="badge bg-info ms-1"><i class="fas fa-camera me-1"></i>${p.fotos.length} foto(s)</span>`
-                : '';
+        const pendientes = await PB_DB.obtenerPendientes();
+        if (pendientes.length === 0) {
+            Swal.fire('Todo al día', 'No hay cambios pendientes por sincronizar.', 'info');
+            return true;
+        }
 
-            listaHtml += `
-                <div class="pending-item-card" data-id="${p.id}">
-                    <div style="flex: 1; min-width: 0;">
-                        <div style="font-weight: 700; color: #2c3e50; font-size: 0.92rem;">
-                            #${idx + 1} - ${p.titulo} ${badgeFotos}
-                        </div>
-                        ${p.detalle ? `<div style="font-size: 0.82rem; color: #555; margin-top: 2px;">${p.detalle}</div>` : ''}
-                        <div style="font-size: 0.72rem; color: #888; margin-top: 3px;">
-                            <i class="fas fa-clock me-1"></i>${fecha}
-                        </div>
-                    </div>
-                    <button class="btn btn-outline-danger btn-sm btn-descartar-pendiente" data-id="${p.id}" title="Quitar de la lista">
-                        <i class="fas fa-trash"></i>
-                    </button>
-                </div>`;
-        });
-        listaHtml += '</div>';
+        this.enProgreso = true;
+        let exitosos = 0;
+        let errores = 0;
 
-        await Swal.fire({
-            title: `<i class="fas fa-database text-primary me-2"></i>Cambios Locales (${pendientes.length})`,
-            html: `
-                <p class="text-muted small mb-3">Cambios guardados localmente en el perfil <strong>${nombrePerfil}</strong> (sin conexión a Firebase por el momento).</p>
-                ${listaHtml}
-            `,
-            width: window.innerWidth < 576 ? '95%' : '680px',
-            showCancelButton: false,
-            confirmButtonText: 'Cerrar',
-            confirmButtonColor: '#2C73D2',
-            didOpen: () => {
-                $(document).off('click', '.btn-descartar-pendiente').on('click', '.btn-descartar-pendiente', async function() {
-                    const id = parseInt($(this).data('id'), 10);
-                    await PB_DB.eliminarPendiente(id);
-                    if (onUpdateCallback) onUpdateCallback();
-                    PB_SYNC.abrirModalColaPendientes(onUpdateCallback);
-                });
-            },
-            willClose: () => {
-                $(document).off('click', '.btn-descartar-pendiente');
+        $('#overlay').css('display', 'flex');
+
+        try {
+            for (let i = 0; i < pendientes.length; i++) {
+                const item = pendientes[i];
+                $('#loadingMessage p').text(`Sincronizando ${i + 1} de ${pendientes.length}: ${item.titulo}...`);
+                try {
+                    await this._procesarItem(item);
+                    await PB_DB.eliminarPendiente(item.id);
+                    exitosos++;
+                } catch (err) {
+                    console.error(`Error sincronizando item #${item.id}:`, err);
+                    await PB_DB.actualizarEstadoPendiente(item.id, 'error', err.message);
+                    errores++;
+                    break;
+                }
             }
-        });
+
+            if (errores === 0) {
+                $('#loadingMessage p').text('Actualizando copia local desde Google Sheets...');
+                await this.descargarDesdeServidor(false);
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Sincronización Completa',
+                    html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s) correctamente.`,
+                    timer: 2500
+                });
+                return true;
+            } else {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Sincronización detenida por error',
+                    html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s), pero falló un elemento.<br>Revisa la lista de pendientes para ver el detalle.`
+                });
+                return false;
+            }
+        } finally {
+            this.enProgreso = false;
+            $('#overlay').hide();
+            $('#loadingMessage p').text('');
+            PB_DB.notificarCambio('sync_finalizado');
+        }
     }
 };

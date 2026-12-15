@@ -1,13 +1,32 @@
-// ==================== URLS Y CONSTANTES (MODO GLOBAL LOCAL POR PERFIL) ====================
-// Sin conexión a los endpoints de CCG ni a Firebase mientras finalizamos la configuración.
-const PB_MODO_LOCAL = true;
-const SCRIPT_URL_OBTENER = '';
-const SCRIPT_URL_ENVIAR = '';
+// ==================== URLS Y CONSTANTES (GESTIÓN DE EMPLEADOS GLOBAL - APPS SCRIPT) ====================
+// Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas) aún no se conecta a Apps Script.
 const BUZON_SCRIPT_URL = '';
 const CARNETS_SCRIPT_URL = '';
 const PERMISOS_GESTION_URL = '';
 const SCRIPT_URL_EXAMENES = '';
 const ENCUESTAS_SCRIPT_URL = '';
+
+function getScriptUrlGlobal() {
+    if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function') {
+        return window.PB_PERFILES.obtenerScriptUrl();
+    }
+    return '';
+}
+
+if (!Object.getOwnPropertyDescriptor(window, 'SCRIPT_URL_OBTENER')) {
+    Object.defineProperty(window, 'SCRIPT_URL_OBTENER', {
+        configurable: true,
+        enumerable: true,
+        get: getScriptUrlGlobal
+    });
+}
+if (!Object.getOwnPropertyDescriptor(window, 'SCRIPT_URL_ENVIAR')) {
+    Object.defineProperty(window, 'SCRIPT_URL_ENVIAR', {
+        configurable: true,
+        enumerable: true,
+        get: getScriptUrlGlobal
+    });
+}
 
 function verifyAdminPassword() { return true; }
 
@@ -255,14 +274,23 @@ function archivoABase64(file) {
 }
 
 function getDiasSinIncidentes(incidentesList) {
-    if (!incidentesList || incidentesList.length === 0) {
-        const fechaBase = new Date('2025-10-01T00:00:00');
-        return Math.max(0, Math.floor((new Date() - fechaBase) / (1000 * 60 * 60 * 24)));
-    }
-    const fechas = incidentesList.map(i => new Date(i.fechaIncidente + 'T00:00:00')).filter(d => !isNaN(d.getTime()));
-    if (fechas.length === 0) return 0;
-    const ultimo = new Date(Math.max(...fechas.map(d => d.getTime())));
+    const fechaInicioStr = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerFechaInicioIncidentesActiva === 'function')
+        ? window.PB_PERFILES.obtenerFechaInicioIncidentesActiva()
+        : '';
     const hoy = new Date();
+    hoy.setHours(0, 0, 0, 0);
+
+    const fechaBase = fechaInicioStr ? new Date(fechaInicioStr + 'T00:00:00') : new Date(hoy.getTime());
+    if (isNaN(fechaBase.getTime())) return 0;
+
+    const fechasValidas = (incidentesList || [])
+        .map(i => i && i.fechaIncidente ? new Date(i.fechaIncidente + 'T00:00:00') : null)
+        .filter(d => d && !isNaN(d.getTime()) && d >= fechaBase);
+
+    if (fechasValidas.length === 0) {
+        return Math.max(0, Math.floor((hoy - fechaBase) / (1000 * 60 * 60 * 24)));
+    }
+    const ultimo = new Date(Math.max(...fechasValidas.map(d => d.getTime())));
     if (hoy < ultimo) return 0;
     return Math.floor((hoy - ultimo) / (1000 * 60 * 60 * 24));
 }

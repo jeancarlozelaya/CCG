@@ -577,31 +577,56 @@
             actualizarBadgeCarnets();
         }
 
-        // ==================== PERFILES (PROYECTO / UBICACIÓN + META DIARIA) ====================
+        // ==================== PERFILES (PROYECTO / UBICACIÓN + META DIARIA + INCIDENTES) ====================
+        function actualizarEstadoScriptConfigUI() {
+            const inputUrl = document.getElementById('cfg-script-url');
+            const estadoEl = document.getElementById('cfg-script-estado');
+            const urlActual = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+                ? window.PB_PERFILES.obtenerScriptUrl()
+                : '';
+
+            if (inputUrl && document.activeElement !== inputUrl) {
+                inputUrl.value = urlActual;
+            }
+            if (estadoEl) {
+                if (urlActual) {
+                    estadoEl.innerHTML = '<span class="text-success fw-semibold"><i class="fas fa-check-circle me-1"></i>Google Apps Script configurado. Cada perfil crea su propio libro de Google Sheets y carpeta de fotos en Drive.</span>';
+                } else {
+                    estadoEl.innerHTML = '<span class="text-warning-emphasis"><i class="fas fa-info-circle me-1"></i>Sin URL configurada todavía. Mientras tanto los perfiles se guardan en este navegador.</span>';
+                }
+            }
+        }
+
         function renderSelectorPerfiles() {
             const lista = window.PB_PERFILES ? window.PB_PERFILES.listar() : [];
             const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
             const selectEl = document.getElementById('select-perfil-activo');
             const badgeMeta = document.getElementById('badge-meta-perfil');
             const textoMeta = document.getElementById('texto-meta-perfil');
+            const badgeFechaInc = document.getElementById('badge-fecha-incidentes');
+            const textoFechaInc = document.getElementById('texto-fecha-incidentes');
+            const btnImportarExcel = document.getElementById('btn-importar-excel');
             const btnEditar = document.getElementById('btn-editar-perfil');
             const cardVacia = document.getElementById('pb-sin-perfil-card');
             const tabsCard = document.getElementById('pb-tabs-card');
             const bodyCard = document.getElementById('pb-body-card');
             const cfgResumen = document.getElementById('cfg-resumen-perfil');
 
+            actualizarEstadoScriptConfigUI();
             if (!selectEl) return;
 
             if (lista.length === 0 || !activo) {
                 selectEl.innerHTML = '<option value="">— Sin perfiles creados —</option>';
                 selectEl.disabled = true;
                 if (badgeMeta) badgeMeta.style.display = 'none';
+                if (badgeFechaInc) badgeFechaInc.style.display = 'none';
+                if (btnImportarExcel) btnImportarExcel.style.display = 'none';
                 if (btnEditar) btnEditar.style.display = 'none';
                 if (cardVacia) cardVacia.style.display = 'block';
                 if (tabsCard) tabsCard.style.display = 'none';
                 if (bodyCard) bodyCard.style.display = 'none';
                 if (cfgResumen) {
-                    cfgResumen.textContent = 'Aún no hay perfiles creados. Crea tu primer Proyecto o Proyecto / Ubicación con su meta diaria.';
+                    cfgResumen.textContent = 'Aún no hay perfiles creados. Crea tu primer Proyecto o Proyecto / Ubicación con su meta diaria y fecha de incidentes.';
                 }
                 const iframeEl = document.getElementById('iframeSubpagina');
                 if (iframeEl) iframeEl.src = 'about:blank';
@@ -618,12 +643,26 @@
                 textoMeta.textContent = `${activo.metaEmpleadosDiarios} emp.`;
                 badgeMeta.style.display = 'inline-flex';
             }
+            if (badgeFechaInc && textoFechaInc) {
+                const fechaFormateada = typeof formatearFecha === 'function'
+                    ? formatearFecha(activo.fechaInicioIncidentes)
+                    : (activo.fechaInicioIncidentes || '—');
+                textoFechaInc.textContent = fechaFormateada || '—';
+                badgeFechaInc.style.display = 'inline-flex';
+            }
+            if (btnImportarExcel) btnImportarExcel.style.display = 'inline-flex';
             if (btnEditar) btnEditar.style.display = 'inline-flex';
             if (cardVacia) cardVacia.style.display = 'none';
             if (tabsCard) tabsCard.style.display = 'block';
             if (bodyCard) bodyCard.style.display = 'block';
             if (cfgResumen) {
-                cfgResumen.innerHTML = `Perfil activo: <strong>${escapeHtml(window.PB_PERFILES.formatearEtiqueta(activo))}</strong> · Meta diaria: <strong>${activo.metaEmpleadosDiarios} empleados</strong>.`;
+                const fechaIncFmt = typeof formatearFecha === 'function'
+                    ? formatearFecha(activo.fechaInicioIncidentes)
+                    : (activo.fechaInicioIncidentes || '—');
+                const enlaceSheet = activo.spreadsheetUrl
+                    ? ` · <a href="${escapeHtml(activo.spreadsheetUrl)}" target="_blank" rel="noopener" class="fw-semibold text-success text-decoration-none"><i class="fas fa-table me-1"></i>Abrir Google Sheets</a>`
+                    : '';
+                cfgResumen.innerHTML = `Perfil activo: <strong>${escapeHtml(window.PB_PERFILES.formatearEtiqueta(activo))}</strong> · Meta diaria: <strong>${activo.metaEmpleadosDiarios} emp.</strong> · Incidentes desde: <strong>${escapeHtml(fechaIncFmt)}</strong>${enlaceSheet}`;
             }
             actualizarOffsetStickyTabs();
         }
@@ -637,6 +676,20 @@
             renderSelectorPerfiles();
             await cargarVistaDesdeIndexedDB();
             await actualizarBadgePendientes();
+
+            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                ? window.PB_SYNC.obtenerUrlScript()
+                : '';
+            if (urlScript && perfil.spreadsheetId && navigator.onLine) {
+                const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal');
+                if (pendientes.length === 0) {
+                    const descargado = await PB_SYNC.descargarDesdeServidor(!datosLocales.updatedAt);
+                    if (descargado) {
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                    }
+                }
+            }
 
             if (recargarSubpagina) {
                 const destino = subpaginaActual && subpaginaActual.url
@@ -652,6 +705,17 @@
             const proyVal = esEdicion ? (perfilExistente.proyecto || '') : '';
             const ubicVal = esEdicion ? (perfilExistente.ubicacion || '') : '';
             const metaVal = esEdicion ? (perfilExistente.metaEmpleadosDiarios || '') : '';
+            const fechaIncVal = esEdicion
+                ? (perfilExistente.fechaInicioIncidentes || window.PB_PERFILES.hoyISO())
+                : window.PB_PERFILES.hoyISO();
+            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                ? window.PB_SYNC.obtenerUrlScript()
+                : '';
+            const notaSheet = (!esEdicion && urlScript)
+                ? '<div class="alert alert-success py-2 px-3 small mb-0 mt-3"><i class="fas fa-table me-1"></i>Al guardar, se creará automáticamente su libro de <strong>Google Sheets</strong> y su carpeta de fotos en Google Drive.</div>'
+                : ((esEdicion && !perfilExistente.spreadsheetId && urlScript)
+                    ? '<div class="alert alert-info py-2 px-3 small mb-0 mt-3"><i class="fas fa-link me-1"></i>Este perfil aún no tenía libro en Google Sheets. Al guardar se creará y vinculará automáticamente en Drive.</div>'
+                    : '');
 
             const res = await Swal.fire({
                 title: `<i class="fas fa-building text-primary me-2"></i>${titulo}`,
@@ -671,16 +735,29 @@
                             <input id="swal-perfil-ubicacion" type="text" class="form-control" maxlength="100"
                                 placeholder="Ej: Torre 1, Sucursal Centro (vacío si aplica a todo el proyecto)" value="${escapeHtml(ubicVal)}">
                         </div>
-                        <div class="mb-1">
-                            <label for="swal-perfil-meta" class="form-label fw-semibold small mb-1">
-                                Meta de empleados diarios <span class="text-danger">*</span>
-                            </label>
-                            <input id="swal-perfil-meta" type="number" min="1" max="99999" step="1" class="form-control"
-                                placeholder="Ej: 25" value="${escapeHtml(metaVal)}">
-                            <div class="form-text">
-                                Se usa para calcular el % de asistencia diaria y la línea de meta en el Dashboard y Control de Asistencia.
+                        <div class="row g-2">
+                            <div class="col-12 col-sm-6">
+                                <label for="swal-perfil-meta" class="form-label fw-semibold small mb-1">
+                                    Meta de empleados diarios <span class="text-danger">*</span>
+                                </label>
+                                <input id="swal-perfil-meta" type="number" min="1" max="99999" step="1" class="form-control"
+                                    placeholder="Ej: 25" value="${escapeHtml(metaVal)}">
+                                <div class="form-text">
+                                    Para % de asistencia y meta diaria.
+                                </div>
+                            </div>
+                            <div class="col-12 col-sm-6">
+                                <label for="swal-perfil-fecha-incidentes" class="form-label fw-semibold small mb-1">
+                                    Fecha inicio incidentes <span class="text-danger">*</span>
+                                </label>
+                                <input id="swal-perfil-fecha-incidentes" type="date" class="form-control"
+                                    value="${escapeHtml(fechaIncVal)}">
+                                <div class="form-text">
+                                    Inicio para contar días sin incidentes.
+                                </div>
                             </div>
                         </div>
+                        ${notaSheet}
                     </div>
                 `,
                 showCancelButton: true,
@@ -696,6 +773,7 @@
                     const proyecto = (document.getElementById('swal-perfil-proyecto').value || '').trim();
                     const ubicacion = (document.getElementById('swal-perfil-ubicacion').value || '').trim();
                     const metaRaw = (document.getElementById('swal-perfil-meta').value || '').trim();
+                    const fechaInicioIncidentes = (document.getElementById('swal-perfil-fecha-incidentes').value || '').trim();
                     const meta = parseInt(metaRaw, 10);
 
                     if (!proyecto) {
@@ -706,7 +784,11 @@
                         Swal.showValidationMessage('Ingresa una meta de empleados diarios válida (mínimo 1).');
                         return false;
                     }
-                    return { proyecto, ubicacion, metaEmpleadosDiarios: meta };
+                    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioIncidentes)) {
+                        Swal.showValidationMessage('Selecciona una fecha válida de inicio para el conteo de incidentes.');
+                        return false;
+                    }
+                    return { proyecto, ubicacion, metaEmpleadosDiarios: meta, fechaInicioIncidentes };
                 }
             });
 
@@ -714,10 +796,37 @@
 
             try {
                 let guardado;
-                if (esEdicion) {
-                    guardado = window.PB_PERFILES.actualizar(perfilExistente.id, res.value);
+                let sincronizadoConSheets = false;
+
+                if (urlScript && navigator.onLine) {
+                    $('#overlay').css('display', 'flex');
+                    $('#loadingMessage p').text(
+                        (!esEdicion || !perfilExistente.spreadsheetId)
+                            ? 'Creando libro de Google Sheets y carpeta de fotos en Drive...'
+                            : 'Actualizando perfil en Google Sheets...'
+                    );
+                    try {
+                        let perfilRemoto;
+                        if (esEdicion && perfilExistente.spreadsheetId) {
+                            perfilRemoto = await PB_SYNC.editarPerfilEnServidor(perfilExistente.id, res.value);
+                        } else {
+                            perfilRemoto = await PB_SYNC.crearPerfilEnServidor({
+                                id: esEdicion ? perfilExistente.id : '',
+                                ...res.value
+                            });
+                        }
+                        guardado = window.PB_PERFILES.guardarPerfilDesdeServidor(perfilRemoto);
+                        sincronizadoConSheets = true;
+                    } finally {
+                        $('#overlay').hide();
+                        $('#loadingMessage p').text('');
+                    }
                 } else {
-                    guardado = window.PB_PERFILES.crear(res.value);
+                    if (esEdicion) {
+                        guardado = window.PB_PERFILES.actualizar(perfilExistente.id, res.value);
+                    } else {
+                        guardado = window.PB_PERFILES.crear(res.value);
+                    }
                 }
 
                 await PB_DB.cerrar();
@@ -734,11 +843,15 @@
                     toast: true,
                     position: 'top-end',
                     icon: 'success',
-                    title: esEdicion
-                        ? `Perfil actualizado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`
-                        : `Perfil creado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`,
+                    title: sincronizadoConSheets
+                        ? (esEdicion
+                            ? `Perfil actualizado en Google Sheets (${window.PB_PERFILES.formatearEtiqueta(guardado)})`
+                            : `Perfil y libro creados en Google Sheets (${window.PB_PERFILES.formatearEtiqueta(guardado)})`)
+                        : (esEdicion
+                            ? `Perfil actualizado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`
+                            : `Perfil creado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`),
                     showConfirmButton: false,
-                    timer: 2200
+                    timer: 2600
                 });
                 return true;
             } catch (err) {
@@ -763,6 +876,9 @@
                 lista.forEach(p => {
                     const esActivo = p.id === activoId;
                     const etiqueta = window.PB_PERFILES.formatearEtiqueta(p);
+                    const fechaIncFmt = typeof formatearFecha === 'function'
+                        ? formatearFecha(p.fechaInicioIncidentes)
+                        : (p.fechaInicioIncidentes || '—');
                     cuerpoHtml += `
                         <div class="pb-perfil-list-item ${esActivo ? 'activo' : ''}">
                             <div style="min-width: 0; flex: 1;">
@@ -771,13 +887,16 @@
                                     ${esActivo ? '<span class="badge bg-primary ms-1" style="font-size:0.68rem;">Activo</span>' : ''}
                                 </div>
                                 <div class="pb-perfil-list-meta">
-                                    <i class="fas fa-bullseye me-1"></i>Meta diaria: <strong>${p.metaEmpleadosDiarios}</strong> empleados
+                                    <i class="fas fa-bullseye me-1"></i>Meta: <strong>${p.metaEmpleadosDiarios}</strong> emp.
+                                    &nbsp;·&nbsp;
+                                    <i class="fas fa-shield-alt me-1"></i>Incidentes desde: <strong>${escapeHtml(fechaIncFmt)}</strong>
                                 </div>
                             </div>
                             <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                                ${p.spreadsheetUrl ? `<a href="${escapeHtml(p.spreadsheetUrl)}" target="_blank" rel="noopener" class="btn btn-outline-success btn-sm" title="Abrir libro de Google Sheets"><i class="fas fa-table"></i></a>` : ''}
                                 ${!esActivo ? `<button type="button" class="btn btn-outline-primary btn-sm btn-sel-perfil-modal" data-id="${escapeHtml(p.id)}" title="Activar este perfil"><i class="fas fa-check"></i></button>` : ''}
                                 <button type="button" class="btn btn-outline-secondary btn-sm btn-edit-perfil-modal" data-id="${escapeHtml(p.id)}" title="Editar perfil"><i class="fas fa-edit"></i></button>
-                                <button type="button" class="btn btn-outline-danger btn-sm btn-del-perfil-modal" data-id="${escapeHtml(p.id)}" title="Eliminar perfil y sus datos locales"><i class="fas fa-trash"></i></button>
+                                <button type="button" class="btn btn-outline-danger btn-sm btn-del-perfil-modal" data-id="${escapeHtml(p.id)}" title="Eliminar perfil"><i class="fas fa-trash"></i></button>
                             </div>
                         </div>`;
                 });
@@ -788,11 +907,11 @@
                 title: '<i class="fas fa-layer-group text-primary me-2"></i>Perfiles de Proyecto / Ubicación',
                 html: `
                     <p class="small text-muted mb-3">
-                        Cada perfil maneja su propio personal, asistencia, ausencias, disciplina, incidentes, mensajería y meta diaria de empleados.
+                        Cada perfil maneja su propio libro de Google Sheets, personal, asistencia, ausencias, disciplina, incidentes, meta diaria y fecha de inicio de incidentes.
                     </p>
                     ${cuerpoHtml}
                 `,
-                width: window.innerWidth < 576 ? '95%' : '620px',
+                width: window.innerWidth < 576 ? '95%' : '660px',
                 showCancelButton: true,
                 confirmButtonText: '<i class="fas fa-plus me-1"></i>Nuevo Perfil',
                 cancelButtonText: 'Cerrar',
@@ -823,7 +942,7 @@
                             const etiqueta = window.PB_PERFILES.formatearEtiqueta(perf);
                             const conf = await Swal.fire({
                                 title: '¿Eliminar perfil?',
-                                html: `Se eliminará el perfil <strong>${escapeHtml(etiqueta)}</strong> junto con todos los colaboradores, asistencias, ausencias, disciplina, incidentes y mensajes guardados localmente en este perfil.`,
+                                html: `Se eliminará el perfil <strong>${escapeHtml(etiqueta)}</strong> de la lista activa y se limpiará su copia local.<br><span class="small text-muted">El libro de Google Sheets en Google Drive se conservará como respaldo.</span>`,
                                 icon: 'warning',
                                 showCancelButton: true,
                                 confirmButtonColor: '#e74c3c',
@@ -833,6 +952,21 @@
                             if (!conf.isConfirmed) {
                                 abrirGestorPerfiles();
                                 return;
+                            }
+                            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                                ? window.PB_SYNC.obtenerUrlScript()
+                                : '';
+                            if (urlScript && perf.spreadsheetId && navigator.onLine) {
+                                $('#overlay').css('display', 'flex');
+                                $('#loadingMessage p').text('Actualizando índice de perfiles en Google Sheets...');
+                                try {
+                                    await PB_SYNC.eliminarPerfilEnServidor(id);
+                                } catch (e) {
+                                    console.warn('No se pudo actualizar el índice remoto al eliminar:', e);
+                                } finally {
+                                    $('#overlay').hide();
+                                    $('#loadingMessage p').text('');
+                                }
                             }
                             await window.PB_PERFILES.eliminar(id);
                             renderSelectorPerfiles();
@@ -897,6 +1031,14 @@
             configurarEventos();
             aplicarEstadoAdminUI();
             actualizarEstadoConexion();
+
+            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                ? window.PB_SYNC.obtenerUrlScript()
+                : '';
+            if (urlScript && navigator.onLine) {
+                await PB_SYNC.descargarPerfilesDesdeServidor();
+            }
+
             renderSelectorPerfiles();
             actualizarOffsetStickyTabs();
 
@@ -905,6 +1047,19 @@
                 abrirSubpaginaInline('gestion-empleados/pages/dashboard.html', 'Resumen de Colaboradores', 'fas fa-home', $('#dashboard-tab'), false);
                 await cargarVistaDesdeIndexedDB();
                 await actualizarBadgePendientes();
+
+                if (urlScript && perfilActivo.spreadsheetId && navigator.onLine) {
+                    const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal');
+                    if (pendientes.length === 0) {
+                        const descargado = await PB_SYNC.descargarDesdeServidor(false);
+                        if (descargado) {
+                            renderSelectorPerfiles();
+                            await cargarVistaDesdeIndexedDB();
+                            await actualizarBadgePendientes();
+                            notificarIframeActualizado();
+                        }
+                    }
+                }
             }
         }
 
@@ -1046,14 +1201,14 @@
             const btnSync = document.getElementById('btn-sync');
 
             if (isOnline) {
-                indicator.className = 'conexion-indicator online';
+                indicator.className = 'conexion-indicator pb-topbar-wifi online';
                 icon.className = 'fas fa-wifi';
                 const fechaAct = datosLocales.updatedAt ? ` (${new Date(datosLocales.updatedAt).toLocaleTimeString('es-ES')})` : '';
                 tooltip.textContent = 'Conectado a internet' + fechaAct;
                 banner.classList.remove('active');
                 btnSync.title = 'Revisar y sincronizar pendientes';
             } else {
-                indicator.className = 'conexion-indicator offline';
+                indicator.className = 'conexion-indicator pb-topbar-wifi offline';
                 icon.className = 'fas fa-plug-circle-xmark';
                 tooltip.textContent = 'Sin conexión - Modo offline';
                 banner.classList.add('active');
@@ -1406,6 +1561,15 @@
                 const id = $(this).val();
                 if (id) await cambiarPerfilActivo(id, true);
             });
+            $('#btn-importar-excel').on('click', () => {
+                if (window.PB_IMPORTAR_EXCEL && typeof window.PB_IMPORTAR_EXCEL.abrirModal === 'function') {
+                    window.PB_IMPORTAR_EXCEL.abrirModal(async () => {
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                        notificarIframeActualizado();
+                    });
+                }
+            });
             $('#btn-nuevo-perfil, #btn-crear-primer-perfil').on('click', () => {
                 abrirModalFormularioPerfil(null);
             });
@@ -1417,22 +1581,121 @@
                 abrirGestorPerfiles();
             });
 
+            $('#btn-guardar-script-url').on('click', async () => {
+                const input = document.getElementById('cfg-script-url');
+                const estadoEl = document.getElementById('cfg-script-estado');
+                const valor = input ? input.value.trim() : '';
+
+                try {
+                    const guardada = window.PB_PERFILES.guardarScriptUrl(valor);
+                    if (!guardada) {
+                        actualizarEstadoScriptConfigUI();
+                        Swal.fire({
+                            toast: true, position: 'top-end', icon: 'info',
+                            title: 'URL de Google Apps Script eliminada', showConfirmButton: false, timer: 2000
+                        });
+                        return;
+                    }
+
+                    if (!navigator.onLine) {
+                        actualizarEstadoScriptConfigUI();
+                        Swal.fire({
+                            toast: true, position: 'top-end', icon: 'success',
+                            title: 'URL guardada (se conectará al tener internet)', showConfirmButton: false, timer: 2200
+                        });
+                        return;
+                    }
+
+                    if (estadoEl) {
+                        estadoEl.innerHTML = '<span class="text-primary"><i class="fas fa-spinner fa-spin me-1"></i>Verificando conexión con Google Apps Script...</span>';
+                    }
+
+                    const resp = await fetch(`${guardada}?accion=ping&t=${Date.now()}`, {
+                        credentials: 'omit',
+                        redirect: 'follow',
+                        cache: 'no-store'
+                    });
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const pingData = await resp.json();
+                    if (!pingData || !pingData.success) {
+                        throw new Error((pingData && pingData.mensaje) || 'El script no respondió como se esperaba.');
+                    }
+
+                    await PB_SYNC.descargarPerfilesDesdeServidor();
+                    renderSelectorPerfiles();
+
+                    const activo = window.PB_PERFILES.obtenerActivo();
+                    if (activo) {
+                        if (activo.spreadsheetId) {
+                            await PB_SYNC.descargarDesdeServidor(false);
+                        }
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                        const destino = subpaginaActual && subpaginaActual.url
+                            ? subpaginaActual
+                            : { url: 'gestion-empleados/pages/dashboard.html', title: 'Resumen de Colaboradores', icon: 'fas fa-home' };
+                        abrirSubpaginaInline(destino.url, destino.title, destino.icon, null, false);
+                    }
+
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'success',
+                        title: 'Conectado correctamente a Google Sheets',
+                        showConfirmButton: false,
+                        timer: 2400
+                    });
+                } catch (err) {
+                    if (estadoEl) {
+                        estadoEl.innerHTML = `<span class="text-danger"><i class="fas fa-exclamation-triangle me-1"></i>${escapeHtml(err.message || 'Error al verificar la URL.')}</span>`;
+                    }
+                    Swal.fire('No se pudo conectar', err.message || 'Verifica que el Google Apps Script esté implementado como Aplicación Web accesible por cualquier persona.', 'error');
+                }
+            });
+
             $('#btn-descargar-servidor').on('click', async () => {
+                const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                    ? window.PB_SYNC.obtenerUrlScript()
+                    : '';
+                if (!urlScript) {
+                    const conf = await Swal.fire({
+                        icon: 'info',
+                        title: 'Configura el Google Apps Script',
+                        html: 'Aún no has ingresado la URL del nuevo Google Apps Script para conectar con Google Sheets.',
+                        showCancelButton: true,
+                        confirmButtonText: 'Abrir Configuración',
+                        cancelButtonText: 'Cerrar',
+                        confirmButtonColor: '#2C73D2'
+                    });
+                    if (conf.isConfirmed) abrirConfig();
+                    return;
+                }
+
+                if (navigator.onLine) {
+                    await PB_SYNC.descargarPerfilesDesdeServidor();
+                    renderSelectorPerfiles();
+                }
+
                 const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
                 if (!activo) {
                     return Swal.fire('Sin perfil activo', 'Crea o selecciona un perfil de Proyecto / Ubicación primero.', 'info');
                 }
-                await cargarVistaDesdeIndexedDB();
-                await actualizarBadgePendientes();
-                notificarIframeActualizado();
-                Swal.fire({
-                    toast: true,
-                    position: 'top-end',
-                    icon: 'success',
-                    title: `Vista local actualizada (${window.PB_PERFILES.formatearEtiqueta(activo)})`,
-                    showConfirmButton: false,
-                    timer: 1800
-                });
+
+                const ok = await PB_SYNC.descargarDesdeServidor(true);
+                if (ok) {
+                    renderSelectorPerfiles();
+                    await cargarVistaDesdeIndexedDB();
+                    await actualizarBadgePendientes();
+                    notificarIframeActualizado();
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'success',
+                        title: `Datos actualizados desde Google Sheets (${window.PB_PERFILES.formatearEtiqueta(activo)})`,
+                        showConfirmButton: false,
+                        timer: 2200
+                    });
+                }
             });
 
             $('#btn-sync').on('click', () => {
@@ -1601,8 +1864,86 @@
 
         async function sincronizarSeleccionados() {
             if (sincronizando) return;
+            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
+                ? window.PB_SYNC.obtenerUrlScript()
+                : '';
+            if (!urlScript) {
+                document.getElementById('modal-sync').classList.remove('active');
+                const conf = await Swal.fire({
+                    icon: 'info',
+                    title: 'Falta URL de Google Apps Script',
+                    html: 'Guarda la URL del nuevo Google Apps Script en <strong>Configuración</strong> para sincronizar con Google Sheets.',
+                    showCancelButton: true,
+                    confirmButtonText: 'Abrir Configuración',
+                    cancelButtonText: 'Cerrar',
+                    confirmButtonColor: '#2C73D2'
+                });
+                if (conf.isConfirmed) abrirConfig();
+                return;
+            }
+            if (!isOnline) {
+                Swal.fire('Sin conexión', 'Conéctate a internet para sincronizar los cambios con Google Sheets.', 'warning');
+                return;
+            }
+
+            const ids = Array.from(document.querySelectorAll('.check-pend:checked')).map(c => parseInt(c.value, 10));
+            if (ids.length === 0) return;
+
+            sincronizando = true;
             document.getElementById('modal-sync').classList.remove('active');
-            await PB_SYNC.sincronizarTodo();
+            $('#overlay').css('display', 'flex');
+
+            const todosPend = await PB_DB.obtenerPendientes();
+            const seleccionados = todosPend.filter(p => ids.includes(p.id));
+            let exitosos = 0;
+            let errores = 0;
+            let ultimoError = '';
+
+            try {
+                for (let i = 0; i < seleccionados.length; i++) {
+                    const item = seleccionados[i];
+                    $('#loadingMessage p').text(`Sincronizando ${i + 1} de ${seleccionados.length}: ${item.titulo}...`);
+                    try {
+                        await PB_SYNC._procesarItem(item);
+                        await PB_DB.eliminarPendiente(item.id);
+                        exitosos++;
+                    } catch (err) {
+                        console.error(`Error sincronizando item #${item.id}:`, err);
+                        ultimoError = err.message || 'Error desconocido';
+                        await PB_DB.actualizarEstadoPendiente(item.id, 'error', ultimoError);
+                        errores++;
+                        break;
+                    }
+                }
+
+                if (exitosos > 0) {
+                    $('#loadingMessage p').text('Actualizando copia local desde Google Sheets...');
+                    await PB_SYNC.descargarDesdeServidor(false);
+                }
+
+                await cargarVistaDesdeIndexedDB();
+                await actualizarBadgePendientes();
+                notificarIframeActualizado();
+
+                if (errores === 0) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Sincronización Completa',
+                        html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s) en Google Sheets.`,
+                        timer: 2400
+                    });
+                } else {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Sincronización detenida por error',
+                        html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s), pero falló un elemento:<br><small class="text-danger">${escapeHtml(ultimoError)}</small>`
+                    });
+                }
+            } finally {
+                sincronizando = false;
+                $('#overlay').hide();
+                $('#loadingMessage p').text('');
+            }
         }
 
         async function eliminarSeleccionados() {

@@ -2,7 +2,7 @@
  * Registro centralizado de TODOS los endpoints de Google Apps Script de PIBRISA (CCG).
  * Compatible con GitHub Pages (/CCG/) y servidor Node/Express en raíz (/).
  *
- * Total de endpoints registrados: 43 (100% unificados en 11 Google Apps Scripts: PIBRISA 01-11)
+ * Total de endpoints registrados: 44 (100% unificados en 12 Google Apps Scripts: PIBRISA 01-12)
  * Cuando redeployes un Apps Script con una nueva URL, actualízala aquí una sola vez.
  */
 (function (global) {
@@ -16,6 +16,7 @@
         DEVOLUCIONES_ENVIAR: 'https://script.google.com/macros/s/AKfycby4vHmykcI3nttQgVopnYwu9DyYrlt_MFN_NLYI0w6GXY-EwkZUkigLsoA-lcgi-kcgFg/exec',
         DEVOLUCIONES_OBTENER: 'https://script.google.com/macros/s/AKfycby4vHmykcI3nttQgVopnYwu9DyYrlt_MFN_NLYI0w6GXY-EwkZUkigLsoA-lcgi-kcgFg/exec',
         EMPLEADOS_ENVIAR: 'https://script.google.com/macros/s/AKfycbzqcWug6A0Je0f8qnxqEJMebDifpu49Xy8ANmsZuaXwL_Q027OQoCZeeC_7jl80C1NwTQ/exec',
+        EMPLEADOS_GLOBAL: 'https://script.google.com/macros/s/AKfycbxBNUAM6Ee_SD0t2n-muo-0qWb9_EJiBRl7fNEFBWi3hvBYjObx8yUvyLvy9c-exqA/exec',
         EMPLEADOS_OBTENER: 'https://script.google.com/macros/s/AKfycbzqcWug6A0Je0f8qnxqEJMebDifpu49Xy8ANmsZuaXwL_Q027OQoCZeeC_7jl80C1NwTQ/exec',
         ENCUESTAS_ADMIN: 'https://script.google.com/macros/s/AKfycbyeZahBmO8b3TH9Oo9-XOQThnBwOo9u52R-1sTtGmbctT1W6wi-Pp3UjAOCDt1Z930/exec',
         ENCUESTA_BIENESTAR: 'https://script.google.com/macros/s/AKfycbyeZahBmO8b3TH9Oo9-XOQThnBwOo9u52R-1sTtGmbctT1W6wi-Pp3UjAOCDt1Z930/exec',

@@ -7,6 +7,11 @@ function obtenerNombreDBActual() {
     if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerNombreDB === 'function') {
         return window.PB_PERFILES.obtenerNombreDB();
     }
+    try {
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.obtenerNombreDB === 'function') {
+            return window.parent.PB_PERFILES.obtenerNombreDB();
+        }
+    } catch (e) {}
     return 'PisosBrillantesSupRRHH_default';
 }
 

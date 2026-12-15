@@ -167,7 +167,7 @@
                 'Carlos López',
                 '9911-2233',
                 (window.PB_PERFILES ? window.PB_PERFILES.hoyISO() : new Date().toISOString().slice(0, 10)),
-                '3 meses'
+                '6 meses'
             ]
         ];
         const ws = XLSX.utils.aoa_to_sheet(ejemplo);
@@ -223,7 +223,7 @@
             const contactoEmergencia = limpiarTexto(row[mapa.contactoEmergencia]);
             const movilEmergencia = limpiarTexto(row[mapa.movilEmergencia]);
             const fechaInicio = parsearFechaExcel(row[mapa.fechaInicio]) || (window.PB_PERFILES ? window.PB_PERFILES.hoyISO() : new Date().toISOString().slice(0, 10));
-            const duracionContrato = limpiarTexto(row[mapa.duracionContrato]) || 'Permanente';
+            const duracionContrato = limpiarTexto(row[mapa.duracionContrato]) || '6 meses';
 
             if (!identidad || !nombre) {
                 invalidos.push({ fila: numFila, motivo: 'Falta Identidad o Nombre Completo' });

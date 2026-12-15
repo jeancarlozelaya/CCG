@@ -19,10 +19,6 @@
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
-        <div id="alerta-solo-admin" class="alert alert-warning" style="display: none;">
-            <i class="fas fa-lock me-2"></i>El registro de ausencias requiere activar el <strong>Modo Administrador</strong>.
-        </div>
-
         <div id="bloque-registrar-ausencia">
             <div class="alert alert-info py-2 mb-3 small">
                 <i class="fas fa-database me-2"></i>Las ausencias se guardan localmente, rectifican automáticamente Control de Asistencia si la fecha ya fue reportada, y quedan pendientes de sincronizar.
@@ -227,7 +223,7 @@
             });
             if (!conf.isConfirmed) return;
 
-            const payloadParaEnviar = lista.map(({ identidad, fechaNacimiento, sexo, ...rest }) => rest);
+            const payloadParaEnviar = lista.map(({ fechaNacimiento, sexo, ...rest }) => rest);
 
             await PB_DB.agregarPendiente({
                 titulo: `Registrar ${lista.length} Ausencia(s)`,
@@ -237,6 +233,8 @@
                 payload: { datos: JSON.stringify(payloadParaEnviar) }
             });
 
+            const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+            const ahoraIso = new Date().toISOString();
             let diasRectificados = 0;
             await PB_DB.actualizarDatosPrincipales(cache => {
                 const nuevas = lista.map(a => ({
@@ -249,6 +247,9 @@
                     motivo: a.motivo,
                     diasIncapacidad: a.diasIncapacidad,
                     observaciones: a.observaciones,
+                    modificadoPor: autor.nombre || '',
+                    modificadoPorFoto: autor.foto || '',
+                    modificadoEn: ahoraIso,
                     _pendienteSync: true
                 }));
                 cache.ausencias = [...(cache.ausencias || []), ...nuevas];

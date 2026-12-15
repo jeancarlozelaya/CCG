@@ -80,7 +80,27 @@
                 return;
             }
 
-            [...colaboradoresEgresos].sort((a, b) => new Date(b.fechaEgreso) - new Date(a.fechaEgreso)).forEach(egreso => {
+            const activosSet = new Set((colaboradoresActivos || []).map(a => a.identidad).filter(Boolean));
+            const conteoPorIdentidad = new Map();
+            (colaboradoresEgresos || []).forEach(eg => {
+                if (!eg.identidad) return;
+                conteoPorIdentidad.set(eg.identidad, (conteoPorIdentidad.get(eg.identidad) || 0) + 1);
+            });
+            const egresosOrdenados = [...colaboradoresEgresos].sort((a, b) => new Date(b.fechaEgreso) - new Date(a.fechaEgreso));
+
+            // Asignar número de egreso cronológico (1°, 2°, ...) cuando un colaborador tiene varios egresos
+            const numeroEgresoPorClave = new Map();
+            const ascPorId = new Map();
+            [...colaboradoresEgresos]
+                .sort((a, b) => String(a.fechaEgreso || '').localeCompare(String(b.fechaEgreso || '')))
+                .forEach((eg, idxAsc) => {
+                    const n = (ascPorId.get(eg.identidad) || 0) + 1;
+                    ascPorId.set(eg.identidad, n);
+                    numeroEgresoPorClave.set(`${eg.identidad}|${eg.fechaEgreso}|${eg.razon || ''}|${idxAsc}`, n);
+                });
+
+            const vistoNumero = new Map();
+            egresosOrdenados.forEach((egreso, idx) => {
                 const movil = (egreso.movil !== undefined && egreso.movil !== null) ? String(egreso.movil).trim() : '';
                 const contactoEmergencia = (egreso.contactoEmergencia !== undefined && egreso.contactoEmergencia !== null) ? String(egreso.contactoEmergencia).trim() : '';
                 const movilEmergencia = (egreso.movilEmergencia !== undefined && egreso.movilEmergencia !== null) ? String(egreso.movilEmergencia).trim() : '';
@@ -98,26 +118,48 @@
                     ? `<div class="mb-1"><span class="badge-offline-pending"><i class="fas fa-clock me-1"></i>Pendiente Sync</span></div>`
                     : '';
 
-                const botonReingreso = esAdmin
+                const totalPersona = conteoPorIdentidad.get(egreso.identidad) || 1;
+                const usados = vistoNumero.get(egreso.identidad) || 0;
+                const numEgreso = totalPersona - usados;
+                vistoNumero.set(egreso.identidad, usados + 1);
+
+                const badgeMultiEgreso = totalPersona > 1
+                    ? `<div class="mb-1"><span class="badge bg-secondary" style="font-size:0.68rem;">Egreso #${numEgreso}</span></div>`
+                    : '';
+
+                const estaActivo = activosSet.has(egreso.identidad);
+                const badgeReingresado = estaActivo
+                    ? `<div class="mb-1"><span class="badge bg-success" style="font-size:0.68rem;"><i class="fas fa-user-check me-1"></i>Reingresado (Activo)</span></div>`
+                    : '';
+
+                const autorHtml = (typeof renderBadgeAutorHtml === 'function' && egreso.modificadoPor)
+                    ? `<div class="mb-2" style="display:flex;justify-content:center;">${renderBadgeAutorHtml(egreso.modificadoPor, egreso.modificadoPorFoto || '', '', { size: 18 })}</div>`
+                    : '';
+
+                const fechaEgEsc = String(egreso.fechaEgreso || '').replace(/'/g, "\\'");
+                const botonReingreso = (esAdmin && !estaActivo && usados === 0)
                     ? `<button class="btn btn-success btn-sm btn-action btn-reingreso" data-identidad="${egreso.identidad}" title="Reingresar Colaborador"><i class="fas fa-user-plus"></i></button>`
                     : '';
 
                 gridEgresadosContainer.append(`
-                    <div class="col-lg-2 col-md-3 col-sm-4 col-6 empleado-card-grid-item" data-identidad="${egreso.identidad}">
+                    <div class="col-lg-2 col-md-3 col-sm-4 col-6 empleado-card-grid-item" data-identidad="${egreso.identidad}" data-fecha-egreso="${egreso.fechaEgreso || ''}" data-idx="${idx}">
                         <div class="empleado-card-mini">
                             <div class="img-container" style="cursor: pointer;"
-                                 onclick="mostrarFotoPorIdentidadEgresado('${egreso.identidad}')"
-                                 ondblclick="mostrarFotoCompletaPorIdentidadEgresado('${egreso.identidad}')">
+                                 onclick="mostrarFotoPorIdentidadEgresado('${egreso.identidad}', '${fechaEgEsc}')"
+                                 ondblclick="mostrarFotoCompletaPorIdentidadEgresado('${egreso.identidad}', '${fechaEgEsc}')">
                                 ${fotoHtml}
                             </div>
                             <h6>${egreso.nombre}</h6>
                             <p>${egreso.identidad}</p>
+                            ${badgeReingresado}
+                            ${badgeMultiEgreso}
                             ${badgePend}
                             <p class="small text-danger" style="font-weight: 500;">
                                 <i class="fas fa-calendar-times me-1"></i> ${formatearFecha(egreso.fechaEgreso)}
                                 <br>
                                 <i class="fas fa-info-circle me-1"></i> ${egreso.razon}
                             </p>
+                            ${autorHtml}
                             <div class="actions">
                                 <button class="btn btn-secondary btn-sm btn-action btn-historial-egresado" data-identidad="${egreso.identidad}" title="Ver Historial"><i class="fas fa-history"></i></button>
                                 <button class="btn ${botonContactoClase} btn-sm btn-action btn-contacto-egresado"
@@ -155,13 +197,17 @@
         }
 
         // ==================== 1. VISTA PREVIA DE FOTO ====================
-        function mostrarFotoPorIdentidadEgresado(identidad) {
-            const colaborador = colaboradoresEgresos.find(col => col.identidad === identidad);
+        function mostrarFotoPorIdentidadEgresado(identidad, fechaEgreso = '') {
+            const colaborador = (fechaEgreso
+                ? colaboradoresEgresos.find(col => col.identidad === identidad && col.fechaEgreso === fechaEgreso)
+                : null) || colaboradoresEgresos.find(col => col.identidad === identidad);
             if (colaborador) mostrarFoto(colaborador);
         }
 
-        function mostrarFotoCompletaPorIdentidadEgresado(identidad) {
-            const colaborador = colaboradoresEgresos.find(col => col.identidad === identidad);
+        function mostrarFotoCompletaPorIdentidadEgresado(identidad, fechaEgreso = '') {
+            const colaborador = (fechaEgreso
+                ? colaboradoresEgresos.find(col => col.identidad === identidad && col.fechaEgreso === fechaEgreso)
+                : null) || colaboradoresEgresos.find(col => col.identidad === identidad);
             if (colaborador) mostrarFotoCompleta(colaborador);
         }
 
@@ -267,7 +313,7 @@
                 background: 'transparent',
                 backdrop: 'rgba(0, 0, 0, 0.8)',
                 customClass: {
-                    popup: 'animated fadeInDown',
+                    popup: 'animated fadeInDown pb-swal-photo-popup',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -844,20 +890,25 @@
             });
         }
 
-        // ==================== 4. REINGRESAR COLABORADOR (OFFLINE) ====================
+        // ==================== 4. REINGRESAR COLABORADOR (CONSERVANDO HISTORIAL DE EGRESOS) ====================
         function reingresarColaborador(identidad) {
-            if (!isAdminMode()) {
-                Swal.fire('Acceso restringido', 'Active el Modo Administrador para reingresar colaboradores.', 'warning');
+            if (colaboradoresActivos.some(a => a.identidad === identidad)) {
+                Swal.fire('Ya está activo', 'Este colaborador ya se encuentra activo en el proyecto.', 'info');
                 return;
             }
 
-            const colaborador = colaboradoresEgresos.find(eg => eg.identidad === identidad);
+            // Tomar el registro de egreso más reciente para sus datos base
+            const egresosDePersona = colaboradoresEgresos
+                .filter(eg => eg.identidad === identidad)
+                .sort((a, b) => String(b.fechaEgreso || '').localeCompare(String(a.fechaEgreso || '')));
+            const colaborador = egresosDePersona[0];
             if (!colaborador) return;
 
             Swal.fire({
                 title: 'Reingresar Colaborador',
                 icon: 'question',
                 html: `<p>Por favor, confirme la nueva fecha de inicio y tiempo de contrato para <strong>${colaborador.nombre}</strong>.</p>
+                       <p class="small text-muted mb-2">Su historial de egresos anteriores se conservará intacto.</p>
                        <label class="form-label d-block text-start fw-semibold small mt-2 mb-1">Fecha de Reingreso</label>
                        <input type="date" id="fecha-reingreso" class="form-control mb-2" value="${getHoyStr()}">
                        <label class="form-label d-block text-start fw-semibold small mt-2 mb-1">Tiempo de Contrato</label>
@@ -881,6 +932,8 @@
                 if (!result.isConfirmed) return;
                 const { fechaReingreso, duracionContrato } = result.value;
                 const { _pendienteSync, ...egLimpio } = colaborador;
+                const autorRe = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                const ahoraIso = new Date().toISOString();
 
                 await PB_DB.agregarPendiente({
                     titulo: `Reingresar Colaborador: ${colaborador.nombre}`,
@@ -895,7 +948,7 @@
                 });
 
                 await PB_DB.actualizarDatosPrincipales(cache => {
-                    cache.egresos = (cache.egresos || []).filter(e => e.identidad !== colaborador.identidad);
+                    // Conservamos todos los registros previos en cache.egresos para mantener el historial de egresos.
                     const nuevoActivo = {
                         fechaInicio: fechaReingreso,
                         duracionContrato,
@@ -904,17 +957,23 @@
                         fechaNacimiento: colaborador.fechaNacimiento || '',
                         sexo: colaborador.sexo || '',
                         fotoUrl: colaborador.fotoUrl || '',
-                        movil: '',
-                        contactoEmergencia: '',
-                        movilEmergencia: '',
+                        movil: colaborador.movil || '',
+                        contactoEmergencia: colaborador.contactoEmergencia || '',
+                        movilEmergencia: colaborador.movilEmergencia || '',
+                        modificadoPor: autorRe.nombre,
+                        modificadoPorFoto: autorRe.foto,
+                        modificadoEn: ahoraIso,
                         _pendienteSync: true
                     };
                     cache.activos = [...(cache.activos || []), nuevoActivo];
                     cache.ingresos = [...(cache.ingresos || []), nuevoActivo];
+                    if (typeof rectificarAsistenciaEnCache === 'function') {
+                        rectificarAsistenciaEnCache(cache, [fechaReingreso]);
+                    }
                     return cache;
                 });
 
                 await cargarYRenderizar();
-                Swal.fire('Guardado', `${colaborador.nombre} ha sido reingresado localmente (${duracionContrato}) y quedó pendiente de sincronizar.`, 'success');
+                Swal.fire('Guardado', `${colaborador.nombre} ha sido reingresado localmente (${duracionContrato}) conservando su historial de egresos.`, 'success');
             });
         }

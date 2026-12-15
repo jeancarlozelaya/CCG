@@ -29,20 +29,13 @@
                         <div class="row align-items-center">
                             <div class="col-md-8">
                                 <h5 class="card-title mb-2" id="titulo-asistencia-card">
-                                    <i class="fas fa-calendar-check me-2 text-primary"></i>Registrar Asistencia del Mes
+                                    <i class="fas fa-calendar-check me-2 text-primary"></i>Control Automático de Asistencia
                                 </h5>
                                 <p class="card-text text-muted small mb-0" id="desc-asistencia-card">
-                                    Calcula automáticamente la asistencia de cada día del mes actual (del día 1 hasta hoy) sin duplicar días ya registrados.
-                                    Si se agregaron ausencias tardías, puedes rectificar los días ya registrados del mes seleccionado.
+                                    La asistencia diaria se calcula y registra automáticamente cada día a las 11:55 p. m. por proyecto. Si registras, editas o eliminas ausencias de días anteriores, el cálculo de esos días se corrige automáticamente.
                                 </p>
                             </div>
                             <div class="col-md-4 text-md-end text-center mt-3 mt-md-0">
-                                <button class="btn btn-primary w-100 mb-2" id="btn-registrar-asistencia-mes">
-                                    <i class="fas fa-save me-2"></i>Registrar Activos del Mes
-                                </button>
-                                <button class="btn btn-warning w-100 mb-2" id="btn-rectificar-asistencia-mes">
-                                    <i class="fas fa-tools me-2"></i>Rectificar Mes Seleccionado
-                                </button>
                                 <button class="btn btn-success w-100" id="btn-descargar-pdf-asistencia">
                                     <i class="fas fa-file-pdf me-2"></i>Descargar PDF
                                 </button>
@@ -152,44 +145,17 @@
                 });
             });
 
-            $('#btn-registrar-asistencia-mes').on('click', function() {
-                if (!isAdminMode()) return;
-                registrarAsistenciaMesOffline();
-            });
-            $('#btn-rectificar-asistencia-mes').on('click', function() {
-                if (!isAdminMode()) return;
-                rectificarAsistenciaMesOffline();
-            });
             $('#btn-descargar-pdf-asistencia').on('click', descargarPDFAsistencia);
 
             $(document).on('click', '.btn-delete-asistencia', function() {
-                if (!isAdminMode()) return;
                 eliminarAsistenciaOffline($(this).data('fecha'));
             });
 
             if (syncChannel) syncChannel.onmessage = () => cargarYRenderizar(false);
         });
 
-        function aplicarEstadoAdmin() {
-            const esAdmin = isAdminMode();
-            if (esAdmin) {
-                $('#btn-registrar-asistencia-mes').show();
-                $('#btn-rectificar-asistencia-mes').show();
-                $('#titulo-asistencia-card').html('<i class="fas fa-calendar-check me-2 text-primary"></i>Registrar Asistencia del Mes');
-                $('#desc-asistencia-card').text('Calcula automáticamente la asistencia de cada día del mes actual (del día 1 hasta hoy) sin duplicar días ya registrados. Si se agregaron ausencias tardías, puedes rectificar los días ya registrados del mes seleccionado.');
-                $('.col-acciones-asistencia').show();
-            } else {
-                $('#btn-registrar-asistencia-mes').hide();
-                $('#btn-rectificar-asistencia-mes').hide();
-                $('#titulo-asistencia-card').html('<i class="fas fa-file-pdf me-2 text-success"></i>Reporte de Asistencia');
-                $('#desc-asistencia-card').text('Consulta las estadísticas del mes seleccionado y descarga el reporte de asistencia en formato PDF.');
-                $('.col-acciones-asistencia').hide();
-            }
-        }
-
         async function cargarYRenderizar(inicializarFiltros = false) {
             datos = await PB_DB.obtenerDatosPrincipales();
-            aplicarEstadoAdmin();
             if (inicializarFiltros) popularFiltrosAsistencia();
             const mes = parseInt($('#filtro-mes-asistencia').val(), 10);
             const ano = parseInt($('#filtro-ano-asistencia').val(), 10);
@@ -213,7 +179,6 @@
         }
 
         function mostrarHistorialAsistencia(mes, ano) {
-            const esAdmin = isAdminMode();
             const lista = (datos.asistencia || []).filter(reg => {
                 const f = new Date(reg.fecha + 'T00:00:00');
                 return f.getMonth() === mes && f.getFullYear() === ano;
@@ -221,7 +186,7 @@
 
             const tabla = $('#tabla-asistencia').empty();
             if (lista.length === 0) {
-                tabla.append(`<tr><td colspan="${esAdmin ? 8 : 7}" class="text-center">No hay registros de asistencia para este mes.</td></tr>`);
+                tabla.append('<tr><td colspan="8" class="text-center">No hay registros de asistencia para este mes.</td></tr>');
             } else {
                 lista.forEach(reg => {
                     const presentes = Number(reg.presentes || 0);
@@ -232,14 +197,7 @@
                     if (pctNum < 90) badgeColor = 'danger';
                     const faltan = Math.max(0, META_ASISTENCIA - presentes);
                     const metaInfo = faltan > 0 ? ` (faltan ${faltan})` : '';
-                    const pendBadge = (esAdmin && reg._pendienteSync) ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
-                    const tdAccion = esAdmin
-                        ? `<td>
-                                <button class="btn btn-danger btn-sm btn-action btn-delete-asistencia" data-fecha="${reg.fecha}" title="Eliminar día">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                           </td>`
-                        : '';
+                    const pendBadge = reg._pendienteSync ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
 
                     tabla.append(`
                         <tr>
@@ -250,7 +208,11 @@
                             <td>${reg.ingresos || 0}</td>
                             <td>${presentes}</td>
                             <td><span class="badge bg-${badgeColor}">${pct}%${metaInfo}</span></td>
-                            ${tdAccion}
+                            <td>
+                                <button class="btn btn-danger btn-sm btn-action btn-delete-asistencia" data-fecha="${reg.fecha}" title="Eliminar día">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </td>
                         </tr>`);
                 });
             }
@@ -330,121 +292,7 @@
             });
         }
 
-        async function registrarAsistenciaMesOffline() {
-            if (!isAdminMode()) {
-                Swal.fire('Acceso restringido', 'Active el Modo Administrador para registrar asistencia.', 'warning');
-                return;
-            }
-
-            const conf = await Swal.fire({
-                title: '¿Registrar asistencia del mes?',
-                html: 'Se calcularán los días faltantes del mes actual hasta hoy y se guardarán, pendientes de sincronizar.',
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonText: 'Sí, calcular y guardar',
-                cancelButtonText: 'Cancelar'
-            });
-            if (!conf.isConfirmed) return;
-
-            const hoy = new Date();
-            const ano = hoy.getFullYear(), mes = hoy.getMonth(), diaHoy = hoy.getDate();
-            const fechasRegistradas = new Set((datos.asistencia || []).map(r => r.fecha));
-            const nuevosDias = [];
-
-            for (let dia = 1; dia <= diaHoy; dia++) {
-                const mm = String(mes + 1).padStart(2, '0');
-                const dd = String(dia).padStart(2, '0');
-                const fechaStr = `${ano}-${mm}-${dd}`;
-                if (fechasRegistradas.has(fechaStr)) continue;
-
-                const diaCalc = calcularDatosAsistenciaDia(datos.activos, datos.egresos, datos.ausencias, fechaStr);
-                nuevosDias.push({ ...diaCalc, _pendienteSync: true });
-            }
-
-            if (nuevosDias.length === 0) {
-                return Swal.fire('Al día', 'Todos los días del mes hasta hoy ya están registrados.', 'info');
-            }
-
-            await PB_DB.agregarPendiente({
-                titulo: 'Registrar Asistencia del Mes',
-                detalle: `${nuevosDias.length} día(s) calculados hasta ${formatearFecha(getHoyStr())}`,
-                destino: 'principal',
-                accion: 'registrar_asistencia_mensual',
-                payload: {}
-            });
-
-            await PB_DB.actualizarDatosPrincipales(cache => {
-                cache.asistencia = [...(cache.asistencia || []), ...nuevosDias];
-                return cache;
-            });
-
-            await cargarYRenderizar(false);
-            Swal.fire({ icon: 'success', title: `Se registraron ${nuevosDias.length} día(s)`, timer: 2000, showConfirmButton: false });
-        }
-
-        async function rectificarAsistenciaMesOffline() {
-            if (!isAdminMode()) {
-                Swal.fire('Acceso restringido', 'Active el Modo Administrador para rectificar la asistencia.', 'warning');
-                return;
-            }
-
-            const mes = parseInt($('#filtro-mes-asistencia').val(), 10);
-            const ano = parseInt($('#filtro-ano-asistencia').val(), 10);
-            const nombreMes = new Date(ano, mes).toLocaleString('es-ES', { month: 'long' });
-
-            const fechasDelMes = (datos.asistencia || [])
-                .filter(r => {
-                    const f = new Date(r.fecha + 'T00:00:00');
-                    return f.getMonth() === mes && f.getFullYear() === ano;
-                })
-                .map(r => r.fecha);
-
-            if (fechasDelMes.length === 0) {
-                return Swal.fire('Sin registros', `No hay días registrados en ${nombreMes} ${ano} para rectificar.`, 'info');
-            }
-
-            const conf = await Swal.fire({
-                title: `¿Rectificar ${nombreMes} ${ano}?`,
-                html: `Se volverán a calcular los <strong>${fechasDelMes.length}</strong> día(s) registrados de ${nombreMes} ${ano} usando las ausencias, ingresos y egresos actuales.`,
-                icon: 'question',
-                showCancelButton: true,
-                confirmButtonText: 'Sí, rectificar',
-                cancelButtonText: 'Cancelar'
-            });
-            if (!conf.isConfirmed) return;
-
-            let rectificados = 0;
-            await PB_DB.actualizarDatosPrincipales(cache => {
-                rectificados = rectificarAsistenciaEnCache(cache, fechasDelMes);
-                return cache;
-            });
-
-            await PB_DB.agregarPendiente({
-                titulo: `Rectificar Asistencia (${nombreMes} ${ano})`,
-                detalle: `${fechasDelMes.length} día(s) revisados`,
-                destino: 'principal',
-                accion: 'rectificar_asistencia_mes',
-                payload: { mes, ano }
-            });
-
-            await cargarYRenderizar(false);
-            Swal.fire({
-                icon: 'success',
-                title: 'Mes rectificado',
-                html: rectificados > 0
-                    ? `Se actualizaron <strong>${rectificados}</strong> día(s) con diferencias. Quedó pendiente de sincronizar.`
-                    : 'Los datos locales ya coincidían; se encoló la verificación para el servidor.',
-                timer: 2500,
-                showConfirmButton: false
-            });
-        }
-
         function eliminarAsistenciaOffline(fecha) {
-            if (!isAdminMode()) {
-                Swal.fire('Acceso restringido', 'Active el Modo Administrador para eliminar registros de asistencia.', 'warning');
-                return;
-            }
-
             Swal.fire({
                 title: '¿Eliminar registro?',
                 html: `Se eliminará la asistencia del <strong>${formatearFecha(fecha)}</strong>.`,

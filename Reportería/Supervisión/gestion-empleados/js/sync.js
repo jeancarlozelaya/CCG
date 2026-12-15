@@ -36,8 +36,12 @@ const PB_SYNC = {
         if (!navigator.onLine) {
             throw new Error('Sin conexión a internet para crear el libro de Google Sheets.');
         }
+        const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
         const res = await this._enviarPostDirecto(url, {
             accion: 'crear_perfil',
+            envioId: typeof generarEnvioId === 'function' ? generarEnvioId('PRF') : ('PRF-' + Date.now()),
+            autorNombre: autor.nombre,
+            autorFoto: autor.foto,
             id: perfilData.id || '',
             proyecto: perfilData.proyecto,
             ubicacion: perfilData.ubicacion || '',
@@ -56,8 +60,12 @@ const PB_SYNC = {
         if (!navigator.onLine) {
             throw new Error('Sin conexión a internet para actualizar el perfil en Google Sheets.');
         }
+        const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
         const res = await this._enviarPostDirecto(url, {
             accion: 'editar_perfil',
+            envioId: typeof generarEnvioId === 'function' ? generarEnvioId('PRF') : ('PRF-' + Date.now()),
+            autorNombre: autor.nombre,
+            autorFoto: autor.foto,
             id: id,
             proyecto: perfilData.proyecto,
             ubicacion: perfilData.ubicacion || '',
@@ -73,8 +81,12 @@ const PB_SYNC = {
     async eliminarPerfilEnServidor(id) {
         const url = this.obtenerUrlScript();
         if (!url || !navigator.onLine) return false;
+        const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
         const res = await this._enviarPostDirecto(url, {
             accion: 'eliminar_perfil',
+            envioId: typeof generarEnvioId === 'function' ? generarEnvioId('PRF') : ('PRF-' + Date.now()),
+            autorNombre: autor.nombre,
+            autorFoto: autor.foto,
             id: id
         });
         return Boolean(res && res.success);
@@ -134,7 +146,7 @@ const PB_SYNC = {
         return { success: true, text: text.trim() };
     },
 
-    async descargarDesdeServidor(mostrarOverlay = true) {
+    async descargarDesdeServidor(mostrarOverlay = true, opciones = {}) {
         const url = this.obtenerUrlScript();
         let perfil = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
 
@@ -182,25 +194,27 @@ const PB_SYNC = {
             return false;
         }
 
-        const pendientesCount = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal').length;
-        if (pendientesCount > 0 && mostrarOverlay) {
-            const confirmacion = await Swal.fire({
-                title: 'Tienes cambios sin sincronizar',
-                html: `Hay <strong>${pendientesCount} cambio(s)</strong> pendientes de subir a Google Sheets.<br><br>
-                       Si descargas ahora sin sincronizar primero, la vista local volverá al estado del libro.<br><br>
-                       ¿Qué deseas hacer?`,
-                icon: 'warning',
-                showCancelButton: true,
-                showDenyButton: true,
-                confirmButtonText: 'Sincronizar primero',
-                denyButtonText: 'Descargar de todas formas',
-                cancelButtonText: 'Cancelar'
-            });
+        if (!opciones.omitirConfirmacionPendientes) {
+            const pendientesCount = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal').length;
+            if (pendientesCount > 0 && mostrarOverlay) {
+                const confirmacion = await Swal.fire({
+                    title: 'Tienes cambios sin sincronizar',
+                    html: `Hay <strong>${pendientesCount} cambio(s)</strong> pendientes de subir a Google Sheets.<br><br>
+                           Si descargas ahora sin sincronizar primero, la vista local volverá al estado del libro.<br><br>
+                           ¿Qué deseas hacer?`,
+                    icon: 'warning',
+                    showCancelButton: true,
+                    showDenyButton: true,
+                    confirmButtonText: 'Sincronizar primero',
+                    denyButtonText: 'Descargar de todas formas',
+                    cancelButtonText: 'Cancelar'
+                });
 
-            if (confirmacion.isConfirmed) {
-                return await this.sincronizarTodo();
-            } else if (!confirmacion.isDenied) {
-                return false;
+                if (confirmacion.isConfirmed) {
+                    return await this.sincronizarTodo();
+                } else if (!confirmacion.isDenied) {
+                    return false;
+                }
             }
         }
 
@@ -235,11 +249,14 @@ const PB_SYNC = {
                 disciplina: (data.disciplina || []).map(corregirFecha),
                 evaluaciones: (data.evaluaciones || []).map(corregirFecha),
                 incidentes: (data.incidentes || []).map(corregirFecha),
-                horasExtras: (data.horasExtras || []).map(corregirFecha),
                 asistencia: (data.asistencia || []).map(corregirFecha)
             };
 
-            await PB_DB.guardarCache('principal', datosNormalizados);
+            if (typeof PB_DB.guardarServidorBase === 'function') {
+                await PB_DB.guardarServidorBase(datosNormalizados);
+            } else {
+                await PB_DB.guardarCache('principal', datosNormalizados);
+            }
             PB_DB.notificarCambio('servidor_descargado');
             return true;
         } catch (error) {
@@ -274,8 +291,16 @@ const PB_SYNC = {
             throw new Error('El perfil activo no tiene un libro de Google Sheets vinculado.');
         }
 
+        const autorFallback = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+        const envioIdBase = item.envioId || ('ENV-LEGACY-' + item.id);
+        const autorNombre = item.autorNombre || autorFallback.nombre || 'Usuario';
+        const autorFoto = item.autorFoto !== undefined ? item.autorFoto : (autorFallback.foto || '');
+
         const params = {
             accion: item.accion,
+            envioId: envioIdBase,
+            autorNombre,
+            autorFoto,
             perfilId: perfil.id,
             spreadsheetId: perfil.spreadsheetId,
             ...(item.payload || {})
@@ -283,9 +308,13 @@ const PB_SYNC = {
         await this._enviarPostDirecto(url, params);
 
         if (item.fotos && item.fotos.length > 0) {
-            for (const fotoObj of item.fotos) {
+            for (let idx = 0; idx < item.fotos.length; idx++) {
+                const fotoObj = item.fotos[idx];
                 await this._enviarPostDirecto(url, {
                     accion: 'subir_foto',
+                    envioId: `${envioIdBase}_FOTO_${idx}`,
+                    autorNombre,
+                    autorFoto,
                     perfilId: perfil.id,
                     spreadsheetId: perfil.spreadsheetId,
                     colaborador: fotoObj.colaborador,

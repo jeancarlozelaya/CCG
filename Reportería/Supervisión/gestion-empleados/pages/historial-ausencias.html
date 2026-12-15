@@ -95,6 +95,7 @@
                                 <th>Motivo</th>
                                 <th>Días</th>
                                 <th>Observaciones</th>
+                                <th>Registrado por</th>
                                 <th class="col-acciones-ausencias">Acciones</th>
                             </tr>
                         </thead>
@@ -427,7 +428,7 @@
             const total = ausenciasFiltradas.length;
 
             if (total === 0) {
-                tablaAusencias.append(`<tr><td colspan="${esAdmin ? 8 : 7}" class="text-center">No hay ausencias para el filtro seleccionado.</td></tr>`);
+                tablaAusencias.append(`<tr><td colspan="${esAdmin ? 9 : 8}" class="text-center">No hay ausencias para el filtro seleccionado.</td></tr>`);
                 $('#info-paginacion-ausencias').text('0 registros');
                 $('#paginacion-ausencias').empty();
                 return;
@@ -443,6 +444,9 @@
 
             paginaItems.forEach(a => {
                 const pendBadge = (esAdmin && a._pendienteSync) ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
+                const autorHtml = (typeof renderBadgeAutorHtml === 'function')
+                    ? renderBadgeAutorHtml(a.modificadoPor, a.modificadoPorFoto, a.modificadoEn, { size: 22 })
+                    : '';
                 const tdAcciones = esAdmin
                     ? `<td style="white-space: nowrap;">
                             <button class="btn btn-warning btn-sm btn-action btn-edit-ausencia" data-identidad="${a.identidad}" data-fecha="${a.fecha}" title="Editar Ausencia"><i class="fas fa-edit"></i></button>
@@ -459,6 +463,7 @@
                         <td>${a.motivo}</td>
                         <td>${a.diasIncapacidad || 1}</td>
                         <td>${a.observaciones || ''}</td>
+                        <td>${autorHtml || '<span class="text-muted small">—</span>'}</td>
                         ${tdAcciones}
                     </tr>`);
             });
@@ -703,11 +708,19 @@
                     }
                 });
 
+                const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                const ahoraIso = new Date().toISOString();
                 let diasRectificados = 0;
                 await PB_DB.actualizarDatosPrincipales(cache => {
                     cache.ausencias = (cache.ausencias || []).map(a =>
                         (a.identidad === ausenciaOriginal.identidad && a.fecha === ausenciaOriginal.fecha)
-                            ? { ...datosNuevos, _pendienteSync: true }
+                            ? {
+                                ...datosNuevos,
+                                modificadoPor: autor.nombre || '',
+                                modificadoPorFoto: autor.foto || '',
+                                modificadoEn: ahoraIso,
+                                _pendienteSync: true
+                            }
                             : a
                     );
                     const fechasAfectadas = [

@@ -1,13 +1,15 @@
         let datosLocales = {
             activos: [], ingresos: [], egresos: [], ausencias: [],
-            disciplina: [], evaluaciones: [], incidentes: [], horasExtras: [], asistencia: []
+            disciplina: [], evaluaciones: [], incidentes: [], asistencia: []
         };
         let solicitudesPermisos = [];
         let sugerenciasBuzon = [];
         let solicitudesCarnets = [];
         let sincronizando = false;
+        let actualizandoServidor = false;
         let isOnline = navigator.onLine;
-        let modoAdmin = isAdminMode();
+        let modoAdmin = true;
+        let esAdminPerfiles = false;
 
         // Estado para puente de subpáginas (Swal + Modales Bootstrap + Overlay + postMessage file://)
         window.__pbEsPaginaPrincipal = true;
@@ -593,6 +595,16 @@
             const bodyCard = document.getElementById('pb-body-card');
             const cfgResumen = document.getElementById('cfg-resumen-perfil');
 
+            const btnNuevo = document.getElementById('btn-nuevo-perfil');
+            const btnGestionar = document.getElementById('btn-gestionar-perfiles');
+            const btnCrearPrimero = document.getElementById('btn-crear-primer-perfil');
+            const btnCfgAdmin = document.getElementById('btn-cfg-administrar-perfiles');
+
+            if (btnNuevo) btnNuevo.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
+            if (btnGestionar) btnGestionar.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
+            if (btnCrearPrimero) btnCrearPrimero.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
+            if (btnCfgAdmin) btnCfgAdmin.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
+
             if (!selectEl) return;
 
             if (lista.length === 0 || !activo) {
@@ -606,7 +618,9 @@
                 if (tabsCard) tabsCard.style.display = 'none';
                 if (bodyCard) bodyCard.style.display = 'none';
                 if (cfgResumen) {
-                    cfgResumen.textContent = 'Aún no hay perfiles creados. Crea tu primer Proyecto o Proyecto / Ubicación con su meta diaria y fecha de incidentes.';
+                    cfgResumen.textContent = esAdminPerfiles
+                        ? 'Aún no hay perfiles creados. Crea tu primer Proyecto o Proyecto / Ubicación con su meta diaria y fecha de incidentes.'
+                        : 'Aún no hay perfiles creados. Solicita a un administrador que cree el perfil del proyecto.';
                 }
                 const iframeEl = document.getElementById('iframeSubpagina');
                 if (iframeEl) iframeEl.src = 'about:blank';
@@ -631,7 +645,7 @@
                 badgeFechaInc.style.display = 'inline-flex';
             }
             if (btnImportarExcel) btnImportarExcel.style.display = 'inline-flex';
-            if (btnEditar) btnEditar.style.display = 'inline-flex';
+            if (btnEditar) btnEditar.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
             if (cardVacia) cardVacia.style.display = 'none';
             if (tabsCard) tabsCard.style.display = 'block';
             if (bodyCard) bodyCard.style.display = 'block';
@@ -680,6 +694,10 @@
         }
 
         async function abrirModalFormularioPerfil(perfilExistente = null) {
+            if (!esAdminPerfiles) {
+                Swal.fire('Solo administradores', 'Solo los administradores pueden crear o modificar perfiles de proyecto.', 'info');
+                return false;
+            }
             const esEdicion = Boolean(perfilExistente && perfilExistente.id);
             const titulo = esEdicion ? 'Editar Perfil' : 'Nuevo Perfil (Proyecto / Ubicación)';
             const proyVal = esEdicion ? (perfilExistente.proyecto || '') : '';
@@ -841,6 +859,10 @@
         }
 
         async function abrirGestorPerfiles() {
+            if (!esAdminPerfiles) {
+                Swal.fire('Solo administradores', 'Solo los administradores pueden crear, modificar o eliminar perfiles.', 'info');
+                return;
+            }
             const lista = window.PB_PERFILES ? window.PB_PERFILES.listar() : [];
             const activoId = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivoId() : '';
 
@@ -958,12 +980,11 @@
                             } else {
                                 datosLocales = {
                                     activos: [], ingresos: [], egresos: [], ausencias: [],
-                                    disciplina: [], evaluaciones: [], incidentes: [], horasExtras: [], asistencia: []
+                                    disciplina: [], evaluaciones: [], incidentes: [], asistencia: []
                                 };
                                 solicitudesPermisos = [];
                                 sugerenciasBuzon = [];
                                 solicitudesCarnets = [];
-                                verificarAsistenciaHoy();
                                 actualizarBadgeSugerencias();
                                 actualizarBadgeCarnets();
                                 actualizarBadgePermisos();
@@ -989,12 +1010,13 @@
         }
 
         async function initializeApp() {
-            // Verificar acceso exclusivo para Administradores (lectura local de sesión, 0 Firebase)
+            // Verificar sesión activa de Supervisión (lectura local, 0 Firebase).
+            // Todos los usuarios con acceso pueden operar; solo los administradores pueden crear/modificar/eliminar perfiles.
             const supSession = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
                 ? window.SUPERVISION_AUTH.getSession()
                 : null;
 
-            if (!supSession || supSession.role !== 'admin') {
+            if (!supSession) {
                 const gate = document.getElementById('geGateRestringido');
                 const ws = document.getElementById('main-workspace');
                 if (gate) gate.style.display = 'flex';
@@ -1002,6 +1024,9 @@
                 actualizarEstadoConexion();
                 return;
             }
+
+            esAdminPerfiles = supSession.role === 'admin';
+            modoAdmin = true;
 
             const gate = document.getElementById('geGateRestringido');
             const ws = document.getElementById('main-workspace');
@@ -1043,9 +1068,8 @@
             }
         }
 
-        // ==================== MODO ADMINISTRADOR ====================
+        // ==================== CONFIGURACIONES ====================
         function abrirConfig() {
-            document.getElementById('toggle-modo-admin').checked = modoAdmin;
             renderSelectorPerfiles();
             document.getElementById('cfgModalBackdrop').classList.add('show');
             document.getElementById('cfgModalWrapper').classList.add('show');
@@ -1065,48 +1089,13 @@
             }
         });
 
-        async function manejarToggleAdmin(activar) {
-            modoAdmin = Boolean(activar);
-            sessionStorage.setItem('pb_sup_rrhh_modoAdmin', modoAdmin ? 'true' : 'false');
-            aplicarEstadoAdminUI();
-            PB_DB.notificarCambio('admin_cambiado', { modoAdmin });
-            notificarIframeActualizado();
-
-            Swal.fire({
-                icon: modoAdmin ? 'success' : 'info',
-                title: modoAdmin ? 'Modo Administrador activado' : 'Modo Solo Lectura activado',
-                toast: true, position: 'top-end',
-                showConfirmButton: false, timer: 1800
-            });
-        }
-
         function aplicarEstadoAdminUI() {
-            modoAdmin = isAdminMode();
-            document.getElementById('toggle-modo-admin').checked = modoAdmin;
-
-            const $ind = document.getElementById('indicadorAdmin');
-            const $btnConfig = document.getElementById('btnConfig');
+            modoAdmin = true;
             const $navMensajeria = document.getElementById('nav-mensajeria');
+            if ($navMensajeria) $navMensajeria.style.display = 'block';
+            $('.admin-only-menu').show();
+            $('#btn-sync').css('display', 'flex');
 
-            if (modoAdmin) {
-                $ind.classList.add('active');
-                $btnConfig.classList.add('admin-active');
-                $navMensajeria.style.display = 'block';
-                $('.admin-only-menu').show();
-                $('#btn-sync').css('display', 'flex');
-            } else {
-                $ind.classList.remove('active');
-                $btnConfig.classList.remove('admin-active');
-                $navMensajeria.style.display = 'none';
-                $('.admin-only-menu').hide();
-                $('#btn-sync').css('display', 'none');
-                $('#btn-asistencia-header').css('display', 'none');
-                $('#btn-sugerencias-header').css('display', 'none');
-                $('#btn-carnets-header').css('display', 'none');
-                $('#btn-permisos-header').css('display', 'none');
-            }
-
-            verificarAsistenciaHoy();
             actualizarBadgeSugerencias();
             actualizarBadgeCarnets();
             actualizarBadgePermisos();
@@ -1125,7 +1114,6 @@
             const carnetCache = await PB_DB.obtenerCache('carnets');
             solicitudesCarnets = carnetCache ? (carnetCache.datos || []) : [];
 
-            verificarAsistenciaHoy();
             actualizarBadgeSugerencias();
             actualizarBadgeCarnets();
             actualizarBadgePermisos();
@@ -1231,10 +1219,6 @@
                 }
             });
             window.addEventListener('offline', actualizarEstadoConexion);
-
-            document.getElementById('toggle-modo-admin').addEventListener('change', function() {
-                manejarToggleAdmin(this.checked);
-            });
 
             if (syncChannel) {
                 syncChannel.onmessage = async () => {
@@ -1561,7 +1545,9 @@
                 abrirGestorPerfiles();
             });
 
-            $('#btn-descargar-servidor').on('click', async () => {
+            $('#btn-descargar-servidor').on('click', async function() {
+                if (actualizandoServidor || sincronizando) return;
+
                 const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
                     ? window.PB_SYNC.obtenerUrlScript()
                     : '';
@@ -1573,36 +1559,93 @@
                         confirmButtonColor: '#2C73D2'
                     });
                 }
-
-                if (navigator.onLine) {
-                    await PB_SYNC.descargarPerfilesDesdeServidor();
-                    renderSelectorPerfiles();
+                if (!navigator.onLine) {
+                    return Swal.fire('Sin conexión', 'No hay internet para actualizar datos desde Google Sheets.', 'warning');
                 }
 
-                const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-                if (!activo) {
-                    return Swal.fire('Sin perfil activo', 'Crea o selecciona un perfil de Proyecto / Ubicación primero.', 'info');
-                }
-
-                const ok = await PB_SYNC.descargarDesdeServidor(true);
-                if (ok) {
-                    renderSelectorPerfiles();
-                    await cargarVistaDesdeIndexedDB();
-                    await actualizarBadgePendientes();
-                    notificarIframeActualizado();
-                    Swal.fire({
-                        toast: true,
-                        position: 'top-end',
-                        icon: 'success',
-                        title: `Datos actualizados desde Google Sheets (${window.PB_PERFILES.formatearEtiqueta(activo)})`,
-                        showConfirmButton: false,
-                        timer: 2200
+                // Verificar cambios pendientes antes de mostrar overlay para no bloquear el cuadro de confirmación
+                const pendientesCount = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal').length;
+                if (pendientesCount > 0) {
+                    const confirmacion = await Swal.fire({
+                        title: 'Tienes cambios sin sincronizar',
+                        html: `Hay <strong>${pendientesCount} cambio(s)</strong> pendientes de subir a Google Sheets.<br><br>
+                               Si descargas ahora sin sincronizar primero, la vista local volverá al estado del libro.<br><br>
+                               ¿Qué deseas hacer?`,
+                        icon: 'warning',
+                        showCancelButton: true,
+                        showDenyButton: true,
+                        confirmButtonText: 'Sincronizar primero',
+                        denyButtonText: 'Descargar de todas formas',
+                        cancelButtonText: 'Cancelar'
                     });
+                    if (confirmacion.isConfirmed) {
+                        const okSync = await PB_SYNC.sincronizarTodo();
+                        if (okSync) {
+                            renderSelectorPerfiles();
+                            await cargarVistaDesdeIndexedDB();
+                            await actualizarBadgePendientes();
+                            notificarIframeActualizado();
+                        }
+                        return;
+                    } else if (!confirmacion.isDenied) {
+                        return;
+                    }
+                }
+
+                actualizandoServidor = true;
+                const $btn = $(this);
+                const $icon = $btn.find('i');
+                $btn.prop('disabled', true);
+                $icon.addClass('fa-spin');
+                $('#loadingMessage p').text('Actualizando datos desde Google Sheets...');
+                $('#overlay').css('display', 'flex');
+
+                try {
+                    const activoInicial = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+                    let ok = false;
+
+                    if (activoInicial && activoInicial.spreadsheetId) {
+                        const [, okDatos] = await Promise.all([
+                            PB_SYNC.descargarPerfilesDesdeServidor(),
+                            PB_SYNC.descargarDesdeServidor(false, { omitirConfirmacionPendientes: true })
+                        ]);
+                        ok = okDatos;
+                    } else {
+                        await PB_SYNC.descargarPerfilesDesdeServidor();
+                        renderSelectorPerfiles();
+                        const activoNuevo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
+                        if (!activoNuevo) {
+                            Swal.fire('Sin perfil activo', 'Crea o selecciona un perfil de Proyecto / Ubicación primero.', 'info');
+                            return;
+                        }
+                        ok = await PB_SYNC.descargarDesdeServidor(false, { omitirConfirmacionPendientes: true });
+                    }
+
+                    renderSelectorPerfiles();
+                    if (ok) {
+                        const activoFinal = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : activoInicial;
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                        notificarIframeActualizado();
+                        Swal.fire({
+                            toast: true,
+                            position: 'top-end',
+                            icon: 'success',
+                            title: `Datos actualizados desde Google Sheets${activoFinal ? ' (' + window.PB_PERFILES.formatearEtiqueta(activoFinal) + ')' : ''}`,
+                            showConfirmButton: false,
+                            timer: 2200
+                        });
+                    }
+                } finally {
+                    actualizandoServidor = false;
+                    $btn.prop('disabled', false);
+                    $icon.removeClass('fa-spin');
+                    $('#overlay').hide();
+                    $('#loadingMessage p').text('');
                 }
             });
 
             $('#btn-sync').on('click', () => {
-                if (!modoAdmin) return;
                 abrirModalSync();
             });
 
@@ -1611,39 +1654,6 @@
                 actualizarBotonesSel();
             });
             $(document).on('change', '.check-pend', actualizarBotonesSel);
-
-            $('#btn-asistencia-header').on('click', () => {
-                if (!modoAdmin) return;
-                Swal.fire({
-                    title: '⚠️ Registro de Asistencia Pendiente',
-                    html: `
-                        <div style="text-align: left; padding: 5px 0;">
-                            <p style="font-size: 0.95rem; color: #2c3e50; margin-bottom: 12px;">
-                                <i class="fas fa-info-circle text-warning me-2"></i>
-                                <strong>Importante:</strong> La asistencia de hoy <strong>no ha sido registrada</strong>.
-                            </p>
-                            <div style="background: #f8f9fa; border-radius: 10px; padding: 15px; border-left: 4px solid #f39c12;">
-                                <p style="font-size: 0.9rem; color: #2c3e50; margin-bottom: 8px;">
-                                    <i class="fas fa-clock me-2 text-primary"></i>
-                                    <strong>¿Cuándo registrar?</strong>
-                                </p>
-                                <p style="font-size: 0.85rem; color: #7f8c8d; margin: 0;">
-                                    Al <strong>final del día</strong>, desde <strong>Colaboradores → Control de Asistencia</strong>, después de haber actualizado ausencias, ingresos y egresos.
-                                </p>
-                            </div>
-                        </div>`,
-                    icon: 'warning',
-                    showConfirmButton: true,
-                    confirmButtonText: 'Ir a Control de Asistencia',
-                    showCancelButton: true,
-                    cancelButtonText: 'Cerrar',
-                    width: '520px'
-                }).then(res => {
-                    if (res.isConfirmed) {
-                        abrirSubpaginaInline('gestion-empleados/pages/control-asistencia.html', 'Control de Asistencia', 'fas fa-clipboard-list');
-                    }
-                });
-            });
 
             $('#btn-sugerencias-header').on('click', () => {
                 if (!modoAdmin) return;
@@ -1704,8 +1714,14 @@
                     ? `<span class="badge bg-info text-dark" style="font-size:0.7rem;"><i class="fas fa-camera me-1"></i>${req.fotos.length} foto(s)</span>`
                     : '';
 
+                const autorChipHtml = (typeof renderBadgeAutorHtml === 'function' && req.autorNombre)
+                    ? renderBadgeAutorHtml(req.autorNombre, req.autorFoto || '', '', { size: 20 })
+                    : '';
+
                 let detailHtml = `<div><strong>Operación:</strong> <code>${escapeHtml(req.accion)}</code></div>`;
-                if (req.detalle) detailHtml += `<div><strong>Detalle:</strong> ${escapeHtml(req.detalle)}</div>`;
+                if (req.envioId) detailHtml += `<div><strong>ID de envío:</strong> <code>${escapeHtml(req.envioId)}</code></div>`;
+                if (req.autorNombre) detailHtml += `<div class="mt-1"><strong>Realizado por:</strong> ${autorChipHtml || escapeHtml(req.autorNombre)}</div>`;
+                if (req.detalle) detailHtml += `<div class="mt-1"><strong>Detalle:</strong> ${escapeHtml(req.detalle)}</div>`;
                 if (req.estado === 'error' && req.errorMsg) {
                     detailHtml += `<div class="text-danger mt-1"><strong>Error previo:</strong> ${escapeHtml(req.errorMsg)}</div>`;
                 }
@@ -1719,9 +1735,9 @@
                                 <span>#${idx + 1} ${escapeHtml(req.titulo)}</span>
                                 ${badgeFotos}
                             </div>
-                            <div class="meta">
-                                ${req.detalle ? `${escapeHtml(req.detalle)} &nbsp;·&nbsp; ` : ''}
-                                <i class="fas fa-clock"></i> ${fechaStr}
+                            <div class="meta d-flex align-items-center flex-wrap gap-2 mt-1">
+                                ${autorChipHtml}
+                                <span>${req.detalle ? `${escapeHtml(req.detalle)} &nbsp;·&nbsp; ` : ''}<i class="fas fa-clock"></i> ${fechaStr}</span>
                             </div>
                         </div>
                         <i class="fas fa-chevron-right pend-expand-icon"></i>
@@ -1852,26 +1868,33 @@
 
             const r = await Swal.fire({
                 title: '¿Descartar cambios?',
-                html: `Se eliminarán <strong>${ids.length}</strong> cambio(s) pendiente(s) sin enviarlos al servidor.`,
+                html: `Se descartarán y desharán localmente <strong>${ids.length}</strong> cambio(s) pendiente(s) sin enviarlos al servidor.`,
                 icon: 'warning', showCancelButton: true, confirmButtonColor: '#e74c3c',
-                confirmButtonText: 'Sí, descartar', cancelButtonText: 'Cancelar'
+                confirmButtonText: 'Sí, descartar y deshacer', cancelButtonText: 'Cancelar'
             });
             if (!r.isConfirmed) return;
 
-            for (const id of ids) await PB_DB.eliminarPendiente(id);
+            if (typeof PB_DB.descartarPendientes === 'function') {
+                await PB_DB.descartarPendientes(ids);
+            } else {
+                for (const id of ids) await PB_DB.eliminarPendiente(id);
+            }
+            await cargarVistaDesdeIndexedDB();
             await actualizarBadgePendientes();
+            notificarIframeActualizado();
             abrirModalSync();
+
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: 'info',
+                title: `Se deshicieron ${ids.length} cambio(s) pendiente(s)`,
+                showConfirmButton: false,
+                timer: 2000
+            });
         }
 
-        // ==================== ASISTENCIA, SUGERENCIAS, CARNETS Y PERMISOS EN ENCABEZADO (SOLO ADMIN) ====================
-        function verificarAsistenciaHoy() {
-            if (!modoAdmin) {
-                $('#btn-asistencia-header').css('display', 'none');
-                return;
-            }
-            const existe = datosLocales.asistencia.some(reg => reg.fecha === getHoyStr());
-            $('#btn-asistencia-header').css('display', existe ? 'none' : 'flex');
-        }
+        // ==================== SUGERENCIAS, CARNETS Y PERMISOS EN ENCABEZADO ====================
 
         function actualizarBadgeSugerencias() {
             if (!modoAdmin) {

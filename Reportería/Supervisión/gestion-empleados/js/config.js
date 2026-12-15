@@ -45,8 +45,109 @@ if (!Object.getOwnPropertyDescriptor(window, 'META_ASISTENCIA')) {
     });
 }
 
+// Todos los usuarios con acceso al módulo pueden operar; solo la gestión de perfiles es exclusiva de administradores.
 function isAdminMode() {
-    return sessionStorage.getItem('pb_sup_rrhh_modoAdmin') !== 'false';
+    return true;
+}
+
+function normalizarUrlFotoAutor(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('data:image/')) return raw;
+    if (/^https:\/\/drive\.google\.com\/thumbnail\?/i.test(raw)) return raw;
+    const m = raw.match(/\/file\/d\/([^/?#]+)/i) || raw.match(/[?&]id=([^&#]+)/i);
+    if (m && m[1]) {
+        return `https://drive.google.com/thumbnail?id=${encodeURIComponent(m[1])}&sz=w160`;
+    }
+    return raw;
+}
+
+function obtenerUsuarioActualSup() {
+    let ses = null;
+    try {
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function') {
+            ses = window.SUPERVISION_AUTH.getSession();
+        }
+    } catch (e) {}
+    if (!ses) {
+        try {
+            if (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH && typeof window.parent.SUPERVISION_AUTH.getSession === 'function') {
+                ses = window.parent.SUPERVISION_AUTH.getSession();
+            }
+        } catch (e) {}
+    }
+    if (!ses) {
+        try {
+            const raw = localStorage.getItem('pibrisa_sup_session_v2');
+            if (raw) ses = JSON.parse(raw);
+        } catch (e) {}
+    }
+    const nombre = String((ses && (ses.displayName || ses.supervisor || ses.nombre)) || 'Usuario').trim() || 'Usuario';
+    let foto = normalizarUrlFotoAutor((ses && (ses.photoUrl || ses.fotoUrl || ses.foto)) || '');
+    if (!foto) {
+        try {
+            const auth = window.SUPERVISION_AUTH || (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH);
+            if (auth && typeof auth.obtenerFotoSupervisor === 'function') {
+                foto = normalizarUrlFotoAutor(auth.obtenerFotoSupervisor(nombre));
+            }
+        } catch (e) {}
+    }
+    return {
+        nombre,
+        foto,
+        email: String((ses && ses.email) || '').trim(),
+        uid: String((ses && ses.uid) || '').trim(),
+        role: String((ses && ses.role) || '').trim()
+    };
+}
+
+function escaparHtmlAutor(texto) {
+    return String(texto || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function obtenerInicialesAutor(nombre) {
+    const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
+    if (!partes.length) return 'US';
+    if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+    return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+}
+
+function renderBadgeAutorHtml(autorNombre, autorFoto, fechaMod = '', opts = {}) {
+    const nombre = String(autorNombre || '').trim();
+    if (!nombre) return '';
+    const foto = normalizarUrlFotoAutor(autorFoto || '');
+    const iniciales = obtenerInicialesAutor(nombre);
+    const nombreSafe = escaparHtmlAutor(nombre);
+    const fotoSafe = escaparHtmlAutor(foto);
+    const size = Number(opts.size) || 22;
+    const prefijo = opts.prefijo ? `<span class="pb-autor-prefix">${escaparHtmlAutor(opts.prefijo)}</span>` : '';
+    const fechaTxt = fechaMod ? formatearFecha(fechaMod) : '';
+    const horaTxt = fechaMod ? formatearHoraDesdeFecha(fechaMod) : '';
+    const fechaHtml = (opts.mostrarFecha && fechaTxt)
+        ? `<span class="pb-autor-fecha">${escaparHtmlAutor(fechaTxt + (horaTxt ? ' ' + horaTxt : ''))}</span>`
+        : '';
+    const avatarHtml = foto
+        ? `<span class="pb-autor-avatar" style="width:${size}px;height:${size}px;">
+               <img src="${fotoSafe}" alt="${nombreSafe}" loading="lazy" decoding="async"
+                    onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';">
+               <span class="pb-autor-fallback" style="display:none;">${escaparHtmlAutor(iniciales)}</span>
+           </span>`
+        : `<span class="pb-autor-avatar" style="width:${size}px;height:${size}px;">
+               <span class="pb-autor-fallback">${escaparHtmlAutor(iniciales)}</span>
+           </span>`;
+    return `<span class="pb-autor-chip" title="${nombreSafe}${fechaTxt ? ' • ' + escaparHtmlAutor(fechaTxt + (horaTxt ? ' ' + horaTxt : '')) : ''}">${prefijo}${avatarHtml}<span class="pb-autor-nombre">${nombreSafe}</span>${fechaHtml}</span>`;
+}
+
+function generarEnvioId(prefijo = 'ENV') {
+    const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()
+        : (Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6)).toUpperCase();
+    return `${prefijo}-${Date.now().toString(36).toUpperCase()}-${rand}`;
 }
 
 const CRITERIOS_EVALUACION = {
@@ -383,33 +484,38 @@ function obtenerRangoFechasStr(fechaIniStr, fechaFinStr) {
 }
 
 function calcularDatosAsistenciaDia(activos, egresos, ausencias, fechaStr) {
-    const ingresosDespues = (activos || []).filter(c => c.fechaInicio && c.fechaInicio > fechaStr).length;
-    const egresosDespues = (egresos || []).filter(e => e.fechaEgreso && e.fechaEgreso > fechaStr).length;
-    const activosDia = (activos || []).length - ingresosDespues + egresosDespues;
+    const identidadesActivas = new Set();
+    const nombresActivos = new Set();
 
+    (activos || []).forEach(c => {
+        if (!c.fechaInicio || c.fechaInicio <= fechaStr) {
+            if (c.identidad) identidadesActivas.add(String(c.identidad).trim());
+            if (c.nombre) nombresActivos.add(String(c.nombre).trim().toLowerCase());
+        }
+    });
+    (egresos || []).forEach(e => {
+        if (e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
+            if (e.identidad) identidadesActivas.add(String(e.identidad).trim());
+            if (e.nombre) nombresActivos.add(String(e.nombre).trim().toLowerCase());
+        }
+    });
+
+    const activosDia = identidadesActivas.size;
     const egresosDia = (egresos || []).filter(e => e.fechaEgreso === fechaStr).length;
+
     const ingresosUnicos = new Set();
     (activos || []).forEach(c => { if (c.fechaInicio === fechaStr && c.identidad) ingresosUnicos.add(c.identidad); });
     (egresos || []).forEach(e => { if (e.fechaInicio === fechaStr && e.identidad) ingresosUnicos.add(e.identidad); });
     const ingresosDia = ingresosUnicos.size;
 
-    const identidadesActivas = new Set();
-    (activos || []).forEach(c => {
-        if (c.identidad && c.fechaInicio && c.fechaInicio <= fechaStr) {
-            identidadesActivas.add(c.identidad);
-        }
-    });
-    (egresos || []).forEach(e => {
-        if (e.identidad && e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
-            identidadesActivas.add(e.identidad);
-        }
-    });
-
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
         const fin = a.fechaFin || a.fecha;
-        if (fechaStr >= a.fecha && fechaStr <= fin && identidadesActivas.has(a.identidad)) {
-            ausentesUnicos.add(a.identidad);
+        if (!a.fecha || fechaStr < a.fecha || fechaStr > fin) return;
+        const idNorm = String(a.identidad || '').trim();
+        const nomNorm = String(a.nombre || '').trim().toLowerCase();
+        if ((idNorm && identidadesActivas.has(idNorm)) || (!idNorm && nomNorm && nombresActivos.has(nomNorm))) {
+            ausentesUnicos.add(idNorm || nomNorm);
         }
     });
 
@@ -420,14 +526,29 @@ function calcularDatosAsistenciaDia(activos, egresos, ausencias, fechaStr) {
         ausentes: ausentesDia,
         egresos: egresosDia,
         ingresos: ingresosDia,
-        presentes: activosDia - ausentesDia
+        presentes: Math.max(0, activosDia - ausentesDia)
     };
 }
 
 function calcularRectificacionDiaAsistencia(regActual, activos, egresos, ingresos, ausencias) {
     const fechaStr = regActual.fecha;
-    const activosGuardados = Number(regActual.activos || 0);
+    const identidadesActivas = new Set();
+    const nombresActivos = new Set();
 
+    (activos || []).forEach(c => {
+        if (!c.fechaInicio || c.fechaInicio <= fechaStr) {
+            if (c.identidad) identidadesActivas.add(String(c.identidad).trim());
+            if (c.nombre) nombresActivos.add(String(c.nombre).trim().toLowerCase());
+        }
+    });
+    (egresos || []).forEach(e => {
+        if (e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
+            if (e.identidad) identidadesActivas.add(String(e.identidad).trim());
+            if (e.nombre) nombresActivos.add(String(e.nombre).trim().toLowerCase());
+        }
+    });
+
+    const activosDia = identidadesActivas.size > 0 ? identidadesActivas.size : Number(regActual.activos || 0);
     const egresosDia = (egresos || []).filter(e => e.fechaEgreso === fechaStr).length;
 
     const ingresosUnicos = new Set();
@@ -437,30 +558,29 @@ function calcularRectificacionDiaAsistencia(regActual, activos, egresos, ingreso
     });
     const ingresosDia = ingresosUnicos.size;
 
-    const activosSet = new Set((activos || []).map(c => c.identidad).filter(Boolean));
-    const egresadosAntesSet = new Set();
-    (egresos || []).forEach(e => {
-        if (e.identidad && !activosSet.has(e.identidad) && e.fechaEgreso && e.fechaEgreso <= fechaStr) {
-            egresadosAntesSet.add(e.identidad);
-        }
-    });
-
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
         const fin = a.fechaFin || a.fecha;
-        if (a.identidad && fechaStr >= a.fecha && fechaStr <= fin && !egresadosAntesSet.has(a.identidad)) {
-            ausentesUnicos.add(a.identidad);
+        if (!a.fecha || fechaStr < a.fecha || fechaStr > fin) return;
+        const idNorm = String(a.identidad || '').trim();
+        const nomNorm = String(a.nombre || '').trim().toLowerCase();
+        // Si conocemos el padrón de activos del día, validamos contra él; si no hay activos cargados aún, contamos el registro.
+        const pertenece = identidadesActivas.size === 0
+            || (idNorm && identidadesActivas.has(idNorm))
+            || (!idNorm && nomNorm && nombresActivos.has(nomNorm));
+        if (pertenece) {
+            ausentesUnicos.add(idNorm || nomNorm);
         }
     });
 
     const ausentesDia = ausentesUnicos.size;
     return {
         fecha: fechaStr,
-        activos: activosGuardados,
+        activos: activosDia,
         ausentes: ausentesDia,
         egresos: egresosDia,
         ingresos: ingresosDia,
-        presentes: Math.max(0, activosGuardados - ausentesDia)
+        presentes: Math.max(0, activosDia - ausentesDia)
     };
 }
 
@@ -472,8 +592,9 @@ function rectificarAsistenciaEnCache(cache, fechasAfectadas) {
     cache.asistencia = cache.asistencia.map(reg => {
         if (!fechasSet.has(reg.fecha)) return reg;
         const nuevo = calcularRectificacionDiaAsistencia(reg, cache.activos, cache.egresos, cache.ingresos, cache.ausencias);
-        if (Number(reg.ausentes) !== nuevo.ausentes ||
-            Number(reg.presentes) !== nuevo.presentes ||
+        if (Number(reg.activos || 0) !== nuevo.activos ||
+            Number(reg.ausentes || 0) !== nuevo.ausentes ||
+            Number(reg.presentes || 0) !== nuevo.presentes ||
             Number(reg.egresos || 0) !== nuevo.egresos ||
             Number(reg.ingresos || 0) !== nuevo.ingresos) {
             rectificados++;

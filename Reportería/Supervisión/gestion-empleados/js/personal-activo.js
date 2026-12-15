@@ -104,6 +104,10 @@
                     ? `<div class="mb-1"><span class="badge-offline-pending"><i class="fas fa-clock me-1"></i>Pendiente Sync</span></div>`
                     : '';
 
+                const autorHtml = (typeof renderBadgeAutorHtml === 'function' && col.modificadoPor)
+                    ? `<div class="mb-2" style="display:flex;justify-content:center;">${renderBadgeAutorHtml(col.modificadoPor, col.modificadoPorFoto || '', '', { size: 18 })}</div>`
+                    : '';
+
                 const botonesAdmin = esAdmin
                     ? `<button class="btn btn-warning btn-sm btn-action btn-edit" data-identidad="${col.identidad}" title="Editar"><i class="fas fa-edit"></i></button>
                        <button class="btn btn-danger btn-sm btn-action btn-delete" data-identidad="${col.identidad}" title="Eliminar"><i class="fas fa-trash"></i></button>`
@@ -120,6 +124,7 @@
                             <h6>${col.nombre}</h6>
                             <p>${col.identidad}</p>
                             ${badgePend}
+                            ${autorHtml}
                             <div class="actions">
                                 <button class="btn btn-secondary btn-sm btn-action btn-historial" data-identidad="${col.identidad}" title="Ver Historial"><i class="fas fa-history"></i></button>
                                 <button class="btn ${botonContactoClase} btn-sm btn-action btn-contacto"
@@ -168,13 +173,13 @@
         }
 
         function mostrarFoto(colaborador) {
-            const esEgresado = colaboradoresEgresos.some(c => c.identidad === colaborador.identidad);
+            const esEgresado = false;
             const tieneFoto = colaborador.fotoUrl && colaborador.fotoUrl.trim() !== '';
             const isMobile = window.innerWidth < 576;
 
-            const estadoColor = esEgresado ? '#e74c3c' : '#2ecc71';
-            const estadoBg = esEgresado ? 'rgba(231, 76, 60, 0.1)' : 'rgba(46, 204, 113, 0.1)';
-            const estadoIcono = esEgresado ? 'fa-user-slash' : 'fa-user-check';
+            const estadoColor = '#2ecc71';
+            const estadoBg = 'rgba(46, 204, 113, 0.1)';
+            const estadoIcono = 'fa-user-check';
 
             let fotoHtml = '';
             if (tieneFoto) {
@@ -269,7 +274,7 @@
                 background: 'transparent',
                 backdrop: 'rgba(0, 0, 0, 0.8)',
                 customClass: {
-                    popup: 'animated fadeInDown',
+                    popup: 'animated fadeInDown pb-swal-photo-popup',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -1304,10 +1309,21 @@
                         fotos
                     });
 
+                    const autorAct = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                    const ahoraIso = new Date().toISOString();
+
                     await PB_DB.actualizarDatosPrincipales(cache => {
                         const actualizarLista = (lista) => (lista || []).map(item =>
                             item.identidad === colaborador.identidad && item.nombre === colaborador.nombre
-                                ? { ...item, ...datosNuevos, fotoUrl: nuevaFotoUrl, _pendienteSync: true }
+                                ? {
+                                    ...item,
+                                    ...datosNuevos,
+                                    fotoUrl: nuevaFotoUrl,
+                                    modificadoPor: autorAct.nombre,
+                                    modificadoPorFoto: autorAct.foto,
+                                    modificadoEn: ahoraIso,
+                                    _pendienteSync: true
+                                }
                                 : item
                         );
                         cache.activos = actualizarLista(cache.activos);
@@ -1383,14 +1399,23 @@
                             }
                         });
 
+                        const autorEg = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                        const ahoraIso = new Date().toISOString();
+
                         await PB_DB.actualizarDatosPrincipales(cache => {
                             cache.activos = (cache.activos || []).filter(c => !(c.identidad === colaborador.identidad && c.nombre === colaborador.nombre));
                             cache.egresos = [...(cache.egresos || []), {
                                 ...colLimpio,
                                 fechaEgreso,
                                 razon,
+                                modificadoPor: autorEg.nombre,
+                                modificadoPorFoto: autorEg.foto,
+                                modificadoEn: ahoraIso,
                                 _pendienteSync: true
                             }];
+                            if (typeof rectificarAsistenciaEnCache === 'function') {
+                                rectificarAsistenciaEnCache(cache, [fechaEgreso]);
+                            }
                             return cache;
                         });
 

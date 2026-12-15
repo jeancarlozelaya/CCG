@@ -98,6 +98,7 @@
                                 <th>Nombre</th>
                                 <th>Identidad</th>
                                 <th>Motivo</th>
+                                <th>Registrado por</th>
                                 <th class="col-acciones-disciplina">Acciones</th>
                             </tr>
                         </thead>
@@ -401,7 +402,7 @@
             const total = disciplinaFiltrada.length;
 
             if (total === 0) {
-                tablaDisciplina.append(`<tr><td colspan="${esAdmin ? 5 : 4}" class="text-center">No hay registros de disciplina para el filtro seleccionado.</td></tr>`);
+                tablaDisciplina.append(`<tr><td colspan="${esAdmin ? 6 : 5}" class="text-center">No hay registros de disciplina para el filtro seleccionado.</td></tr>`);
                 $('#info-paginacion-disciplina').text('0 registros');
                 $('#paginacion-disciplina').empty();
                 return;
@@ -417,6 +418,10 @@
 
             items.forEach((registro) => {
                 const motivoTexto = registro.motivo || registro.descripcionFaltas || '';
+                const pendBadge = (esAdmin && registro._pendienteSync) ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
+                const autorHtml = (typeof renderBadgeAutorHtml === 'function')
+                    ? renderBadgeAutorHtml(registro.modificadoPor, registro.modificadoPorFoto, registro.modificadoEn, { size: 22 })
+                    : '';
                 const tdAcciones = esAdmin
                     ? `<td style="white-space: nowrap;">
                             <button class="btn btn-danger btn-sm btn-action btn-delete-disciplina"
@@ -431,9 +436,10 @@
                 tablaDisciplina.append(`
                     <tr>
                         <td>${formatearFecha(registro.fechaFalta)}</td>
-                        <td>${escaparHtmlTexto(registro.nombre)}</td>
+                        <td>${escaparHtmlTexto(registro.nombre)}${pendBadge}</td>
                         <td>${escaparHtmlTexto(registro.identidad)}</td>
                         <td>${escaparHtmlTexto(motivoTexto)}</td>
+                        <td>${autorHtml || '<span class="text-muted small">—</span>'}</td>
                         ${tdAcciones}
                     </tr>`);
             });

@@ -19,10 +19,6 @@
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
-        <div id="alerta-solo-admin" class="alert alert-warning" style="display: none;">
-            <i class="fas fa-lock me-2"></i>El registro de colaboradores requiere activar el <strong>Modo Administrador</strong>.
-        </div>
-
         <div id="bloque-registrar-colaborador">
             <div class="alert alert-info d-flex align-items-center justify-content-between py-2 mb-3">
                 <span class="small mb-0">
@@ -379,6 +375,8 @@
                 const fotosParaSubir = [];
                 const nuevosParaCache = [];
 
+                const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                const ahoraIso = new Date().toISOString();
                 for (const col of colaboradoresParaRegistrar) {
                     const { fotoFile, ...datosLimpios } = col;
                     sinFoto.push(datosLimpios);
@@ -397,6 +395,9 @@
                     nuevosParaCache.push({
                         ...datosLimpios,
                         fotoUrl: dataUrl,
+                        modificadoPor: autor.nombre || '',
+                        modificadoPorFoto: autor.foto || '',
+                        modificadoEn: ahoraIso,
                         _pendienteSync: true
                     });
                 }
@@ -413,6 +414,12 @@
                 await PB_DB.actualizarDatosPrincipales(datos => {
                     datos.activos = [...(datos.activos || []), ...nuevosParaCache];
                     datos.ingresos = [...(datos.ingresos || []), ...nuevosParaCache];
+                    const fechasInicio = nuevosParaCache.map(c => c.fechaInicio).filter(Boolean).sort();
+                    if (fechasInicio.length > 0 && typeof rectificarAsistenciaEnCache === 'function') {
+                        const minFecha = fechasInicio[0];
+                        const fechasExistentes = (datos.asistencia || []).map(a => a.fecha).filter(f => f && f >= minFecha);
+                        if (fechasExistentes.length > 0) rectificarAsistenciaEnCache(datos, fechasExistentes);
+                    }
                     return datos;
                 });
 

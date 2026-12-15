@@ -395,6 +395,14 @@
 
             let enviadoDirecto = false;
             let perfilDestino = perfil;
+            const autorImp = (typeof obtenerUsuarioActualSup === 'function')
+                ? obtenerUsuarioActualSup()
+                : { nombre: 'Usuario', foto: '' };
+            const envioIdImp = (typeof generarEnvioId === 'function')
+                ? generarEnvioId('EXC')
+                : ('EXC-' + Date.now());
+            const ahoraIso = new Date().toISOString();
+
             if (urlScript && navigator.onLine) {
                 try {
                     if (!perfilDestino.spreadsheetId && window.PB_SYNC && typeof window.PB_SYNC.asegurarLibroPerfil === 'function') {
@@ -403,6 +411,9 @@
                     if (perfilDestino && perfilDestino.spreadsheetId) {
                         await PB_SYNC._enviarPostDirecto(urlScript, {
                             accion: 'registrar_colaboradores_masivo',
+                            envioId: envioIdImp,
+                            autorNombre: autorImp.nombre,
+                            autorFoto: autorImp.foto,
                             perfilId: perfilDestino.id,
                             spreadsheetId: perfilDestino.spreadsheetId,
                             modoImportacion: 'excel',
@@ -417,6 +428,7 @@
 
             if (!enviadoDirecto) {
                 await PB_DB.agregarPendiente({
+                    envioId: envioIdImp,
                     titulo: `Importar Excel (${validos.length} Colaboradores)`,
                     detalle: `Perfil: ${etiquetaPerfil}`,
                     destino: 'principal',
@@ -427,6 +439,9 @@
 
             const nuevosCache = validos.map(c => ({
                 ...c,
+                modificadoPor: autorImp.nombre,
+                modificadoPorFoto: autorImp.foto,
+                modificadoEn: ahoraIso,
                 _pendienteSync: !enviadoDirecto
             }));
 
@@ -435,6 +450,15 @@
                 cache.ingresos = [...(cache.ingresos || []), ...nuevosCache];
                 return cache;
             });
+
+            if (enviadoDirecto) {
+                const baseReg = await PB_DB.obtenerCache('principal_servidor');
+                if (baseReg && baseReg.datos) {
+                    baseReg.datos.activos = [...(baseReg.datos.activos || []), ...nuevosCache.map(({ _pendienteSync, ...r }) => r)];
+                    baseReg.datos.ingresos = [...(baseReg.datos.ingresos || []), ...nuevosCache.map(({ _pendienteSync, ...r }) => r)];
+                    await PB_DB.guardarCache('principal_servidor', baseReg.datos);
+                }
+            }
 
             if (typeof onImportedCallback === 'function') {
                 await onImportedCallback();

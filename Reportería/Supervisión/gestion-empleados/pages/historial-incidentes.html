@@ -203,6 +203,7 @@
                                 <th>Parte Afectada</th>
                                 <th>Causa</th>
                                 <th>Medidas</th>
+                                <th>Registrado por</th>
                                 <th class="col-acciones-incidentes">Acciones</th>
                             </tr>
                         </thead>
@@ -507,7 +508,7 @@
             const total = incidentesFiltrados.length;
 
             if (total === 0) {
-                tabla.append(`<tr><td colspan="${esAdmin ? 9 : 8}" class="text-center">No hay incidentes para el filtro seleccionado.</td></tr>`);
+                tabla.append(`<tr><td colspan="${esAdmin ? 10 : 9}" class="text-center">No hay incidentes para el filtro seleccionado.</td></tr>`);
                 $('#info-paginacion-incidentes').text('0 registros');
                 $('#paginacion-incidentes').empty();
                 return;
@@ -526,6 +527,9 @@
                     ? '<ul>' + i.parteAfectada.split('; ').map(p => `<li>${p}</li>`).join('') + '</ul>'
                     : '';
                 const pendBadge = (esAdmin && i._pendienteSync) ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
+                const autorHtml = (typeof renderBadgeAutorHtml === 'function')
+                    ? renderBadgeAutorHtml(i.modificadoPor, i.modificadoPorFoto, i.modificadoEn, { size: 22 })
+                    : '';
                 const tdAcciones = esAdmin
                     ? `<td style="white-space: nowrap;">
                             <button class="btn btn-warning btn-sm btn-action btn-edit-incidente" data-identidad="${i.identidad}" data-fecha="${i.fechaIncidente}" title="Editar Incidente"><i class="fas fa-edit"></i></button>
@@ -543,6 +547,7 @@
                         <td>${partesHtml}</td>
                         <td>${i.causa}</td>
                         <td>${i.medidas || ''}</td>
+                        <td>${autorHtml || '<span class="text-muted small">—</span>'}</td>
                         ${tdAcciones}
                     </tr>`);
             });
@@ -823,10 +828,18 @@
                     }
                 });
 
+                const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                const ahoraIso = new Date().toISOString();
                 await PB_DB.actualizarDatosPrincipales(cache => {
                     cache.incidentes = (cache.incidentes || []).map(i =>
                         (i.identidad === incidenteOriginal.identidad && i.fechaIncidente === incidenteOriginal.fechaIncidente)
-                            ? { ...datosNuevos, _pendienteSync: true }
+                            ? {
+                                ...datosNuevos,
+                                modificadoPor: autor.nombre || '',
+                                modificadoPorFoto: autor.foto || '',
+                                modificadoEn: ahoraIso,
+                                _pendienteSync: true
+                            }
                             : i
                     );
                     return cache;

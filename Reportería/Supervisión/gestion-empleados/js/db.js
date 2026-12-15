@@ -116,12 +116,30 @@ const PB_DB = {
                 disciplina: [],
                 evaluaciones: [],
                 incidentes: [],
-                horasExtras: [],
                 asistencia: [],
                 updatedAt: null
             };
         }
         return { ...reg.datos, updatedAt: reg.updatedAt };
+    },
+
+    async guardarServidorBase(datos) {
+        const copiaBase = JSON.parse(JSON.stringify(datos || {
+            activos: [], ingresos: [], egresos: [], ausencias: [],
+            disciplina: [], evaluaciones: [], incidentes: [], asistencia: []
+        }));
+        await this.guardarCache('principal_servidor', copiaBase);
+        await this.guardarCache('principal', JSON.parse(JSON.stringify(copiaBase)));
+    },
+
+    async asegurarBaseServidor() {
+        const base = await this.obtenerCache('principal_servidor');
+        if (base && base.datos) return base.datos;
+        const actual = await this.obtenerDatosPrincipales();
+        const { updatedAt, ...datosLimpios } = actual;
+        const copia = JSON.parse(JSON.stringify(datosLimpios));
+        await this.guardarCache('principal_servidor', copia);
+        return copia;
     },
 
     async actualizarDatosPrincipales(mutatorFn) {
@@ -134,8 +152,27 @@ const PB_DB = {
     },
 
     async agregarPendiente(operacion) {
+        const pendientesPrevios = await this.contarPendientes();
+        if (pendientesPrevios === 0) {
+            const actual = await this.obtenerDatosPrincipales();
+            const { updatedAt, ...datosLimpios } = actual;
+            await this.guardarCache('principal_servidor', JSON.parse(JSON.stringify(datosLimpios)));
+        } else {
+            await this.asegurarBaseServidor();
+        }
+
+        const autor = (typeof obtenerUsuarioActualSup === 'function')
+            ? obtenerUsuarioActualSup()
+            : { nombre: 'Usuario', foto: '', email: '', uid: '' };
+
+        const envioId = operacion.envioId
+            || (typeof generarEnvioId === 'function'
+                ? generarEnvioId('ENV')
+                : ('ENV-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 10).toUpperCase()));
+
         const db = await this.abrirDB();
         const item = {
+            envioId,
             timestamp: new Date().toISOString(),
             titulo: operacion.titulo || operacion.accion,
             detalle: operacion.detalle || '',
@@ -143,6 +180,9 @@ const PB_DB = {
             accion: operacion.accion,
             payload: operacion.payload || {},
             fotos: operacion.fotos || [], // [{ colaborador, archivoBase64, esEdicion }]
+            autorNombre: operacion.autorNombre || autor.nombre || 'Usuario',
+            autorFoto: operacion.autorFoto !== undefined ? operacion.autorFoto : (autor.foto || ''),
+            autorEmail: operacion.autorEmail || autor.email || '',
             estado: 'pendiente',
             errorMsg: ''
         };
@@ -202,6 +242,298 @@ const PB_DB = {
             req.onerror = () => reject(req.error);
         });
         this.notificarCambio('pendiente_eliminado', { id });
+    },
+
+    _parsearJsonSeguro(valor, fallback = null) {
+        if (valor === null || valor === undefined) return fallback;
+        if (typeof valor === 'object') return valor;
+        try {
+            return JSON.parse(valor);
+        } catch (e) {
+            return fallback;
+        }
+    },
+
+    aplicarOperacionEnCache(cache, item) {
+        if (!cache || !item || item.destino !== 'principal') return cache;
+        const p = item.payload || {};
+        const autorMeta = {
+            modificadoPor: item.autorNombre || '',
+            modificadoPorFoto: item.autorFoto || '',
+            modificadoEn: item.timestamp || new Date().toISOString(),
+            _pendienteSync: true
+        };
+
+        const mapaFotos = new Map();
+        (item.fotos || []).forEach(f => {
+            const colFoto = this._parsearJsonSeguro(f.colaborador, {});
+            if (colFoto && colFoto.identidad && f.archivoBase64) {
+                mapaFotos.set(String(colFoto.identidad).trim(), `data:image/jpeg;base64,${f.archivoBase64}`);
+            }
+        });
+
+        cache.activos = Array.isArray(cache.activos) ? cache.activos : [];
+        cache.ingresos = Array.isArray(cache.ingresos) ? cache.ingresos : [];
+        cache.egresos = Array.isArray(cache.egresos) ? cache.egresos : [];
+        cache.ausencias = Array.isArray(cache.ausencias) ? cache.ausencias : [];
+        cache.disciplina = Array.isArray(cache.disciplina) ? cache.disciplina : [];
+        cache.evaluaciones = Array.isArray(cache.evaluaciones) ? cache.evaluaciones : [];
+        cache.incidentes = Array.isArray(cache.incidentes) ? cache.incidentes : [];
+        cache.asistencia = Array.isArray(cache.asistencia) ? cache.asistencia : [];
+
+        const rectificar = (fechas) => {
+            if (typeof rectificarAsistenciaEnCache === 'function' && fechas && fechas.length > 0) {
+                rectificarAsistenciaEnCache(cache, fechas);
+            }
+        };
+
+        const rectificarDesde = (fechaMin) => {
+            if (!fechaMin || typeof rectificarAsistenciaEnCache !== 'function') return;
+            const fechasExistentes = (cache.asistencia || []).map(a => a.fecha).filter(f => f && f >= fechaMin);
+            if (fechasExistentes.length > 0) rectificarAsistenciaEnCache(cache, fechasExistentes);
+        };
+
+        switch (item.accion) {
+            case 'registrar_colaboradores_masivo': {
+                const lista = this._parsearJsonSeguro(p.datos, []) || [];
+                const fechas = [];
+                lista.forEach(col => {
+                    const id = String(col.identidad || '').trim();
+                    const reg = {
+                        ...col,
+                        fotoUrl: mapaFotos.get(id) || col.fotoUrl || '',
+                        ...autorMeta
+                    };
+                    cache.activos.push(reg);
+                    cache.ingresos.push({ ...reg });
+                    if (col.fechaInicio) fechas.push(col.fechaInicio);
+                });
+                fechas.sort();
+                if (fechas.length > 0) rectificarDesde(fechas[0]);
+                break;
+            }
+            case 'editar_colaborador': {
+                const orig = this._parsearJsonSeguro(p.colaboradorOriginal, {}) || {};
+                const nuevos = this._parsearJsonSeguro(p.datosNuevos, {}) || {};
+                const fotoNueva = mapaFotos.get(String(nuevos.identidad || orig.identidad || '').trim());
+                const actualizar = (arr) => arr.map(c =>
+                    (c.identidad === orig.identidad && c.nombre === orig.nombre)
+                        ? { ...c, ...nuevos, fotoUrl: fotoNueva || c.fotoUrl || '', ...autorMeta }
+                        : c
+                );
+                cache.activos = actualizar(cache.activos);
+                cache.ingresos = actualizar(cache.ingresos);
+                if (nuevos.fechaInicio && orig.fechaInicio && nuevos.fechaInicio !== orig.fechaInicio) {
+                    rectificarDesde(nuevos.fechaInicio < orig.fechaInicio ? nuevos.fechaInicio : orig.fechaInicio);
+                }
+                break;
+            }
+            case 'eliminar_colaborador': {
+                const col = this._parsearJsonSeguro(p.colaborador, {}) || {};
+                cache.activos = cache.activos.filter(c => !(c.identidad === col.identidad && c.nombre === col.nombre));
+                cache.egresos.push({
+                    ...col,
+                    fechaEgreso: p.fechaEgreso || '',
+                    razon: p.razon || '',
+                    ...autorMeta
+                });
+                if (p.fechaEgreso) rectificarDesde(p.fechaEgreso);
+                break;
+            }
+            case 'reingresar_colaborador': {
+                const col = this._parsearJsonSeguro(p.colaborador, {}) || {};
+                const fotoNueva = mapaFotos.get(String(col.identidad || '').trim());
+                const fechaInicioNueva = p.fechaReingreso || col.fechaInicio || '';
+                const nuevoActivo = {
+                    ...col,
+                    fechaInicio: fechaInicioNueva,
+                    duracionContrato: p.duracionContrato || col.duracionContrato || '6 meses',
+                    fotoUrl: fotoNueva || col.fotoUrl || '',
+                    ...autorMeta
+                };
+                delete nuevoActivo.fechaEgreso;
+                delete nuevoActivo.razon;
+                cache.activos.push(nuevoActivo);
+                cache.ingresos.push({ ...nuevoActivo });
+                if (fechaInicioNueva) rectificarDesde(fechaInicioNueva);
+                break;
+            }
+            case 'registrar_ausencias_masivo': {
+                const lista = this._parsearJsonSeguro(p.datos, []) || [];
+                const fechas = [];
+                lista.forEach(a => {
+                    const nombreEntrada = a.colaborador || a.nombre || '';
+                    const col = cache.activos.find(c =>
+                        (a.identidad && c.identidad === a.identidad)
+                        || (nombreEntrada && c.nombre && c.nombre.toLowerCase() === nombreEntrada.toLowerCase())
+                    );
+                    const reg = {
+                        fecha: a.fecha,
+                        fechaFin: a.fechaFin || a.fecha,
+                        identidad: a.identidad || (col ? col.identidad : ''),
+                        nombre: nombreEntrada || (col ? col.nombre : ''),
+                        fechaNacimiento: a.fechaNacimiento || (col ? col.fechaNacimiento || '' : ''),
+                        sexo: a.sexo || (col ? col.sexo || '' : ''),
+                        motivo: a.motivo || a.tipo || '',
+                        diasIncapacidad: Number(a.diasIncapacidad) || 1,
+                        observaciones: a.observaciones || a.razon || '',
+                        ...autorMeta
+                    };
+                    cache.ausencias.push(reg);
+                    if (typeof obtenerRangoFechasStr === 'function') {
+                        fechas.push(...obtenerRangoFechasStr(reg.fecha, reg.fechaFin));
+                    }
+                });
+                rectificar(fechas);
+                break;
+            }
+            case 'editar_ausencia': {
+                const orig = this._parsearJsonSeguro(p.ausenciaOriginal, {}) || {};
+                const nuevos = this._parsearJsonSeguro(p.datosNuevos, {}) || {};
+                const origEnCache = cache.ausencias.find(a => a.identidad === orig.identidad && a.fecha === orig.fecha);
+                cache.ausencias = cache.ausencias.map(a =>
+                    (a.identidad === orig.identidad && a.fecha === orig.fecha)
+                        ? { ...a, ...nuevos, ...autorMeta }
+                        : a
+                );
+                if (typeof obtenerRangoFechasStr === 'function') {
+                    rectificar([
+                        ...obtenerRangoFechasStr(orig.fecha, (origEnCache && origEnCache.fechaFin) || orig.fechaFin || orig.fecha),
+                        ...obtenerRangoFechasStr(nuevos.fecha, nuevos.fechaFin || nuevos.fecha)
+                    ]);
+                }
+                break;
+            }
+            case 'eliminar_ausencia': {
+                const target = cache.ausencias.find(a =>
+                    a.identidad === p.identidad && a.fecha === p.fecha
+                );
+                cache.ausencias = cache.ausencias.filter(a =>
+                    !(a.identidad === p.identidad && a.fecha === p.fecha)
+                );
+                if (target && typeof obtenerRangoFechasStr === 'function') {
+                    rectificar(obtenerRangoFechasStr(target.fecha, target.fechaFin || target.fecha));
+                }
+                break;
+            }
+            case 'registrar_disciplina_masivo': {
+                const lista = this._parsearJsonSeguro(p.datos, []) || [];
+                lista.forEach(d => {
+                    cache.disciplina.push({
+                        identidad: d.identidad,
+                        nombre: d.nombre,
+                        fechaFalta: d.fechaFalta,
+                        fechaLlamadoAtencion: d.fechaLlamado || d.fechaLlamadoAtencion,
+                        motivo: d.motivo || '',
+                        descripcionFaltas: d.motivo || d.descripcionFaltas || '',
+                        observaciones: d.observaciones || '',
+                        fotoUrl: '',
+                        ...autorMeta
+                    });
+                });
+                break;
+            }
+            case 'eliminar_disciplina': {
+                const fTarget = p.fechaFalta || p.fecha;
+                cache.disciplina = cache.disciplina.filter(d =>
+                    !(d.identidad === p.identidad && d.fechaFalta === fTarget)
+                );
+                break;
+            }
+            case 'eliminar_evaluacion': {
+                const fTarget = p.fechaEvaluacion || p.fecha;
+                cache.evaluaciones = cache.evaluaciones.filter(e =>
+                    !(e.identidad === p.identidad && e.fechaEvaluacion === fTarget)
+                );
+                break;
+            }
+            case 'registrar_incidentes_masivo': {
+                const lista = this._parsearJsonSeguro(p.datos, []) || [];
+                lista.forEach(i => {
+                    cache.incidentes.push({ ...i, ...autorMeta });
+                });
+                break;
+            }
+            case 'editar_incidente': {
+                const orig = this._parsearJsonSeguro(p.incidenteOriginal, {}) || {};
+                const nuevos = this._parsearJsonSeguro(p.datosNuevos, {}) || {};
+                const fOrig = orig.fechaIncidente || orig.fecha;
+                cache.incidentes = cache.incidentes.map(i =>
+                    (i.identidad === orig.identidad && i.fechaIncidente === fOrig)
+                        ? { ...i, ...nuevos, ...autorMeta }
+                        : i
+                );
+                break;
+            }
+            case 'eliminar_incidente': {
+                const fTarget = p.fechaIncidente || p.fecha;
+                cache.incidentes = cache.incidentes.filter(i =>
+                    !(i.identidad === p.identidad && i.fechaIncidente === fTarget)
+                );
+                break;
+            }
+            case 'registrar_asistencia': {
+                const reg = {
+                    fecha: p.fecha,
+                    activos: Number(p.activos || 0),
+                    ausentes: Number(p.ausentes || 0),
+                    egresos: Number(p.egresos || 0),
+                    ingresos: Number(p.ingresos || 0),
+                    presentes: Number(p.presentes || 0),
+                    ...autorMeta
+                };
+                const idx = cache.asistencia.findIndex(r => r.fecha === reg.fecha);
+                if (idx >= 0) cache.asistencia[idx] = reg;
+                else cache.asistencia.push(reg);
+                break;
+            }
+            case 'registrar_asistencia_masivo': {
+                const lista = this._parsearJsonSeguro(p.datos, []) || [];
+                lista.forEach(r => {
+                    const idx = cache.asistencia.findIndex(x => x.fecha === r.fecha);
+                    const reg = { ...r, ...autorMeta };
+                    if (idx >= 0) cache.asistencia[idx] = reg;
+                    else cache.asistencia.push(reg);
+                });
+                break;
+            }
+            case 'eliminar_asistencia': {
+                cache.asistencia = cache.asistencia.filter(r => r.fecha !== p.fecha);
+                break;
+            }
+            default:
+                break;
+        }
+        return cache;
+    },
+
+    async descartarPendientes(ids = []) {
+        const listaIds = Array.isArray(ids) ? ids.map(Number).filter(n => !isNaN(n)) : [];
+        if (listaIds.length === 0) return false;
+
+        const db = await this.abrirDB();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction([STORE_PENDIENTES], 'readwrite');
+            const store = tx.objectStore(STORE_PENDIENTES);
+            listaIds.forEach(id => store.delete(id));
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+
+        const baseReg = await this.obtenerCache('principal_servidor');
+        if (baseReg && baseReg.datos) {
+            const restantes = await this.obtenerPendientes();
+            const reconstruido = JSON.parse(JSON.stringify(baseReg.datos));
+            restantes.forEach(item => {
+                if (item.destino === 'principal') {
+                    this.aplicarOperacionEnCache(reconstruido, item);
+                }
+            });
+            await this.guardarCache('principal', reconstruido);
+        }
+
+        this.notificarCambio('cambios_descartados', { ids: listaIds });
+        return true;
     },
 
     async contarPendientes() {

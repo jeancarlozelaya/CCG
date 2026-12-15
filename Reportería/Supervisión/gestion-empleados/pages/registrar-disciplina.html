@@ -19,10 +19,6 @@
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
-        <div id="alerta-solo-admin" class="alert alert-warning" style="display: none;">
-            <i class="fas fa-lock me-2"></i>El registro de disciplina requiere activar el <strong>Modo Administrador</strong>.
-        </div>
-
         <div id="bloque-registrar-disciplina">
             <div class="alert alert-info py-2 mb-3 small">
                 <i class="fas fa-database me-2"></i>Los registros disciplinarios se guardan localmente y quedan pendientes de sincronizar con el servidor.
@@ -231,6 +227,8 @@
                 payload: { datos: JSON.stringify(lista) }
             });
 
+            const autor = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+            const ahoraIso = new Date().toISOString();
             await PB_DB.actualizarDatosPrincipales(cache => {
                 const nuevos = lista.map(d => ({
                     identidad: d.identidad,
@@ -241,6 +239,9 @@
                     descripcionFaltas: d.motivo,
                     observaciones: '',
                     fotoUrl: '',
+                    modificadoPor: autor.nombre || '',
+                    modificadoPorFoto: autor.foto || '',
+                    modificadoEn: ahoraIso,
                     _pendienteSync: true
                 }));
                 cache.disciplina = [...(cache.disciplina || []), ...nuevos];

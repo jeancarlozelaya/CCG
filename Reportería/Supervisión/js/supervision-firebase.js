@@ -3567,7 +3567,7 @@ window.SUPERVISION_FB = (function () {
                             };
                         }
                     } catch (eTok) {}
-                    console.warn('Diagnóstico escritura sup_reportes:', {
+                    const diagInfo = {
                         reporteId,
                         esAdmin,
                         uidMatch: reporteDocData.supervisorUid === user.uid,
@@ -3577,11 +3577,11 @@ window.SUPERVISION_FB = (function () {
                         accesoEstado: diagAcceso ? diagAcceso.estado : (esAdmin ? 'ADMIN' : 'NO_EXISTE'),
                         perfilEstado: diagPerfil ? diagPerfil.estado : (esAdmin ? 'ADMIN' : 'NO_EXISTE'),
                         keysCount: Object.keys(reporteDocData).length,
-                        keys: Object.keys(reporteDocData),
                         fecha: reporteDocData.fecha,
                         fechaIso: reporteDocData.fechaIso,
                         tokenClaims
-                    });
+                    };
+                    console.warn('Diagnóstico escritura sup_reportes:', JSON.stringify(diagInfo));
                     handleFirestoreError(errRep, OperationType.CREATE, path);
                 }
             }

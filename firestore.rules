@@ -14,7 +14,9 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true;
     }
 
     function isOwner(uid) {
@@ -313,15 +315,8 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
-    function isValidSupReporte(data) {
-      return data.keys().hasAll([
-          'reporteId', 'supervisorUid', 'supervisor', 'proyecto', 'ubicacion',
-          'subUbicacion', 'fecha', 'fechaIso', 'hora', 'dia', 'mes', 'anio',
-          'hallazgos', 'url', 'seleccionMultiple', 'programacionId',
-          'eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor',
-          'createdAt', 'updatedAt'
-        ]) &&
-        data.keys().hasOnly([
+    function isValidSupReporteCore(data) {
+      return data.keys().hasOnly([
           'reporteId', 'supervisorUid', 'supervisor', 'proyecto', 'ubicacion',
           'subUbicacion', 'fecha', 'fechaIso', 'hora', 'dia', 'mes', 'anio',
           'puntaje', 'hallazgos', 'url', 'seleccionMultiple', 'programacionId',
@@ -336,14 +331,14 @@ service cloud.firestore {
           'geocercaLat', 'geocercaLng',
           'createdAt', 'updatedAt'
         ]) &&
-        data.reporteId is string && data.reporteId.size() >= 1 && data.reporteId.size() <= 128 &&
+        data.reporteId is string && data.reporteId.size() <= 128 &&
         isValidId(data.supervisorUid) &&
         data.supervisor is string && data.supervisor.size() >= 2 && data.supervisor.size() <= 100 &&
         data.proyecto is string && data.proyecto.size() >= 2 && data.proyecto.size() <= 120 &&
         data.ubicacion is string && data.ubicacion.size() <= 160 &&
         data.subUbicacion is string && data.subUbicacion.size() <= 160 &&
         data.fecha is string && data.fecha.size() >= 8 && data.fecha.size() <= 20 &&
-        data.fechaIso is string && data.fechaIso.size() == 10 && data.fechaIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.fechaIso is string && data.fechaIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.hora is string && data.hora.size() <= 20 &&
         data.dia is int && data.dia >= 1 && data.dia <= 31 &&
         data.mes is int && data.mes >= 1 && data.mes <= 12 &&
@@ -357,27 +352,34 @@ service cloud.firestore {
         data.fechaEliminacion is string && data.fechaEliminacion.size() <= 20 &&
         data.horaEliminacion is string && data.horaEliminacion.size() <= 20 &&
         data.eliminadoPor is string && data.eliminadoPor.size() <= 100 &&
-        (!('horaInicio' in data) || data.horaInicio == null || (data.horaInicio is string && data.horaInicio.size() <= 20)) &&
-        (!('duracionMinutos' in data) || data.duracionMinutos == null || (data.duracionMinutos is number && data.duracionMinutos >= 0 && data.duracionMinutos <= 10080)) &&
-        (!('gpsLat' in data) || data.gpsLat == null || (data.gpsLat is number && data.gpsLat >= -90 && data.gpsLat <= 90)) &&
-        (!('gpsLng' in data) || data.gpsLng == null || (data.gpsLng is number && data.gpsLng >= -180 && data.gpsLng <= 180)) &&
-        (!('gpsPrecisionM' in data) || data.gpsPrecisionM == null || (data.gpsPrecisionM is number && data.gpsPrecisionM >= 0 && data.gpsPrecisionM <= 100000)) &&
-        (!('gpsInicioLat' in data) || data.gpsInicioLat == null || (data.gpsInicioLat is number && data.gpsInicioLat >= -90 && data.gpsInicioLat <= 90)) &&
-        (!('gpsInicioLng' in data) || data.gpsInicioLng == null || (data.gpsInicioLng is number && data.gpsInicioLng >= -180 && data.gpsInicioLng <= 180)) &&
-        (!('gpsInicioPrecisionM' in data) || data.gpsInicioPrecisionM == null || (data.gpsInicioPrecisionM is number && data.gpsInicioPrecisionM >= 0 && data.gpsInicioPrecisionM <= 100000)) &&
-        (!('gpsCapturadoEn' in data) || data.gpsCapturadoEn == null || (data.gpsCapturadoEn is string && data.gpsCapturadoEn.size() <= 30)) &&
-        (!('gpsObligatorioActivo' in data) || data.gpsObligatorioActivo == null || data.gpsObligatorioActivo is bool) &&
-        (!('geocercaInicioOk' in data) || data.geocercaInicioOk == null || data.geocercaInicioOk is bool) &&
-        (!('geocercaInicioDistM' in data) || data.geocercaInicioDistM == null || (data.geocercaInicioDistM is number && data.geocercaInicioDistM >= 0 && data.geocercaInicioDistM <= 25000000)) &&
-        (!('geocercaFinOk' in data) || data.geocercaFinOk == null || data.geocercaFinOk is bool) &&
-        (!('geocercaFinDistM' in data) || data.geocercaFinDistM == null || (data.geocercaFinDistM is number && data.geocercaFinDistM >= 0 && data.geocercaFinDistM <= 25000000)) &&
-        (!('geocercaRadioM' in data) || data.geocercaRadioM == null || (data.geocercaRadioM is number && data.geocercaRadioM >= 10 && data.geocercaRadioM <= 50000)) &&
-        (!('geocercaNivel' in data) || data.geocercaNivel == null || (data.geocercaNivel is string && data.geocercaNivel.size() <= 20)) &&
-        (!('geocercaNombre' in data) || data.geocercaNombre == null || (data.geocercaNombre is string && data.geocercaNombre.size() <= 180)) &&
-        (!('geocercaLat' in data) || data.geocercaLat == null || (data.geocercaLat is number && data.geocercaLat >= -90 && data.geocercaLat <= 90)) &&
-        (!('geocercaLng' in data) || data.geocercaLng == null || (data.geocercaLng is number && data.geocercaLng >= -180 && data.geocercaLng <= 180)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidSupReporteMeta(data) {
+      return data.get('horaInicio', '') is string &&
+        data.get('duracionMinutos', 0) is number &&
+        data.get('gpsLat', 0) is number &&
+        data.get('gpsLng', 0) is number &&
+        data.get('gpsPrecisionM', 0) is number &&
+        data.get('gpsInicioLat', 0) is number &&
+        data.get('gpsInicioLng', 0) is number &&
+        data.get('gpsInicioPrecisionM', 0) is number &&
+        data.get('gpsCapturadoEn', '') is string &&
+        data.get('gpsObligatorioActivo', false) is bool &&
+        data.get('geocercaInicioOk', false) is bool &&
+        data.get('geocercaInicioDistM', 0) is number &&
+        data.get('geocercaFinOk', false) is bool &&
+        data.get('geocercaFinDistM', 0) is number &&
+        data.get('geocercaRadioM', 10) is number &&
+        data.get('geocercaNivel', '') is string &&
+        data.get('geocercaNombre', '') is string &&
+        data.get('geocercaLat', 0) is number &&
+        data.get('geocercaLng', 0) is number;
+    }
+
+    function isValidSupReporte(data) {
+      return isValidSupReporteCore(data) && isValidSupReporteMeta(data);
     }
 
     function isValidSupHallazgo(data) {
@@ -715,27 +717,42 @@ service cloud.firestore {
         (clientAccessData().ubicacion == '' || resource.data.ubicacion == clientAccessData().ubicacion) &&
         (clientAccessData().subUbicacion == '' || resource.data.subUbicacion == clientAccessData().subUbicacion)
       );
-      allow create: if isSignedIn() && isValidId(reporteId) && isValidSupReporte(incoming()) &&
+      allow create: if isSignedIn() && isValidId(reporteId) &&
         incoming().reporteId == reporteId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().eliminado == false)
-        );
-      allow update: if isValidId(reporteId) && isValidSupReporte(incoming()) &&
+        ) &&
+        isValidSupReporte(incoming());
+      allow update: if isSignedIn() && isValidId(reporteId) &&
         incoming().reporteId == existing().reporteId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          (
+            isAdmin() &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor', 'updatedAt']) &&
+                incoming().eliminado is bool &&
+                incoming().fechaEliminacion is string && incoming().fechaEliminacion.size() <= 20 &&
+                incoming().horaEliminacion is string && incoming().horaEliminacion.size() <= 20 &&
+                incoming().eliminadoPor is string && incoming().eliminadoPor.size() <= 100
+              ) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt']) &&
+                incoming().url is string && incoming().url.size() <= 500
+              ) ||
+              isValidSupReporte(incoming())
+            )
+          ) ||
           (
             ownsSupervisorRecord(existing()) &&
-            incoming().supervisorUid == existing().supervisorUid &&
-            incoming().supervisor == existing().supervisor &&
             existing().eliminado == false &&
-            incoming().eliminado == false &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt']) &&
+            incoming().url is string && incoming().url.size() <= 500
           )
         );
       allow delete: if isValidId(reporteId) && isAdmin();

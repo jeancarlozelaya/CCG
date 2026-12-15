@@ -789,7 +789,7 @@ function renderizarHallazgos() {
         else if (filtroEstado !== 'PENDIENTES' && filtroEstado !== 'VENCIDOS' && h.estado !== filtroEstado) return false;
 
         if (q) {
-            const blob = `${h.idHallazgo} ${h.proyecto || ''} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.responsable} ${h.cerradoPor} ${h.supervisor || ''}`.toLowerCase();
+            const blob = `${h.idHallazgo} ${h.proyecto || ''} ${h.ubicacion} ${h.subUbicacion} ${h.area} ${h.hallazgo} ${h.observacion} ${h.supervisor || ''}`.toLowerCase();
             if (!blob.includes(q)) return false;
         }
         return true;
@@ -848,7 +848,7 @@ function renderizarHallazgos() {
                 ${h.observacion ? `<div class="h-obs mt-1">${escapeHtml(h.observacion)}</div>` : ''}
             </div>
 
-            ${h.accionCorrectiva ? `<div class="h-correction"><i class="fas fa-check-circle me-1"></i><strong>Corrección:</strong> ${escapeHtml(h.accionCorrectiva)}${h.cerradoPor ? ` — <em>${escapeHtml(h.cerradoPor)}</em>` : ''}</div>` : ''}
+            ${h.accionCorrectiva ? `<div class="h-correction"><i class="fas fa-check-circle me-1"></i><strong>Corrección:</strong> ${escapeHtml(h.accionCorrectiva)}</div>` : ''}
 
             <div class="h-thumbs">
                 <div class="h-thumb-box">
@@ -983,7 +983,6 @@ function abrirModalAtender(idHallazgo) {
     renderizarEvidenciaDespuesModal();
 
     document.getElementById('maEstado').value = h.estado === 'Abierto' ? 'Cerrado' : (h.estado || 'Cerrado');
-    document.getElementById('maCerradoPor').value = h.cerradoPor || '';
     document.getElementById('maAccionCorrectiva').value = h.accionCorrectiva || '';
 
     const slaEl = document.getElementById('maSlaInfo');
@@ -1002,7 +1001,6 @@ async function guardarAtencionHallazgo() {
     if (!proyectoObj) return;
     const idHallazgo = document.getElementById('maId').value;
     const estado = document.getElementById('maEstado').value;
-    const cerradoPor = document.getElementById('maCerradoPor').value.trim();
     const accionCorrectiva = document.getElementById('maAccionCorrectiva').value.trim();
 
     const tieneFotoDespues = Boolean(fotoDespuesBase64 || (!eliminarFotoDespues && hallazgoEditando.fotoDespuesUrl));
@@ -1013,10 +1011,6 @@ async function guardarAtencionHallazgo() {
     }
     if (estado === 'Cerrado' && !accionCorrectiva) {
         Swal.fire('Detalle requerido', 'Describe brevemente qué se corrigió para poder cerrar este hallazgo.', 'warning');
-        return;
-    }
-    if (estado === 'Cerrado' && !cerradoPor) {
-        Swal.fire('Nombre requerido', 'Indica el nombre de quien realizó la corrección.', 'warning');
         return;
     }
 
@@ -1073,9 +1067,9 @@ async function guardarAtencionHallazgo() {
 
             await window.SUPERVISION_FB.actualizarHallazgo(idHallazgo, {
                 estado,
-                responsable: hallazgoEditando.responsable || cerradoPor,
+                responsable: hallazgoEditando.responsable || '',
                 accionCorrectiva,
-                cerradoPor,
+                cerradoPor: '',
                 fotoDespuesUrl: fotoDespuesUrlFinal,
                 fechaCierre,
                 horasResolucion
@@ -1086,9 +1080,9 @@ async function guardarAtencionHallazgo() {
                 datosHallazgos[idxLocal] = {
                     ...datosHallazgos[idxLocal],
                     estado,
-                    responsable: hallazgoEditando.responsable || cerradoPor,
+                    responsable: hallazgoEditando.responsable || '',
                     accionCorrectiva,
-                    cerradoPor,
+                    cerradoPor: '',
                     fotoDespuesUrl: fotoDespuesUrlFinal,
                     fechaCierre,
                     horasResolucion,
@@ -1125,9 +1119,9 @@ async function guardarAtencionHallazgo() {
                 sessionToken: getSessionTokenActual(),
                 idHallazgo: idHallazgo,
                 estado: estado,
-                responsable: hallazgoEditando.responsable || cerradoPor,
+                responsable: hallazgoEditando.responsable || '',
                 accionCorrectiva: accionCorrectiva,
-                cerradoPor: cerradoPor,
+                cerradoPor: '',
                 fotoDespuesBase64: fotoDespuesBase64 || '',
                 eliminarFotoDespues: Boolean(eliminarFotoDespues && !fotoDespuesBase64)
             })
@@ -1145,9 +1139,9 @@ async function guardarAtencionHallazgo() {
             datosHallazgos[idx] = {
                 ...datosHallazgos[idx],
                 estado: d.estado || estado,
-                responsable: datosHallazgos[idx].responsable || cerradoPor,
+                responsable: datosHallazgos[idx].responsable || '',
                 accionCorrectiva: accionCorrectiva,
-                cerradoPor: cerradoPor,
+                cerradoPor: '',
                 fotoDespuesUrl: d.fotoDespuesUrl !== undefined ? d.fotoDespuesUrl : (eliminarFotoDespues && !fotoDespuesBase64 ? '' : datosHallazgos[idx].fotoDespuesUrl),
                 fechaCierre: d.fechaCierre !== undefined ? d.fechaCierre : datosHallazgos[idx].fechaCierre,
                 horasResolucion: d.horasResolucion !== undefined ? d.horasResolucion : datosHallazgos[idx].horasResolucion
@@ -1511,7 +1505,7 @@ async function construirArchivoImagenHallazgo(h, proyecto, fotoAntesB64, fotoDes
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '19px "Segoe UI", Arial, sans-serif';
-    const metaLine = `Estado: ${h.estado || 'Abierto'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}${h.cerradoPor ? '  |  Corregido por: ' + h.cerradoPor : ''}`;
+    const metaLine = `Estado: ${h.estado || 'Abierto'}  |  Límite: ${h.fechaLimite || 'Sin fecha'}`;
     ctx.fillText(metaLine.slice(0, 96), pad, H - 22);
 
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.88));
@@ -1671,7 +1665,7 @@ async function generarPDFHallazgo(h, modo = 'preview') {
                 ['Ubicación', `${h.ubicacion || '—'}${h.subUbicacion ? ' / ' + h.subUbicacion : ''}`, 'Área', h.area || 'General'],
                 ['Reportado por', h.supervisor || '—', 'Fecha Detección', `${h.fechaCreacion || '—'} ${h.hora || ''}`.trim()],
                 ['Prioridad', h.prioridad || 'Media', 'Fecha Límite', h.fechaLimite || '—'],
-                ['Cerrado por', h.cerradoPor || '—', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
+                ['Estado', h.estado || 'Abierto', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
             ],
             columnStyles: {
                 0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 95 },

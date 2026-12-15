@@ -565,6 +565,17 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    async function refrescarTokenSesion() {
+        await ensureInit();
+        const user = auth && auth.currentUser ? auth.currentUser : await waitForAuthReady();
+        if (!user) return null;
+        try {
+            if (typeof user.reload === 'function') await user.reload().catch(() => {});
+            if (typeof user.getIdToken === 'function') await user.getIdToken(true);
+        } catch (e) {}
+        return auth && auth.currentUser ? auth.currentUser : user;
+    }
+
     async function verificarEsAdmin(user) {
         if (!user || !user.emailVerified) return false;
         if (esEmailSuperAdmin(user.email)) return true;
@@ -3308,10 +3319,15 @@ window.SUPERVISION_FB = (function () {
             }
         }
         const parts = fechaIso.split('-');
-        const anio = parseInt(parts[0], 10) || new Date().getFullYear();
-        const mes = parseInt(parts[1], 10) || (new Date().getMonth() + 1);
-        const dia = parseInt(parts[2], 10) || new Date().getDate();
+        const anio = Math.max(2020, Math.min(2100, Math.trunc(parseInt(parts[0], 10) || new Date().getFullYear())));
+        const mes = Math.max(1, Math.min(12, Math.trunc(parseInt(parts[1], 10) || (new Date().getMonth() + 1))));
+        const dia = Math.max(1, Math.min(31, Math.trunc(parseInt(parts[2], 10) || new Date().getDate())));
+        fechaIso = `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
         const fechaDisplay = `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${anio}`;
+
+        const normCmp = (v) => String(v || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .trim().toLowerCase();
 
         let supNombre = truncar(reporte.supervisor || user.displayName || '', 100);
         let targetSupervisorUid = user.uid;
@@ -3319,7 +3335,18 @@ window.SUPERVISION_FB = (function () {
         try {
             esAdmin = await verificarEsAdmin(user);
             if (esAdmin && supNombre) {
-                targetSupervisorUid = truncar(await resolverUidSupervisorPorNombreAdmin(supNombre), 128);
+                const emailLow = String(user.email || '').trim().toLowerCase();
+                const propios = new Set([
+                    normCmp(user.displayName),
+                    normCmp(ADMIN_NAMES_BY_EMAIL[emailLow] || '')
+                ].filter(Boolean));
+                if (propios.has(normCmp(supNombre))) {
+                    targetSupervisorUid = user.uid;
+                } else {
+                    const resolvedUid = truncar(await resolverUidSupervisorPorNombreAdmin(supNombre), 128)
+                        .replace(/[^a-zA-Z0-9_-]/g, '_');
+                    targetSupervisorUid = resolvedUid || user.uid;
+                }
             } else if (!esAdmin) {
                 // Garantizar perfil activo en /sup_usuarios/{uid} antes de crear el reporte
                 const acceso = await obtenerAccesoPorEmail(user.email);
@@ -3334,6 +3361,7 @@ window.SUPERVISION_FB = (function () {
         } catch (e) {
             targetSupervisorUid = user.uid;
         }
+        targetSupervisorUid = truncar(targetSupervisorUid, 128).replace(/[^a-zA-Z0-9_-]/g, '_') || user.uid;
         if (supNombre.length < 2) supNombre = 'Supervisor';
 
         const numEnRango = (val, min, max, decimales = null) => {
@@ -3356,11 +3384,11 @@ window.SUPERVISION_FB = (function () {
             fecha: truncar(fechaDisplay, 20),
             fechaIso: fechaIso,
             hora: truncar(reporte.hora || '', 20),
-            dia: Math.trunc(dia),
-            mes: Math.trunc(mes),
-            anio: Math.trunc(anio),
+            dia: dia,
+            mes: mes,
+            anio: anio,
             puntaje: reporte.puntaje !== null && reporte.puntaje !== undefined && reporte.puntaje !== '' && Number.isFinite(Number(reporte.puntaje)) ? Number(reporte.puntaje) : null,
-            hallazgos: Array.isArray(hallazgos) ? Math.trunc(Math.min(500, hallazgos.length)) : 0,
+            hallazgos: Array.isArray(hallazgos) ? Math.max(0, Math.min(500, Math.trunc(hallazgos.length))) : 0,
             url: truncar(reporte.url || '', 500),
             seleccionMultiple: truncar(reporte.seleccionMultiple || '', 300),
             programacionId: truncar(programacionId || '', 128),
@@ -3422,31 +3450,81 @@ window.SUPERVISION_FB = (function () {
 
         const path = `sup_reportes/${reporteId}`;
         const reporteRef = sdk.doc(db, 'sup_reportes', reporteId);
-        let alreadyExisted = false;
-        try {
-            const prevSnap = await sdk.getDoc(reporteRef);
-            if (prevSnap && prevSnap.exists()) {
-                alreadyExisted = true;
-                const prevUrl = String((prevSnap.data() && prevSnap.data().url) || '').trim();
-                if (!prevUrl && reporteDocData.url) {
-                    await actualizarUrlReporte(reporteId, reporteDocData.url);
+        const verificarExistenciaServidor = async () => {
+            try {
+                if (typeof sdk.getDocFromServer === 'function') {
+                    return await sdk.getDocFromServer(reporteRef);
+                }
+                return await sdk.getDoc(reporteRef);
+            } catch (eSrv) {
+                try {
+                    return await sdk.getDoc(reporteRef);
+                } catch (eLoc) {
+                    return null;
                 }
             }
-        } catch (eCheck) {
-            // Si el documento no existe aún o getDoc devuelve permiso restringido, intentar crearlo directamente
+        };
+
+        let alreadyExisted = false;
+        const prevSnap = await verificarExistenciaServidor();
+        if (prevSnap && prevSnap.exists()) {
+            alreadyExisted = true;
+            const prevUrl = String((prevSnap.data() && prevSnap.data().url) || '').trim();
+            if (!prevUrl && reporteDocData.url) {
+                await actualizarUrlReporte(reporteId, reporteDocData.url);
+            }
         }
 
         if (!alreadyExisted) {
             try {
                 await sdk.setDoc(reporteRef, reporteDocData);
             } catch (errRep) {
-                console.warn('Diagnóstico escritura sup_reportes:', {
-                    reporteId,
-                    esAdmin,
-                    uidMatch: reporteDocData.supervisorUid === user.uid,
-                    keysCount: Object.keys(reporteDocData).length
-                });
-                handleFirestoreError(errRep, OperationType.CREATE, path);
+                const msgErr = String(errRep?.message || errRep?.code || '');
+                const esPermiso = msgErr.includes('permission-denied') || msgErr.includes('Missing or insufficient permissions');
+                if (esPermiso) {
+                    // 1) Refrescar JWT de Firebase (p.ej. email_verified recién actualizado o token vencido)
+                    await refrescarTokenSesion().catch(() => null);
+                    // 2) Comprobar en servidor si el documento ya existía (evita fallo de update sobre createdAt)
+                    const checkSrv = await verificarExistenciaServidor();
+                    if (checkSrv && checkSrv.exists()) {
+                        alreadyExisted = true;
+                        const prevUrlSrv = String((checkSrv.data() && checkSrv.data().url) || '').trim();
+                        if (!prevUrlSrv && reporteDocData.url) {
+                            await actualizarUrlReporte(reporteId, reporteDocData.url).catch(() => {});
+                        }
+                    } else {
+                        // 3) Reintentar creación una vez con el token recién renovado
+                        try {
+                            await sdk.setDoc(reporteRef, reporteDocData);
+                            errRep = null;
+                        } catch (errRetry) {
+                            errRep = errRetry;
+                        }
+                    }
+                }
+                if (!alreadyExisted && errRep) {
+                    let tokenClaims = null;
+                    try {
+                        if (typeof user.getIdTokenResult === 'function') {
+                            const tokRes = await user.getIdTokenResult(false);
+                            tokenClaims = {
+                                email: tokRes?.claims?.email || null,
+                                email_verified: tokRes?.claims?.email_verified ?? null
+                            };
+                        }
+                    } catch (eTok) {}
+                    console.warn('Diagnóstico escritura sup_reportes:', {
+                        reporteId,
+                        esAdmin,
+                        uidMatch: reporteDocData.supervisorUid === user.uid,
+                        supervisorUid: reporteDocData.supervisorUid,
+                        keysCount: Object.keys(reporteDocData).length,
+                        fecha: reporteDocData.fecha,
+                        fechaIso: reporteDocData.fechaIso,
+                        tokenClaims
+                    });
+                    handleFirestoreError(errRep, OperationType.CREATE, path);
+                }
             }
         }
 
@@ -5459,6 +5537,7 @@ window.SUPERVISION_FB = (function () {
         OperationType,
         ensureInit,
         waitForAuthReady,
+        refrescarTokenSesion,
         onAuthChange,
         handleFirestoreError,
         traducirErrorAuth,

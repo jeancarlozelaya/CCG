@@ -3932,7 +3932,7 @@
                         ['Ubicación', `${h.ubicacion || '—'}${h.subUbicacion ? ' / ' + h.subUbicacion : ''}`, 'Área', h.area || 'General'],
                         ['Reportado por', h.supervisor || '—', 'Fecha Detección', `${h.fechaCreacion || '—'} ${h.hora || ''}`.trim()],
                         ['Prioridad', h.prioridad || 'Media', 'Fecha Límite', h.fechaLimite || '—'],
-                        ['Cerrado por', h.cerradoPor || '—', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
+                        ['Estado', h.estado || 'Abierto', 'Cierre / Tiempo', h.fechaCierre ? `${h.fechaCierre}${h.horasResolucion !== null ? ` (${h.horasResolucion} hrs)` : ''}` : 'Pendiente']
                     ],
                     columnStyles: {
                         0: { fontStyle: 'bold', fillColor: [248, 250, 252], cellWidth: 95 },
@@ -4082,7 +4082,7 @@
         let mapaColorModo = 'score'; // 'score' | 'supervisor'
         let chartDuracionSup = null;
         let sigChartDuracionSup = '';
-        let politicaGpsDashActual = { gpsObligatorio: false, updatedBy: '' };
+        let politicaGpsDashActual = { gpsObligatorio: false, geocercaObligatoria: false, updatedBy: '' };
         let reporteFocusedMapaId = '';
 
         const MAPA_SUP_PALETTE = [
@@ -4146,20 +4146,20 @@
             const estadoEl = document.getElementById('mapaKpiPoliticaEstado');
             const subEl = document.getElementById('mapaKpiPoliticaSub');
             const btnEl = document.getElementById('btnTogglePoliticaGpsDash');
-            const activo = Boolean(pol && pol.gpsObligatorio);
+            const activo = Boolean(pol && pol.geocercaObligatoria);
 
             if (estadoEl) {
-                estadoEl.textContent = cargando ? 'Guardando...' : (activo ? 'Activado' : 'Desactivado');
+                estadoEl.textContent = cargando ? 'Guardando...' : (activo ? 'Activada' : 'Desactivada');
                 estadoEl.classList.remove('kpi-ok', 'kpi-warn', 'kpi-danger');
                 if (!cargando) estadoEl.classList.add(activo ? 'kpi-ok' : 'kpi-warn');
             }
             if (subEl) {
                 if (activo) {
                     subEl.textContent = pol && pol.updatedBy
-                        ? `Exigido al equipo · Por ${pol.updatedBy}`
-                        : 'Exigido a supervisores al iniciar y enviar';
+                        ? `Exigida en sitios con geocerca · Por ${pol.updatedBy}`
+                        : 'Exigida al iniciar y enviar en sitios con geocerca';
                 } else {
-                    subEl.textContent = 'Oculto al equipo · Solo se registra duración';
+                    subEl.textContent = 'Sin bloqueo · Solo registra ubicación y distancia';
                 }
             }
             if (btnEl) {
@@ -4175,41 +4175,44 @@
             if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.obtenerPoliticaGps !== 'function') return;
             try {
                 const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
-                politicaGpsDashActual = pol || { gpsObligatorio: false, updatedBy: '' };
+                politicaGpsDashActual = pol || { gpsObligatorio: false, geocercaObligatoria: false, updatedBy: '' };
                 pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
             } catch (e) {}
         }
 
         async function togglePoliticaGpsDesdeDashboard() {
             if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.guardarPoliticaGps !== 'function') return;
-            const nuevoEstado = !Boolean(politicaGpsDashActual && politicaGpsDashActual.gpsObligatorio);
+            const nuevoEstado = !Boolean(politicaGpsDashActual && politicaGpsDashActual.geocercaObligatoria);
             const conf = await Swal.fire({
                 icon: 'question',
-                title: nuevoEstado ? '¿Activar GPS obligatorio?' : '¿Desactivar GPS obligatorio?',
+                title: nuevoEstado ? '¿Activar geocerca obligatoria?' : '¿Desactivar geocerca obligatoria?',
                 html: nuevoEstado
-                    ? 'A partir de este momento, los supervisores <strong>deberán tener el GPS encendido</strong> para iniciar y enviar sus reportes.'
-                    : 'Se dejará de solicitar GPS a los supervisores. El sistema continuará registrando la duración de cada visita de forma silenciosa.',
+                    ? 'A partir de este momento, los supervisores <strong>deberán estar dentro de la geocerca</strong> del sitio para iniciar y enviar sus reportes. Si un sitio no tiene geocerca configurada, funcionará sin bloqueo.'
+                    : 'Se dejará de bloquear el reporte fuera de la geocerca. El sistema continuará registrando la ubicación y duración de cada visita cuando esté disponible.',
                 showCancelButton: true,
-                confirmButtonText: nuevoEstado ? 'Sí, activar GPS' : 'Sí, desactivar',
+                confirmButtonText: nuevoEstado ? 'Sí, activar geocerca' : 'Sí, desactivar',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: nuevoEstado ? '#16a34a' : '#dc2626'
             });
             if (!conf.isConfirmed) return;
 
-            pintarPoliticaGpsDashboardUI({ gpsObligatorio: nuevoEstado }, true);
+            pintarPoliticaGpsDashboardUI({ gpsObligatorio: false, geocercaObligatoria: nuevoEstado }, true);
             try {
                 const actor = (sesionActual && (sesionActual.displayName || sesionActual.supervisor || sesionActual.email)) || 'Administrador';
-                politicaGpsDashActual = await window.SUPERVISION_FB.guardarPoliticaGps(nuevoEstado, actor);
+                politicaGpsDashActual = await window.SUPERVISION_FB.guardarPoliticaGps({
+                    gpsObligatorio: false,
+                    geocercaObligatoria: nuevoEstado
+                }, actor);
                 pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
                 Swal.fire({
                     icon: 'success',
-                    title: nuevoEstado ? 'GPS obligatorio activado' : 'GPS obligatorio desactivado',
+                    title: nuevoEstado ? 'Geocerca obligatoria activada' : 'Geocerca obligatoria desactivada',
                     toast: true, position: 'top-end', showConfirmButton: false, timer: 2400
                 });
             } catch (err) {
-                console.error('Error guardando política GPS:', err);
+                console.error('Error guardando política de geocerca:', err);
                 pintarPoliticaGpsDashboardUI(politicaGpsDashActual, false);
-                Swal.fire('Error', 'No se pudo actualizar la configuración de GPS.', 'error');
+                Swal.fire('Error', 'No se pudo actualizar la configuración de geocerca obligatoria.', 'error');
             }
         }
 
@@ -4961,9 +4964,9 @@
                 if (emptyEl) emptyEl.style.display = 'flex';
                 if (emptyTitle) emptyTitle.textContent = 'Sin ubicaciones GPS en este periodo';
                 if (emptyDesc) {
-                    emptyDesc.textContent = politicaGpsDashActual && politicaGpsDashActual.gpsObligatorio
-                        ? 'El GPS obligatorio está activado. Los nuevos reportes enviados en este periodo aparecerán aquí con su pin exacto.'
-                        : 'El GPS obligatorio está desactivado actualmente. Actívalo desde tu perfil de Administrador o arriba para empezar a mapear ubicaciones.';
+                    emptyDesc.textContent = politicaGpsDashActual && politicaGpsDashActual.geocercaObligatoria
+                        ? 'La geocerca obligatoria está activada. Los nuevos reportes enviados en sitios con geocerca aparecerán aquí con su pin exacto.'
+                        : 'Los nuevos reportes con ubicación disponible aparecerán aquí con su pin exacto. Puedes activar la geocerca obligatoria arriba o desde tu perfil.';
                 }
                 return;
             }

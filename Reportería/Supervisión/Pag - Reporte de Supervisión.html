@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.6">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.5.6">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.5.7">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.5.7">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.5.6"></script>
-    <script src="js/supervision-firebase.js?v=3.5.6"></script>
-    <script src="js/supervision-auth.js?v=3.5.6"></script>
+    <script src="js/supervision-catalogos.js?v=3.5.7"></script>
+    <script src="js/supervision-firebase.js?v=3.5.7"></script>
+    <script src="js/supervision-auth.js?v=3.5.7"></script>
 </head>
 
 <body>
@@ -317,22 +317,6 @@
                         <div class="cuenta-section-title">Control operativo</div>
 
                         <div class="cuenta-gps-row">
-                            <div class="cuenta-gps-text">
-                                <div class="cuenta-gps-title">
-                                    <i class="fas fa-location-dot" style="color:var(--sup-brand);"></i>
-                                    <span>Ubicación obligatoria en reportes</span>
-                                </div>
-                                <div class="cuenta-gps-state" id="pbAdminGpsState">Consultando...</div>
-                                <div class="cuenta-gps-desc" id="pbAdminGpsDesc">Cargando configuración actual...</div>
-                            </div>
-                            <label class="cuenta-switch" aria-label="Activar o desactivar ubicación obligatoria">
-                                <input type="checkbox" id="pbAdminGpsToggle" disabled>
-                                <span class="cuenta-switch-track"></span>
-                                <span class="cuenta-switch-knob"></span>
-                            </label>
-                        </div>
-
-                        <div class="cuenta-gps-row" style="margin-top:10px;">
                             <div class="cuenta-gps-text">
                                 <div class="cuenta-gps-title">
                                     <i class="fas fa-location-crosshairs" style="color:var(--sup-brand);"></i>
@@ -679,27 +663,6 @@
     }
 
     // ==================== MODAL CUENTA Y SEGURIDAD ====================
-    function pintarEstadoGpsModal(activo, cargando = false, extra = '') {
-        const chk = document.getElementById('pbAdminGpsToggle');
-        const stateEl = document.getElementById('pbAdminGpsState');
-        const descEl = document.getElementById('pbAdminGpsDesc');
-        if (chk) {
-            chk.checked = Boolean(activo);
-            chk.disabled = Boolean(cargando);
-        }
-        if (stateEl) {
-            stateEl.classList.toggle('is-on', Boolean(activo) && !cargando);
-            if (cargando) stateEl.textContent = 'Guardando cambios...';
-            else stateEl.textContent = activo ? 'Activado · Obligatorio en campo' : 'Desactivado · Oculto para supervisores';
-        }
-        if (descEl) {
-            const base = activo
-                ? 'Requiere ubicación activa para avanzar y guardar reportes de supervisión.'
-                : 'No solicita ubicación a los supervisores. La duración del reporte sigue activa.';
-            descEl.textContent = extra ? `${base} (${extra})` : base;
-        }
-    }
-
     function pintarEstadoGeoModal(activo, cargando = false, extra = '') {
         const chk = document.getElementById('pbAdminGeoToggle');
         const stateEl = document.getElementById('pbAdminGeoState');
@@ -733,20 +696,16 @@
             ? window.SUPERVISION_FB.leerCachePoliticaGps()
             : null;
         if (cachedPol) {
-            pintarEstadoGpsModal(Boolean(cachedPol.gpsObligatorio), false);
             pintarEstadoGeoModal(Boolean(cachedPol.geocercaObligatoria), false);
         } else {
-            pintarEstadoGpsModal(false, true);
             pintarEstadoGeoModal(false, true);
         }
         if (_gpsModalCargado && cachedPol) return;
         _gpsModalCargado = true;
         window.SUPERVISION_FB.obtenerPoliticaGps(false).then((pol) => {
             const info = pol && pol.updatedBy ? `Último cambio: ${pol.updatedBy}` : '';
-            pintarEstadoGpsModal(Boolean(pol && pol.gpsObligatorio), false, info);
             pintarEstadoGeoModal(Boolean(pol && pol.geocercaObligatoria), false, info);
         }).catch(() => {
-            pintarEstadoGpsModal(Boolean(cachedPol && cachedPol.gpsObligatorio), false);
             pintarEstadoGeoModal(Boolean(cachedPol && cachedPol.geocercaObligatoria), false);
         });
     }
@@ -908,35 +867,15 @@
         }
     });
 
-    document.getElementById('pbAdminGpsToggle')?.addEventListener('change', async function () {
-        const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-        if (!sesion || sesion.role !== 'admin') return;
-        const nuevoValor = this.checked;
-        const geoActual = Boolean(document.getElementById('pbAdminGeoToggle')?.checked);
-        pintarEstadoGpsModal(nuevoValor, true);
-        try {
-            const actor = sesion.displayName || sesion.supervisor || sesion.email || 'Administrador';
-            const resPol = await window.SUPERVISION_FB.guardarPoliticaGps({
-                gpsObligatorio: nuevoValor,
-                geocercaObligatoria: geoActual
-            }, actor);
-            pintarEstadoGpsModal(resPol.gpsObligatorio, false, `Actualizado por ${resPol.updatedBy}`);
-        } catch (err) {
-            console.error('Error actualizando política GPS:', err);
-            pintarEstadoGpsModal(!nuevoValor, false, 'No se pudo guardar');
-        }
-    });
-
     document.getElementById('pbAdminGeoToggle')?.addEventListener('change', async function () {
         const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
         if (!sesion || sesion.role !== 'admin') return;
         const nuevoValor = this.checked;
-        const gpsActual = Boolean(document.getElementById('pbAdminGpsToggle')?.checked);
         pintarEstadoGeoModal(nuevoValor, true);
         try {
             const actor = sesion.displayName || sesion.supervisor || sesion.email || 'Administrador';
             const resPol = await window.SUPERVISION_FB.guardarPoliticaGps({
-                gpsObligatorio: gpsActual,
+                gpsObligatorio: false,
                 geocercaObligatoria: nuevoValor
             }, actor);
             pintarEstadoGeoModal(resPol.geocercaObligatoria, false, `Actualizado por ${resPol.updatedBy}`);

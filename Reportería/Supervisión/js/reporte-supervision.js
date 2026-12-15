@@ -118,8 +118,7 @@ function detenerMonitorGpsSilencioso() {
 
 function iniciarMonitorGpsSilencioso(forzarPorGeocerca = false) {
     const tieneGeocercaSitio = Boolean(forzarPorGeocerca || obtenerGeocercaDestinoActual());
-    const necesitaGps = gpsObligatorioPolitica || tieneGeocercaSitio;
-    if (!necesitaGps) {
+    if (!tieneGeocercaSitio) {
         detenerMonitorGpsSilencioso();
         return;
     }
@@ -172,21 +171,21 @@ async function sincronizarPoliticaGpsSilenciosa(forzarRed = false) {
     try {
         if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.obtenerPoliticaGps === 'function') {
             const pol = await window.SUPERVISION_FB.obtenerPoliticaGps(forzarRed);
-            gpsObligatorioPolitica = Boolean(pol && pol.gpsObligatorio === true);
+            gpsObligatorioPolitica = false;
             geocercaObligatoriaPolitica = Boolean(pol && pol.geocercaObligatoria === true);
-            if (gpsObligatorioPolitica || obtenerGeocercaDestinoActual()) {
+            if (obtenerGeocercaDestinoActual()) {
                 iniciarMonitorGpsSilencioso();
             } else {
                 detenerMonitorGpsSilencioso();
             }
             return {
-                gpsObligatorio: gpsObligatorioPolitica,
+                gpsObligatorio: false,
                 geocercaObligatoria: geocercaObligatoriaPolitica
             };
         }
     } catch (e) {}
     return {
-        gpsObligatorio: gpsObligatorioPolitica,
+        gpsObligatorio: false,
         geocercaObligatoria: geocercaObligatoriaPolitica
     };
 }
@@ -294,11 +293,10 @@ async function mostrarAlertaFueraGeocerca(momento, geocercaActiva, evalGeoActual
 async function asegurarGpsObligatorio(momento = 'inicio', dataOpt = null) {
     const pol = await sincronizarPoliticaGpsSilenciosa(false);
     const geocercaDestino = obtenerGeocercaDestinoActual(dataOpt);
-    const gpsBloqueante = Boolean(pol && pol.gpsObligatorio);
-    // Si la geocerca obligatoria está activada pero este proyecto/sitio NO tiene geocerca configurada,
-    // se comporta exactamente igual que si la geocerca obligatoria estuviera desactivada.
+    // Solo se exige ubicación cuando la Geocerca obligatoria está activada Y este sitio tiene geocerca configurada.
+    // Si el proyecto/sitio no tiene geocerca configurada, se comporta sin bloqueo.
     const geoBloqueante = Boolean(pol && pol.geocercaObligatoria && geocercaDestino);
-    const exigirBloqueo = gpsBloqueante || geoBloqueante;
+    const exigirBloqueo = geoBloqueante;
 
     if (geocercaDestino || exigirBloqueo) {
         iniciarMonitorGpsSilencioso(Boolean(geocercaDestino));
@@ -2385,7 +2383,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     const intentarCapturarGpsInicioDestino = () => {
         const hayProy = Boolean(String($selectProyecto.val() || '').trim());
         const geoActiva = obtenerGeocercaDestinoActual();
-        if (!hayProy || (!gpsObligatorioPolitica && !geoActiva)) return;
+        if (!hayProy || !geoActiva) return;
         iniciarMonitorGpsSilencioso(Boolean(geoActiva));
         if (gpsInicioSesion) return;
         if (gpsEstadoVivo === 'ok' && gpsUltimaPosicionValida && (Date.now() - gpsUltimaLecturaMs) <= 30000) {
@@ -3817,7 +3815,7 @@ async function generatePDF() {
             gpsInicioLat: gpsIniFinal ? gpsIniFinal.lat : null,
             gpsInicioLng: gpsIniFinal ? gpsIniFinal.lng : null,
             gpsInicioPrecisionM: gpsIniFinal ? gpsIniFinal.precisionM : null,
-            gpsObligatorioActivo: Boolean(gpsObligatorioPolitica || (geocercaObligatoriaPolitica && geocercaActiva)),
+            gpsObligatorioActivo: Boolean(geocercaObligatoriaPolitica && geocercaActiva),
             geocercaInicioOk: evalGeoInicio ? Boolean(evalGeoInicio.dentro) : null,
             geocercaInicioDistM: evalGeoInicio ? Number(evalGeoInicio.distanciaM) : null,
             geocercaFinOk: evalGeoFin ? Boolean(evalGeoFin.dentro) : null,
@@ -4170,10 +4168,13 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     try {
                         fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
                     } catch (fbErr) {
-                        // Reintentar una vez tras refrescar la sesión activa antes de reportar error
+                        // Reintentar una vez tras refrescar el token y la sesión activa antes de reportar error
                         console.warn('Reintentando registro en nube tras refrescar sesión:', fbErr);
                         if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
                             await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
+                        }
+                        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.refrescarTokenSesion === 'function') {
+                            await window.SUPERVISION_FB.refrescarTokenSesion().catch(() => null);
                         }
                         fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
                     }

@@ -689,7 +689,7 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
-    async function registrarPerfilSupervisor(user, nombreSupervisor) {
+    async function registrarPerfilSupervisor(user, nombreSupervisor, { permitirReactivar = false } = {}) {
         const nombreLimpio = truncar(nombreSupervisor || user.displayName || 'Supervisor', 100);
         if (nombreLimpio.length < 2) throw new Error('Selecciona o escribe un nombre de supervisor válido.');
         const path = `sup_usuarios/${user.uid}`;
@@ -707,14 +707,15 @@ window.SUPERVISION_FB = (function () {
                 });
             } else {
                 const d = snap.data();
-                if (d.estado === 'Deshabilitado') {
+                if (d.estado === 'Deshabilitado' && !permitirReactivar) {
                     throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
                 }
-                if (d.nombre !== nombreLimpio) {
-                    await sdk.updateDoc(ref, {
-                        nombre: nombreLimpio,
-                        updatedAt: sdk.serverTimestamp()
-                    });
+                const cambiosPerfil = {};
+                if (d.nombre !== nombreLimpio) cambiosPerfil.nombre = nombreLimpio;
+                if (d.estado === 'Deshabilitado' && permitirReactivar) cambiosPerfil.estado = 'Activo';
+                if (Object.keys(cambiosPerfil).length > 0) {
+                    cambiosPerfil.updatedAt = sdk.serverTimestamp();
+                    await sdk.updateDoc(ref, cambiosPerfil);
                 }
             }
             const existingData = snap.exists() ? (snap.data() || {}) : {};
@@ -796,7 +797,7 @@ window.SUPERVISION_FB = (function () {
             await sdk.signOut(auth);
             throw new Error('Tu cuenta de supervisor está deshabilitada. Contacta al administrador.');
         }
-        const ses = await registrarPerfilSupervisor(user, acceso.nombre);
+        const ses = await registrarPerfilSupervisor(user, acceso.nombre, { permitirReactivar: acceso.estado === 'Activo' });
         if (String(acceso.linkedUid || '') !== String(user.uid || '')) {
             await vincularUidEnAcceso(emailLimpio, user.uid);
         }
@@ -1135,7 +1136,7 @@ window.SUPERVISION_FB = (function () {
         }
 
         try { await sdk.updateProfile(user, { displayName: acceso.nombre }); } catch (e) {}
-        const ses = await registrarPerfilSupervisor(user, acceso.nombre);
+        const ses = await registrarPerfilSupervisor(user, acceso.nombre, { permitirReactivar: acceso.estado === 'Activo' });
         await vincularUidEnAcceso(emailLimpio, user.uid);
         return ses;
     }
@@ -1242,14 +1243,13 @@ window.SUPERVISION_FB = (function () {
             try { await sdk.signOut(auth); } catch (e) {}
             return null;
         }
-        const perfil = await obtenerPerfilUsuario(user.uid);
-        if (perfil && perfil.estado === 'Deshabilitado') {
-            try { await sdk.signOut(auth); } catch (e) {}
-            return null;
-        }
+        const perfil = await obtenerPerfilUsuario(user.uid).catch(() => null);
         const nombreFinal = acceso.nombre || (perfil && perfil.nombre) || 'Supervisor';
-        if (!perfil || perfil.nombre !== nombreFinal) {
-            try { await registrarPerfilSupervisor(user, nombreFinal); } catch (e) {}
+        if (!perfil || perfil.nombre !== nombreFinal || perfil.estado !== 'Activo') {
+            try { await registrarPerfilSupervisor(user, nombreFinal, { permitirReactivar: acceso.estado === 'Activo' }); } catch (e) {}
+        }
+        if (String(acceso.linkedUid || '') !== String(user.uid || '')) {
+            vincularUidEnAcceso(user.email, user.uid).catch(() => {});
         }
         return {
             uid: user.uid,
@@ -2219,7 +2219,10 @@ window.SUPERVISION_FB = (function () {
         const esSuper = Boolean(curUser && esEmailSuperAdmin(curUser.email));
         try {
             const batch = sdk.writeBatch(db);
-            batch.update(sdk.doc(db, 'sup_supervisores', docId), {
+            const supRef = sdk.doc(db, 'sup_supervisores', docId);
+            const supSnap = await sdk.getDoc(supRef).catch(() => null);
+            let uidEfectivo = String(linkedUid || (supSnap && supSnap.exists() ? supSnap.data().linkedUid : '') || '').trim();
+            batch.update(supRef, {
                 estado: estadoNorm,
                 updatedAt: sdk.serverTimestamp()
             });
@@ -2227,6 +2230,9 @@ window.SUPERVISION_FB = (function () {
                 const accRef = sdk.doc(db, 'sup_accesos', emailNorm);
                 const accSnap = await sdk.getDoc(accRef);
                 if (accSnap.exists()) {
+                    if (!uidEfectivo && accSnap.data().linkedUid) {
+                        uidEfectivo = String(accSnap.data().linkedUid).trim();
+                    }
                     const upd = {
                         estado: estadoNorm,
                         updatedAt: sdk.serverTimestamp()
@@ -2237,8 +2243,8 @@ window.SUPERVISION_FB = (function () {
                     batch.update(accRef, upd);
                 }
             }
-            if (linkedUid) {
-                const usrRef = sdk.doc(db, 'sup_usuarios', linkedUid);
+            if (uidEfectivo) {
+                const usrRef = sdk.doc(db, 'sup_usuarios', uidEfectivo);
                 const usrSnap = await sdk.getDoc(usrRef);
                 if (usrSnap.exists() && (usrSnap.data().role !== 'admin' || esSuper)) {
                     const updUsr = {
@@ -2251,7 +2257,7 @@ window.SUPERVISION_FB = (function () {
                     batch.update(usrRef, updUsr);
                 }
                 if (estadoNorm === 'Deshabilitado' && esSuper) {
-                    const admRef = sdk.doc(db, 'sup_admins', linkedUid);
+                    const admRef = sdk.doc(db, 'sup_admins', uidEfectivo);
                     const admSnap = await sdk.getDoc(admRef);
                     if (admSnap.exists()) batch.delete(admRef);
                 }
@@ -3368,6 +3374,8 @@ window.SUPERVISION_FB = (function () {
         let supNombre = truncar(reporte.supervisor || user.displayName || '', 100);
         let targetSupervisorUid = user.uid;
         let esAdmin = false;
+        let diagAcceso = null;
+        let diagPerfil = null;
         try {
             esAdmin = await verificarEsAdmin(user);
             if (esAdmin && supNombre) {
@@ -3384,14 +3392,24 @@ window.SUPERVISION_FB = (function () {
                     targetSupervisorUid = resolvedUid || user.uid;
                 }
             } else if (!esAdmin) {
-                // Garantizar perfil activo en /sup_usuarios/{uid} antes de crear el reporte
+                // Garantizar perfil activo y nombre canónico antes de crear el reporte
                 const acceso = await obtenerAccesoPorEmail(user.email);
-                if (acceso && acceso.nombre && supNombre.length < 2) {
-                    supNombre = truncar(acceso.nombre, 100);
+                diagAcceso = acceso;
+                if (acceso && acceso.nombre) {
+                    const nombreAcceso = truncar(acceso.nombre, 100);
+                    if (nombreAcceso.length >= 2) {
+                        supNombre = nombreAcceso;
+                    }
                 }
                 const perfilActual = await obtenerPerfilUsuario(user.uid).catch(() => null);
-                if (!perfilActual && acceso && acceso.estado === 'Activo') {
-                    await registrarPerfilSupervisor(user, acceso.nombre || supNombre || 'Supervisor');
+                diagPerfil = perfilActual;
+                if (acceso && acceso.estado === 'Activo') {
+                    if (!perfilActual || perfilActual.estado !== 'Activo' || (acceso.nombre && perfilActual.nombre !== truncar(acceso.nombre, 100))) {
+                        await registrarPerfilSupervisor(user, acceso.nombre || supNombre || 'Supervisor', { permitirReactivar: true }).catch(() => {});
+                    }
+                    if (String(acceso.linkedUid || '') !== String(user.uid || '')) {
+                        vincularUidEnAcceso(user.email, user.uid).catch(() => {});
+                    }
                 }
             }
         } catch (e) {
@@ -3554,7 +3572,12 @@ window.SUPERVISION_FB = (function () {
                         esAdmin,
                         uidMatch: reporteDocData.supervisorUid === user.uid,
                         supervisorUid: reporteDocData.supervisorUid,
+                        supervisor: reporteDocData.supervisor,
+                        proyecto: reporteDocData.proyecto,
+                        accesoEstado: diagAcceso ? diagAcceso.estado : (esAdmin ? 'ADMIN' : 'NO_EXISTE'),
+                        perfilEstado: diagPerfil ? diagPerfil.estado : (esAdmin ? 'ADMIN' : 'NO_EXISTE'),
                         keysCount: Object.keys(reporteDocData).length,
+                        keys: Object.keys(reporteDocData),
                         fecha: reporteDocData.fecha,
                         fechaIso: reporteDocData.fechaIso,
                         tokenClaims
@@ -3684,21 +3707,26 @@ window.SUPERVISION_FB = (function () {
         if (!Array.isArray(hallazgosCreadosDrive) || !hallazgosCreadosDrive.length) return;
         await ensureInit();
         try {
-            const batch = sdk.writeBatch(db);
             const patches = [];
             hallazgosCreadosDrive.forEach((hd, idx) => {
                 const targetId = hallazgoIdsLocal[idx];
                 if (targetId && hd && hd.fotoAntesUrl) {
-                    const fotoLimpia = truncar(hd.fotoAntesUrl, 500);
-                    batch.update(sdk.doc(db, 'sup_hallazgos', targetId), {
-                        fotoAntesUrl: fotoLimpia,
-                        updatedAt: sdk.serverTimestamp()
-                    });
-                    patches.push({ id: targetId, fotoAntesUrl: fotoLimpia });
+                    patches.push({ id: targetId, fotoAntesUrl: truncar(hd.fotoAntesUrl, 500) });
                 }
             });
             if (patches.length > 0) {
-                await batch.commit();
+                const CHUNK_FOTOS = 5;
+                for (let i = 0; i < patches.length; i += CHUNK_FOTOS) {
+                    const slice = patches.slice(i, i + CHUNK_FOTOS);
+                    const batch = sdk.writeBatch(db);
+                    slice.forEach(p => {
+                        batch.update(sdk.doc(db, 'sup_hallazgos', p.id), {
+                            fotoAntesUrl: p.fotoAntesUrl,
+                            updatedAt: sdk.serverTimestamp()
+                        });
+                    });
+                    await batch.commit();
+                }
                 const cambiosNotif = [];
                 for (const p of patches) {
                     const prev = await obtenerDocEnCacheLocal('sup_hallazgos', p.id);

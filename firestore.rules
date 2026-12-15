@@ -69,28 +69,42 @@ service cloud.firestore {
         (isVerifiedUser() && exists(/databases/$(database)/documents/sup_admins/$(request.auth.uid)));
     }
 
-    function isAuthorizedSupervisor() {
+    function hasAuthorizedEmailDoc() {
       return isSignedIn() &&
         request.auth.token.email is string &&
-        exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower())) &&
+        exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower()));
+    }
+
+    function isAuthorizedSupervisor() {
+      return hasAuthorizedEmailDoc() &&
         get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.estado == 'Activo';
     }
 
     function isActiveUser() {
-      return isAuthorizedSupervisor() && (
-        !exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) ||
-        get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo'
+      return isAuthorizedSupervisor() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.estado == 'Activo' &&
+        get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.role in ['supervisor', 'admin'] &&
+        (
+          !(request.auth.token.email is string) ||
+          !exists(/databases/$(database)/documents/sup_accesos/$(authEmailLower())) ||
+          get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.estado == 'Activo'
+        )
       );
     }
 
-    function authorizedSupervisorName() {
-      return get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre;
+    function matchesAuthorizedSupervisorName(name) {
+      return (hasAuthorizedEmailDoc() && name == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre) ||
+        (isSignedIn() &&
+          exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)) &&
+          name == get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.nombre);
     }
 
     function ownsSupervisorRecord(data) {
       return isActiveUser() && (
         data.supervisorUid == request.auth.uid ||
-        data.supervisor == authorizedSupervisorName()
+        matchesAuthorizedSupervisorName(data.supervisor)
       );
     }
 
@@ -596,9 +610,9 @@ service cloud.firestore {
             isOwner(uid) &&
             isAuthorizedSupervisor() &&
             incoming().role == existing().role &&
-            incoming().estado == existing().estado &&
+            (incoming().estado == existing().estado || incoming().estado == 'Activo') &&
             incoming().nombre == get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'photoUrl', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['nombre', 'photoUrl', 'estado', 'updatedAt'])
           )
         );
       allow delete: if isValidId(uid) && (
@@ -642,11 +656,11 @@ service cloud.firestore {
     // 6. Scheduled Supervisions (Owner/Admin Scoped + Terminal State Lock + Allowlist Gated)
     match /sup_programaciones/{progId} {
       allow get: if isValidId(progId) &&
-        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())));
+        (isAdmin() || (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || matchesAuthorizedSupervisorName(existing().supervisor))));
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
-          resource.data.supervisor == authorizedSupervisorName()
+          matchesAuthorizedSupervisorName(resource.data.supervisor)
         )
       );
       allow create: if isValidId(progId) && isValidSupProgramacion(incoming()) &&
@@ -686,13 +700,13 @@ service cloud.firestore {
     match /sup_reportes/{reporteId} {
       allow get: if isValidId(reporteId) && (
         isAdmin() ||
-        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())) ||
+        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || matchesAuthorizedSupervisorName(existing().supervisor))) ||
         (resource != null && existing().eliminado == false && clientMatchesScope(existing()))
       );
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
-          resource.data.supervisor == authorizedSupervisorName()
+          matchesAuthorizedSupervisorName(resource.data.supervisor)
         )
       ) || (
         isAuthorizedClient() &&
@@ -731,13 +745,13 @@ service cloud.firestore {
     match /sup_hallazgos/{hallazgoId} {
       allow get: if isValidId(hallazgoId) && (
         isAdmin() ||
-        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || existing().supervisor == authorizedSupervisorName())) ||
+        (isActiveUser() && (resource == null || existing().supervisorUid == request.auth.uid || matchesAuthorizedSupervisorName(existing().supervisor))) ||
         (resource != null && (!('eliminado' in existing()) || existing().eliminado != true) && clientMatchesScope(existing()))
       );
       allow list: if isAdmin() || (
         isActiveUser() && (
           resource.data.supervisorUid == request.auth.uid ||
-          resource.data.supervisor == authorizedSupervisorName()
+          matchesAuthorizedSupervisorName(resource.data.supervisor)
         )
       ) || (
         isAuthorizedClient() &&
@@ -782,17 +796,17 @@ service cloud.firestore {
     // 9. Per-Supervisor Incremental Delta Inbox (Zero Composite Index, Strictly Owner/Admin Scoped)
     match /sup_bandeja/{supNombre}/cambios/{cambioId} {
       allow get: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
-        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+        (isAdmin() || (isActiveUser() && matchesAuthorizedSupervisorName(supNombre)));
       allow list: if isValidString(supNombre, 2, 100) &&
-        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+        (isAdmin() || (isActiveUser() && matchesAuthorizedSupervisorName(supNombre)));
       allow create: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
         isValidSupCambio(incoming()) &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+        (isAdmin() || (isActiveUser() && matchesAuthorizedSupervisorName(supNombre)));
       allow update: if isValidString(supNombre, 2, 100) && isValidId(cambioId) &&
         isValidSupCambio(incoming()) &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || (isActiveUser() && supNombre == authorizedSupervisorName()));
+        (isAdmin() || (isActiveUser() && matchesAuthorizedSupervisorName(supNombre)));
       allow delete: if isValidString(supNombre, 2, 100) && isValidId(cambioId) && isAdmin();
     }
 

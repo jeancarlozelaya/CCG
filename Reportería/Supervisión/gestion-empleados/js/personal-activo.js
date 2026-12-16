@@ -1,3 +1,16 @@
+
+function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+    const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+        ? window.PB_PERFILES.obtenerScriptUrl()
+        : (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '');
+    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+        ? window.PB_PERFILES.obtenerActivo()
+        : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+    const pid = perfil ? encodeURIComponent(perfil.id || '') : '';
+    const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+    return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+}
+
         let datos = { activos: [], ingresos: [], egresos: [], ausencias: [], disciplina: [], evaluaciones: [], incidentes: [] };
         let colaboradoresActivos = [];
         let colaboradoresEgresos = [];
@@ -58,7 +71,20 @@
 
         async function cargarPermisosCache() {
             const permCache = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = (permCache && permCache.datos) ? permCache.datos : [];
+            if (permCache && permCache.datos) {
+                solicitudesPermisos = permCache.datos;
+            } else if (navigator.onLine) {
+                try {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
+                    });
+                    const data = await resp.json();
+                    if (data && data.success) {
+                        solicitudesPermisos = (data.permisos || data.solicitudes || []);
+                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
+                    }
+                } catch (e) {}
+            }
         }
 
         async function cargarYRenderizar() {
@@ -104,10 +130,6 @@
                     ? `<div class="mb-1"><span class="badge-offline-pending"><i class="fas fa-clock me-1"></i>Pendiente Sync</span></div>`
                     : '';
 
-                const autorHtml = (typeof renderBadgeAutorHtml === 'function' && col.modificadoPor)
-                    ? `<div class="mb-2" style="display:flex;justify-content:center;">${renderBadgeAutorHtml(col.modificadoPor, col.modificadoPorFoto || '', '', { size: 18 })}</div>`
-                    : '';
-
                 const botonesAdmin = esAdmin
                     ? `<button class="btn btn-warning btn-sm btn-action btn-edit" data-identidad="${col.identidad}" title="Editar"><i class="fas fa-edit"></i></button>
                        <button class="btn btn-danger btn-sm btn-action btn-delete" data-identidad="${col.identidad}" title="Eliminar"><i class="fas fa-trash"></i></button>`
@@ -124,7 +146,6 @@
                             <h6>${col.nombre}</h6>
                             <p>${col.identidad}</p>
                             ${badgePend}
-                            ${autorHtml}
                             <div class="actions">
                                 <button class="btn btn-secondary btn-sm btn-action btn-historial" data-identidad="${col.identidad}" title="Ver Historial"><i class="fas fa-history"></i></button>
                                 <button class="btn ${botonContactoClase} btn-sm btn-action btn-contacto"
@@ -173,13 +194,13 @@
         }
 
         function mostrarFoto(colaborador) {
-            const esEgresado = false;
+            const esEgresado = colaboradoresEgresos.some(c => c.identidad === colaborador.identidad);
             const tieneFoto = colaborador.fotoUrl && colaborador.fotoUrl.trim() !== '';
             const isMobile = window.innerWidth < 576;
 
-            const estadoColor = '#2ecc71';
-            const estadoBg = 'rgba(46, 204, 113, 0.1)';
-            const estadoIcono = 'fa-user-check';
+            const estadoColor = esEgresado ? '#e74c3c' : '#2ecc71';
+            const estadoBg = esEgresado ? 'rgba(231, 76, 60, 0.1)' : 'rgba(46, 204, 113, 0.1)';
+            const estadoIcono = esEgresado ? 'fa-user-slash' : 'fa-user-check';
 
             let fotoHtml = '';
             if (tieneFoto) {
@@ -274,7 +295,7 @@
                 background: 'transparent',
                 backdrop: 'rgba(0, 0, 0, 0.8)',
                 customClass: {
-                    popup: 'animated fadeInDown pb-swal-photo-popup',
+                    popup: 'pb-swal-photo-popup animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -606,7 +627,7 @@
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'animated fadeInDown',
+                    popup: 'pb-swal-photo-popup animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -824,7 +845,7 @@
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'animated fadeInDown',
+                    popup: 'pb-swal-photo-popup animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -1298,6 +1319,9 @@
                     }
 
                     await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('col') : ('env_col_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
                         titulo: `Editar Colaborador: ${datosNuevos.nombre}`,
                         detalle: `Identidad: ${datosNuevos.identidad} (${datosNuevos.duracionContrato})`,
                         destino: 'principal',
@@ -1309,21 +1333,10 @@
                         fotos
                     });
 
-                    const autorAct = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
-                    const ahoraIso = new Date().toISOString();
-
                     await PB_DB.actualizarDatosPrincipales(cache => {
                         const actualizarLista = (lista) => (lista || []).map(item =>
                             item.identidad === colaborador.identidad && item.nombre === colaborador.nombre
-                                ? {
-                                    ...item,
-                                    ...datosNuevos,
-                                    fotoUrl: nuevaFotoUrl,
-                                    modificadoPor: autorAct.nombre,
-                                    modificadoPorFoto: autorAct.foto,
-                                    modificadoEn: ahoraIso,
-                                    _pendienteSync: true
-                                }
+                                ? { ...item, ...datosNuevos, fotoUrl: nuevaFotoUrl, _pendienteSync: true }
                                 : item
                         );
                         cache.activos = actualizarLista(cache.activos);
@@ -1388,6 +1401,9 @@
                         const { _pendienteSync, ...colLimpio } = colaborador;
 
                         await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('col') : ('env_col_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
                             titulo: `Egresar Colaborador: ${colaborador.nombre}`,
                             detalle: `${formatearFecha(fechaEgreso)} - ${razon}`,
                             destino: 'principal',
@@ -1399,23 +1415,14 @@
                             }
                         });
 
-                        const autorEg = (typeof obtenerUsuarioActualSup === 'function') ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
-                        const ahoraIso = new Date().toISOString();
-
                         await PB_DB.actualizarDatosPrincipales(cache => {
                             cache.activos = (cache.activos || []).filter(c => !(c.identidad === colaborador.identidad && c.nombre === colaborador.nombre));
                             cache.egresos = [...(cache.egresos || []), {
                                 ...colLimpio,
                                 fechaEgreso,
                                 razon,
-                                modificadoPor: autorEg.nombre,
-                                modificadoPorFoto: autorEg.foto,
-                                modificadoEn: ahoraIso,
                                 _pendienteSync: true
                             }];
-                            if (typeof rectificarAsistenciaEnCache === 'function') {
-                                rectificarAsistenciaEnCache(cache, [fechaEgreso]);
-                            }
                             return cache;
                         });
 

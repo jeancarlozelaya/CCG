@@ -103,7 +103,9 @@
             .examen-historial-item .btn-ver-pdf { width: 100%; text-align: center; }
         }
     </style>
+    <script src="../../../../js/auth-config.js"></script>
     <script src="../../../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
@@ -111,9 +113,15 @@
         <div class="card mb-4" id="vista-temas">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <span><i class="fas fa-book me-2"></i>Temas Impartidos</span>
-                <button class="btn btn-light btn-sm" id="btn-refrescar-examenes">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span id="badge-tema-activo-actual" class="badge bg-info text-dark d-none" style="font-size:0.78rem;"></span>
+                    <button class="btn btn-primary btn-sm" id="btn-config-tema-activo" title="Configurar tema activo de participación">
+                        <i class="fas fa-bullhorn me-1"></i>Tema Activo
+                    </button>
+                    <button class="btn btn-light btn-sm" id="btn-refrescar-examenes">
                     <i class="fas fa-sync-alt me-1"></i>Actualizar
                 </button>
+                </div>
             </div>
             <div class="card-body">
                 <div id="contenedor-temas" class="row g-3"></div>
@@ -152,11 +160,38 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+    <script src="../../../../js/endpoints.js"></script>
     <script src="../js/perfiles.js"></script>
     <script src="../js/config.js"></script>
     <script src="../js/db.js"></script>
     <script>
+
+function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+    const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+        ? window.PB_PERFILES.obtenerScriptUrl()
+        : (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '');
+    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+        ? window.PB_PERFILES.obtenerActivo()
+        : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+    const pid = perfil ? encodeURIComponent(perfil.id || '') : '';
+    const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+    return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+}
+
         let examenes = [];
+        let temaActivoActual = { tema: '', activo: false };
+        function actualizarBadgeTemaActivo(cfg) {
+            temaActivoActual = cfg && typeof cfg === 'object' ? cfg : { tema: '', activo: false };
+            const badge = document.getElementById('badge-tema-activo-actual');
+            if (!badge) return;
+            if (temaActivoActual.tema) {
+                badge.classList.remove('d-none');
+                badge.className = temaActivoActual.activo ? 'badge bg-success' : 'badge bg-secondary';
+                badge.innerHTML = '<i class="fas fa-bullhorn me-1"></i>' + (temaActivoActual.activo ? 'Activo: ' : 'Pausado: ') + String(temaActivoActual.tema).replace(/[<>&"]/g, '');
+            } else {
+                badge.classList.add('d-none');
+            }
+        }
         let examenesAgrupadosPorTema = {};
         let colaboradoresActivos = [];
         let colaboradoresEgresos = [];
@@ -185,25 +220,55 @@
             colaboradoresEgresos = p.egresos || [];
         }
 
-        async function cargarExamenes() {
+        async function cargarExamenes(forzarRed = false) {
             const containerTemas = $('#contenedor-temas');
             $('#detalle-tema-container, #historial-auxiliar-container').hide();
             $('#vista-temas').show();
 
             const cached = await PB_DB.obtenerCache('examenes');
-            examenes = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-
-            if (examenes.length === 0) {
-                containerTemas.html(`
-                    <div class="col-12 text-center p-5">
-                        <i class="fas fa-inbox" style="font-size: 4rem; color: #bdc3c7; display: block; margin-bottom: 15px;"></i>
-                        <h5 class="text-muted">No hay evaluaciones registradas</h5>
-                        <p class="text-muted small">Aún no se han registrado evaluaciones en este perfil.</p>
-                    </div>`);
-                return;
+            if (cached && cached.datos && !forzarRed) {
+                examenes = cached.datos;
+                agruparExamenesPorTema();
+                mostrarTemas();
+            } else {
+                containerTemas.html('<div class="col-12 text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando evaluaciones...</p></div>');
             }
-            agruparExamenesPorTema();
-            mostrarTemas();
+
+            if (navigator.onLine && (forzarRed || !cached)) {
+                try {
+                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_examenes'));
+                    const data = await response.json();
+                    if (data.error) throw new Error(data.error);
+
+                    examenes = data.examenes || [];
+                    if (data.temaActivo) actualizarBadgeTemaActivo(data.temaActivo);
+                    await PB_DB.guardarCache('examenes', examenes);
+
+                    if (examenes.length === 0) {
+                        containerTemas.html(`
+                            <div class="col-12 text-center p-5">
+                                <i class="fas fa-inbox" style="font-size: 4rem; color: #bdc3c7; display: block; margin-bottom: 15px;"></i>
+                                <h5 class="text-muted">No hay evaluaciones registradas</h5>
+                                <p class="text-muted small">Aún no se han cargado evaluaciones en el sistema.</p>
+                            </div>`);
+                        return;
+                    }
+                    agruparExamenesPorTema();
+                    mostrarTemas();
+                } catch (error) {
+                    console.error('Error cargando evaluaciones:', error);
+                    if (!cached) {
+                        containerTemas.html(`
+                            <div class="col-12">
+                                <div class="alert alert-danger text-center">
+                                    <i class="fas fa-exclamation-triangle me-2"></i>
+                                    Error de conexión al cargar las evaluaciones.
+                                    <br><button class="btn btn-primary btn-sm mt-2" onclick="cargarExamenes(true)"><i class="fas fa-sync-alt me-2"></i>Reintentar</button>
+                                </div>
+                            </div>`);
+                    }
+                }
+            }
         }
 
         function agruparExamenesPorTema() {
@@ -399,12 +464,37 @@
             }
 
             async function cargarDatosAuxiliares() {
-                const cached = await PB_DB.obtenerCache('examenes');
-                examenes = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-                agruparExamenesPorTema();
-                const temaDataActual = examenesAgrupadosPorTema[temaActual + '|' + fechaActual];
-                if (temaDataActual) {
-                    actualizarVista(temaDataActual);
+                if (!navigator.onLine) return;
+                const estadoAnterior = JSON.stringify(examenes);
+                try {
+                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_examenes'));
+                    const data = await response.json();
+                    if (data.error) return;
+
+                    const nuevosExamenes = data.examenes || [];
+                    const hayCambios = estadoAnterior !== JSON.stringify(nuevosExamenes);
+                    examenes = nuevosExamenes;
+                    await PB_DB.guardarCache('examenes', examenes);
+                    agruparExamenesPorTema();
+
+                    const temaDataActual = examenesAgrupadosPorTema[temaActual + '|' + fechaActual];
+                    if (temaDataActual) {
+                        const prev = JSON.parse(estadoAnterior || '[]').filter(ex => ex.tema === temaActual && ex.fecha === fechaActual);
+                        actualizarVista(temaDataActual);
+                        if (hayCambios) {
+                            const idsPrev = new Set(prev.map(ex => ex.identidad));
+                            const nuevos = temaDataActual.examenes.filter(ex => !idsPrev.has(ex.identidad));
+                            if (nuevos.length > 0) {
+                                Swal.fire({
+                                    toast: true, position: 'top-end', icon: 'info',
+                                    title: `📝 ${nuevos.length} nuevo(s) examen(es) agregado(s)`,
+                                    showConfirmButton: false, timer: 2000
+                                });
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.error('Error en auto-refresh:', e);
                 }
             }
 
@@ -514,6 +604,72 @@
             $('#detalle-tema-container').hide();
             $('#historial-auxiliar-container').show();
         }
+    
+        (function initTemaActivoBtn() {
+            const btn = document.getElementById('btn-config-tema-activo');
+            if (!btn) return;
+            btn.addEventListener('click', async () => {
+                const perfil = (window.PB_PERFILES && window.PB_PERFILES.obtenerActivo()) || null;
+                if (!perfil) {
+                    Swal.fire({ icon: 'info', title: 'Sin perfil activo', text: 'Selecciona un perfil de proyecto primero.' });
+                    return;
+                }
+                const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+                const res = await Swal.fire({
+                    title: 'Tema Activo de Participación',
+                    html: `
+                        <div class="text-start">
+                            <p class="small text-muted mb-3">Configura el tema de charla o capacitación visible en Gestión y Bienestar para este proyecto.</p>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold small">Nombre del Tema *</label>
+                                <input type="text" id="swal-tema-nombre" class="form-control" value="${esc(temaActivoActual.tema || '')}" placeholder="Ej: Seguridad Industrial y Uso de EPP">
+                            </div>
+                            <div class="form-check form-switch">
+                                <input class="form-check-input" type="checkbox" id="swal-tema-activo" ${temaActivoActual.activo ? 'checked' : ''}>
+                                <label class="form-check-label fw-semibold small" for="swal-tema-activo">Habilitar registro de participación para colaboradores</label>
+                            </div>
+                        </div>`,
+                    showCancelButton: true,
+                    confirmButtonText: '<i class="fas fa-save me-1"></i> Guardar tema',
+                    cancelButtonText: 'Cancelar',
+                    preConfirm: () => {
+                        const tema = (document.getElementById('swal-tema-nombre').value || '').trim();
+                        const activo = document.getElementById('swal-tema-activo').checked;
+                        if (activo && !tema) {
+                            Swal.showValidationMessage('Escribe el nombre del tema para poder activarlo.');
+                            return false;
+                        }
+                        return { tema, activo };
+                    }
+                });
+                if (!res.isConfirmed || !res.value) return;
+                Swal.fire({ title: 'Guardando tema...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                try {
+                    const url = (window.PB_PERFILES && window.PB_PERFILES.obtenerScriptUrl()) || obtenerUrlServidorGlobal();
+                    const autor = typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
+                    const body = new URLSearchParams();
+                    body.append('accion', 'guardar_tema_participacion');
+                    body.append('perfilId', perfil.id);
+                    if (perfil.spreadsheetId) body.append('spreadsheetId', perfil.spreadsheetId);
+                    body.append('envioId', typeof generarEnvioId === 'function' ? generarEnvioId('tema') : ('env_tema_' + Date.now()));
+                    body.append('autorNombre', autor.nombre || '');
+                    body.append('autorFoto', autor.foto || '');
+                    body.append('tema', res.value.tema);
+                    body.append('activo', res.value.activo ? 'true' : 'false');
+                    const r = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                        body: body.toString()
+                    });
+                    const d = await r.json();
+                    if (!d || d.success === false || d.error) throw new Error((d && (d.error || d.mensaje)) || 'No se pudo guardar el tema.');
+                    actualizarBadgeTemaActivo({ tema: res.value.tema, activo: res.value.activo });
+                    Swal.fire({ icon: 'success', title: 'Tema actualizado', text: res.value.activo ? 'El registro de participación ya está activo.' : 'El tema fue guardado en estado pausado.', timer: 1800, showConfirmButton: false });
+                } catch (err) {
+                    Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo conectar con el servidor.' });
+                }
+            });
+        })();
     </script>
 </body>
 </html>

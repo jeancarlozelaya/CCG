@@ -1,3 +1,16 @@
+
+function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+    const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+        ? window.PB_PERFILES.obtenerScriptUrl()
+        : (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '');
+    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+        ? window.PB_PERFILES.obtenerActivo()
+        : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+    const pid = perfil ? encodeURIComponent(perfil.id || '') : '';
+    const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+    return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+}
+
         let encuestas = [];
         let encuestasAgrupadasPorPeriodo = {};
         let colaboradoresActivos = [];
@@ -33,25 +46,55 @@
             colaboradoresEgresos = datos.egresos || [];
         }
 
-        async function cargarEncuestas() {
+        async function cargarEncuestas(forzarRed = false) {
             const containerTemas = $('#contenedor-temas-encuestas');
             $('#detalle-encuesta-container, #historial-encuesta-container').hide();
             $('#vista-periodos').show();
 
             const cached = await PB_DB.obtenerCache('encuestas');
-            encuestas = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-
-            if (encuestas.length === 0) {
-                containerTemas.html(`
-                    <div class="col-12 text-center p-5">
-                        <i class="fas fa-inbox" style="font-size: 4rem; color: #bdc3c7; display: block; margin-bottom: 15px;"></i>
-                        <h5 class="text-muted">No hay encuestas registradas</h5>
-                        <p class="text-muted small">Aún no se han registrado encuestas de clima laboral en este perfil.</p>
-                    </div>`);
-                return;
+            if (cached && cached.datos && !forzarRed) {
+                encuestas = cached.datos;
+                agruparEncuestasPorPeriodo();
+                mostrarPeriodosEncuestas();
+            } else {
+                containerTemas.html('<div class="col-12 text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando encuestas...</p></div>');
             }
-            agruparEncuestasPorPeriodo();
-            mostrarPeriodosEncuestas();
+
+            if (navigator.onLine && (forzarRed || !cached)) {
+                try {
+                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_encuestas'));
+                    if (!response.ok) throw new Error('Error HTTP: ' + response.status);
+                    const data = await response.json();
+                    if (data.error) throw new Error(data.error);
+
+                    encuestas = data.encuestas || [];
+                    await PB_DB.guardarCache('encuestas', encuestas);
+
+                    if (encuestas.length === 0) {
+                        containerTemas.html(`
+                            <div class="col-12 text-center p-5">
+                                <i class="fas fa-inbox" style="font-size: 4rem; color: #bdc3c7; display: block; margin-bottom: 15px;"></i>
+                                <h5 class="text-muted">No hay encuestas registradas</h5>
+                                <p class="text-muted small">Aún no se han realizado encuestas de clima laboral.</p>
+                            </div>`);
+                        return;
+                    }
+                    agruparEncuestasPorPeriodo();
+                    mostrarPeriodosEncuestas();
+                } catch (error) {
+                    console.error('Error cargando encuestas:', error);
+                    if (!cached) {
+                        containerTemas.html(`
+                            <div class="col-12">
+                                <div class="alert alert-danger text-center">
+                                    <i class="fas fa-exclamation-triangle me-2"></i>
+                                    Error de conexión al cargar las encuestas: ${error.message}
+                                    <br><button class="btn btn-primary btn-sm mt-2" onclick="cargarEncuestas(true)"><i class="fas fa-sync-alt me-2"></i>Reintentar</button>
+                                </div>
+                            </div>`);
+                    }
+                }
+            }
         }
 
         function agruparEncuestasPorPeriodo() {
@@ -479,10 +522,18 @@
                 seg--;
                 if (seg <= 0) {
                     seg = 5;
-                    const cached = await PB_DB.obtenerCache('encuestas');
-                    encuestas = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-                    agruparEncuestasPorPeriodo();
-                    renderColaboradoresGrid($('#buscador-colaboradores-encuesta').val() || '');
+                    if (navigator.onLine) {
+                        try {
+                            const res = await fetch(_pbObtenerUrlPerfilAccion('obtener_encuestas'));
+                            const data = await res.json();
+                            if (!data.error) {
+                                encuestas = data.encuestas || [];
+                                await PB_DB.guardarCache('encuestas', encuestas);
+                                agruparEncuestasPorPeriodo();
+                                renderColaboradoresGrid($('#buscador-colaboradores-encuesta').val() || '');
+                            }
+                        } catch (e) {}
+                    }
                 }
                 $('#tiempo-refresh-encuestas').text(`⌛ ${seg}s`);
             }, 1000);

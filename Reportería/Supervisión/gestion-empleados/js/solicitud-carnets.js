@@ -1,3 +1,16 @@
+
+function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+    const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+        ? window.PB_PERFILES.obtenerScriptUrl()
+        : (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '');
+    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+        ? window.PB_PERFILES.obtenerActivo()
+        : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+    const pid = perfil ? encodeURIComponent(perfil.id || '') : '';
+    const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+    return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+}
+
         let datos = { activos: [], egresos: [], ausencias: [], disciplina: [], evaluaciones: [], incidentes: [] };
         let colaboradoresActivos = [];
         let colaboradoresEgresos = [];
@@ -109,7 +122,20 @@
 
         async function cargarPermisosCache() {
             const permCache = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = (permCache && permCache.datos) ? permCache.datos : [];
+            if (permCache && permCache.datos) {
+                solicitudesPermisos = permCache.datos;
+            } else if (navigator.onLine) {
+                try {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
+                    });
+                    const data = await resp.json();
+                    if (data && data.success) {
+                        solicitudesPermisos = (data.carnets || data.solicitudes || []);
+                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
+                    }
+                } catch (e) {}
+            }
         }
 
         async function cargarDatosBase() {
@@ -121,6 +147,28 @@
             evaluaciones = datos.evaluaciones || [];
             incidentes = datos.incidentes || [];
             await cargarPermisosCache();
+        }
+
+        async function fetchConReintento(url, options = {}, reintentos = 2) {
+            let ultimoError;
+            for (let i = 0; i <= reintentos; i++) {
+                try {
+                    const resp = await fetch(url, {
+                        credentials: 'omit',
+                        redirect: 'follow',
+                        cache: 'no-store',
+                        ...options
+                    });
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    return resp;
+                } catch (err) {
+                    ultimoError = err;
+                    if (i < reintentos) {
+                        await new Promise(r => setTimeout(r, 700 * (i + 1)));
+                    }
+                }
+            }
+            throw ultimoError;
         }
 
         async function aplicarPendientesLocales(lista) {
@@ -144,14 +192,59 @@
             });
         }
 
-        async function cargarSolicitudes() {
+        async function cargarSolicitudes(forzarRed = false) {
+            const container = $('#contenedor-carnets');
             const $avisoRed = $('#aviso-red-carnets');
             $avisoRed.hide().text('');
 
             const cached = await PB_DB.obtenerCache('carnets');
-            const base = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-            listaSolicitudes = await aplicarPendientesLocales(base);
-            renderSolicitudes();
+
+            if (cached && cached.datos && !forzarRed) {
+                listaSolicitudes = await aplicarPendientesLocales(cached.datos);
+                renderSolicitudes();
+            } else {
+                container.html('<div class="text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando solicitudes de carnet...</p></div>');
+            }
+
+            if (navigator.onLine) {
+                try {
+                    const response = await fetchConReintento(_pbObtenerUrlPerfilAccion('obtener_carnets'), { method: 'GET' }, 2);
+                    const data = await response.json();
+                    if (data && data.success) {
+                        const lista = await aplicarPendientesLocales((data.carnets || data.solicitudes || []));
+                        listaSolicitudes = lista;
+                        await PB_DB.guardarCache('carnets', lista);
+                        renderSolicitudes();
+                        PB_DB.notificarCambio('carnets_actualizados');
+                    } else if (!cached) {
+                        mostrarVacio(container);
+                    }
+                } catch (error) {
+                    console.warn('No se pudieron actualizar las solicitudes de carnet desde el servidor:', error);
+                    if (cached && cached.datos) {
+                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con el servidor en este momento. Mostrando copia local.').show();
+                        listaSolicitudes = await aplicarPendientesLocales(cached.datos);
+                        renderSolicitudes();
+                    } else {
+                        container.html(`
+                            <div class="alert alert-danger text-center">
+                                <i class="fas fa-exclamation-triangle me-2"></i>
+                                Error al cargar las solicitudes (${escapeHtml(error.message)}).
+                                <div class="mt-2">
+                                    <button class="btn btn-sm btn-outline-danger" onclick="cargarSolicitudes(true)">
+                                        <i class="fas fa-redo me-1"></i>Reintentar
+                                    </button>
+                                </div>
+                            </div>`);
+                    }
+                }
+            } else if (!cached) {
+                container.html(`
+                    <div class="alert alert-warning text-center">
+                        <i class="fas fa-plane me-2"></i>
+                        Modo offline: aún no hay solicitudes guardadas localmente.
+                    </div>`);
+            }
         }
 
         function obtenerFiltradas() {
@@ -353,11 +446,34 @@
         }
 
         async function enviarMarcadoVista(items, descripcion) {
+            if (navigator.onLine) {
+                try {
+                    const body = new URLSearchParams();
+                    body.append('accion', 'marcar_vista_carnet');
+                    body.append('items', JSON.stringify(items));
+
+                    const resp = await fetchConReintento(CARNETS_SCRIPT_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                        body: body.toString()
+                    }, 1);
+
+                    const resJson = await resp.json();
+                    if (!resJson.success) throw new Error(resJson.error || 'Error en servidor');
+                    return { online: true };
+                } catch (err) {
+                    console.warn('Fallo envío inmediato de vista en carnets, encolando offline:', err);
+                }
+            }
+
             await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('carnet') : ('env_carnet_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
                 titulo: 'Marcar Solicitud(es) de Carnet como Vista',
                 detalle: descripcion,
                 destino: 'carnets',
-                accion: 'marcar_vista',
+                accion: 'marcar_vista_carnets',
                 payload: { items }
             });
             return { online: false };

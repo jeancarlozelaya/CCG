@@ -105,7 +105,9 @@
             font-weight: 600;
         }
     </style>
+    <script src="../../../../js/auth-config.js"></script>
     <script src="../../../../js/pibrisa-core.js"></script>
+    <script>if (window.PibrisaAuth) window.PibrisaAuth.requireSession();</script>
 </head>
 <body class="subpage-body">
     <div class="container-fluid">
@@ -129,6 +131,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+    <script src="../../../../js/endpoints.js"></script>
     <script src="../js/perfiles.js"></script>
     <script src="../js/config.js"></script>
     <script src="../js/db.js"></script>
@@ -186,7 +189,20 @@
 
         async function cargarPermisosCache() {
             const permCache = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = (permCache && permCache.datos) ? permCache.datos : [];
+            if (permCache && permCache.datos) {
+                solicitudesPermisos = permCache.datos;
+            } else if (navigator.onLine) {
+                try {
+                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
+                    });
+                    const data = await resp.json();
+                    if (data && data.success) {
+                        solicitudesPermisos = data.solicitudes || [];
+                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
+                    }
+                } catch (e) {}
+            }
         }
 
         async function cargarDatosBase() {
@@ -198,6 +214,28 @@
             evaluaciones = datos.evaluaciones || [];
             incidentes = datos.incidentes || [];
             await cargarPermisosCache();
+        }
+
+        async function fetchConReintento(url, options = {}, reintentos = 2) {
+            let ultimoError;
+            for (let i = 0; i <= reintentos; i++) {
+                try {
+                    const resp = await fetch(url, {
+                        credentials: 'omit',
+                        redirect: 'follow',
+                        cache: 'no-store',
+                        ...options
+                    });
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    return resp;
+                } catch (err) {
+                    ultimoError = err;
+                    if (i < reintentos) {
+                        await new Promise(r => setTimeout(r, 700 * (i + 1)));
+                    }
+                }
+            }
+            throw ultimoError;
         }
 
         async function aplicarPendientesLocales(lista) {
@@ -221,14 +259,59 @@
             });
         }
 
-        async function cargarSugerencias() {
+        async function cargarSugerencias(forzarRed = false) {
+            const container = $('#contenedor-sugerencias');
             const $avisoRed = $('#aviso-red-sugerencias');
             $avisoRed.hide().text('');
 
             const cached = await PB_DB.obtenerCache('sugerencias');
-            const base = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-            listaSugerencias = await aplicarPendientesLocales(base);
-            renderSugerencias(listaSugerencias);
+
+            if (cached && cached.datos && !forzarRed) {
+                listaSugerencias = await aplicarPendientesLocales(cached.datos);
+                renderSugerencias(listaSugerencias);
+            } else {
+                container.html('<div class="text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando sugerencias...</p></div>');
+            }
+
+            if (navigator.onLine) {
+                try {
+                    const response = await fetchConReintento(_pbObtenerUrlPerfilAccion('obtener_buzon'), { method: 'GET' }, 2);
+                    const data = await response.json();
+                    if (data && data.success) {
+                        const lista = await aplicarPendientesLocales(data.sugerencias || []);
+                        listaSugerencias = lista;
+                        await PB_DB.guardarCache('sugerencias', lista);
+                        renderSugerencias(lista);
+                        PB_DB.notificarCambio('sugerencias_actualizadas');
+                    } else if (!cached) {
+                        mostrarVacio(container);
+                    }
+                } catch (error) {
+                    console.warn('No se pudieron actualizar las sugerencias desde el servidor:', error);
+                    if (cached && cached.datos) {
+                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con el servidor en este momento. Mostrando copia local.').show();
+                        listaSugerencias = await aplicarPendientesLocales(cached.datos);
+                        renderSugerencias(listaSugerencias);
+                    } else {
+                        container.html(`
+                            <div class="alert alert-danger text-center">
+                                <i class="fas fa-exclamation-triangle me-2"></i>
+                                Error al cargar las sugerencias (${escapeHtml(error.message)}).
+                                <div class="mt-2">
+                                    <button class="btn btn-sm btn-outline-danger" onclick="cargarSugerencias(true)">
+                                        <i class="fas fa-redo me-1"></i>Reintentar
+                                    </button>
+                                </div>
+                            </div>`);
+                    }
+                }
+            } else if (!cached) {
+                container.html(`
+                    <div class="alert alert-warning text-center">
+                        <i class="fas fa-plane me-2"></i>
+                        Modo offline: aún no hay sugerencias guardadas localmente.
+                    </div>`);
+            }
         }
 
         function mostrarVacio(container) {
@@ -338,11 +421,34 @@
         }
 
         async function enviarMarcadoVista(items, descripcion) {
+            if (navigator.onLine) {
+                try {
+                    const body = new URLSearchParams();
+                    body.append('accion', 'marcar_vista_buzon');
+                    body.append('items', JSON.stringify(items));
+
+                    const resp = await fetchConReintento(BUZON_SCRIPT_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+                        body: body.toString()
+                    }, 1);
+
+                    const resJson = await resp.json();
+                    if (!resJson.success) throw new Error(resJson.error || 'Error en servidor');
+                    return { online: true };
+                } catch (err) {
+                    console.warn('Fallo envío inmediato de vista, encolando offline:', err);
+                }
+            }
+
             await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('buzon') : ('env_buzon_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
                 titulo: 'Marcar Sugerencia(s) como Vista',
                 detalle: descripcion,
                 destino: 'buzon',
-                accion: 'marcar_vista',
+                accion: 'marcar_vista_buzon',
                 payload: { items }
             });
             return { online: false };

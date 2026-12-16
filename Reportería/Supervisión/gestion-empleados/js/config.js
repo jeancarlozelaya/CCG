@@ -1,153 +1,161 @@
-// ==================== URLS Y CONSTANTES (GESTIÓN DE EMPLEADOS GLOBAL - APPS SCRIPT) ====================
-// Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas) aún no se conecta a Apps Script.
-const BUZON_SCRIPT_URL = '';
-const CARNETS_SCRIPT_URL = '';
-const PERMISOS_GESTION_URL = '';
-const SCRIPT_URL_EXAMENES = '';
-const ENCUESTAS_SCRIPT_URL = '';
-
-function getScriptUrlGlobal() {
-    if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function') {
-        return window.PB_PERFILES.obtenerScriptUrl();
-    }
+// ==================== URLS Y CONSTANTES (SERVIDOR UNIFICADO POR PERFIL) ====================
+function obtenerUrlServidorGlobal() {
+    try {
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function') {
+            return window.PB_PERFILES.obtenerScriptUrl();
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.obtenerScriptUrl === 'function') {
+            return window.parent.PB_PERFILES.obtenerScriptUrl();
+        }
+        if (window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL) {
+            return window.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL;
+        }
+    } catch (e) {}
+    try {
+        if (window.parent && window.parent !== window && window.parent.PIBRISA_ENDPOINTS && window.parent.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL) {
+            return window.parent.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL;
+        }
+    } catch (e) {}
     return '';
 }
 
-if (!Object.getOwnPropertyDescriptor(window, 'SCRIPT_URL_OBTENER')) {
-    Object.defineProperty(window, 'SCRIPT_URL_OBTENER', {
-        configurable: true,
-        enumerable: true,
-        get: getScriptUrlGlobal
-    });
-}
-if (!Object.getOwnPropertyDescriptor(window, 'SCRIPT_URL_ENVIAR')) {
-    Object.defineProperty(window, 'SCRIPT_URL_ENVIAR', {
-        configurable: true,
-        enumerable: true,
-        get: getScriptUrlGlobal
-    });
-}
+const SCRIPT_URL_OBTENER = obtenerUrlServidorGlobal();
+const SCRIPT_URL_ENVIAR = obtenerUrlServidorGlobal();
+const BUZON_SCRIPT_URL = obtenerUrlServidorGlobal();
+const CARNETS_SCRIPT_URL = obtenerUrlServidorGlobal();
+const PERMISOS_GESTION_URL = obtenerUrlServidorGlobal();
+const SCRIPT_URL_EXAMENES = obtenerUrlServidorGlobal();
+const ENCUESTAS_SCRIPT_URL = obtenerUrlServidorGlobal();
 
-function verifyAdminPassword() { return true; }
+function verifyAdminPassword(pwd) { return !!(window.PibrisaAuth && window.PibrisaAuth.verifyAdminPassword(pwd)); }
 
-function getMetaAsistencia() {
-    if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerMetaActiva === 'function') {
-        return window.PB_PERFILES.obtenerMetaActiva();
-    }
-    return 1;
+function obtenerPerfilActivoSeguro() {
+    try {
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+            return window.PB_PERFILES.obtenerActivo();
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.obtenerActivo === 'function') {
+            return window.parent.PB_PERFILES.obtenerActivo();
+        }
+    } catch (e) {}
+    return null;
 }
 
-if (!Object.getOwnPropertyDescriptor(window, 'META_ASISTENCIA')) {
-    Object.defineProperty(window, 'META_ASISTENCIA', {
-        configurable: true,
-        enumerable: true,
-        get: getMetaAsistencia
-    });
-}
+Object.defineProperty(window, 'META_ASISTENCIA', {
+    get: function () {
+        const p = obtenerPerfilActivoSeguro();
+        return (p && Number(p.metaEmpleadosDiarios) > 0) ? Number(p.metaEmpleadosDiarios) : 15;
+    },
+    configurable: true
+});
 
-// Todos los usuarios con acceso al módulo pueden operar; solo la gestión de perfiles es exclusiva de administradores.
+// Todos los usuarios autenticados tienen acceso operativo completo en sus proyectos asignados;
+// solo la creación/edición/eliminación de perfiles y el historial global de auditoría se reservan para administradores.
 function isAdminMode() {
     return true;
 }
 
-function normalizarUrlFotoAutor(url) {
-    const raw = String(url || '').trim();
-    if (!raw) return '';
-    if (raw.startsWith('data:image/')) return raw;
-    if (/^https:\/\/drive\.google\.com\/thumbnail\?/i.test(raw)) return raw;
-    const m = raw.match(/\/file\/d\/([^/?#]+)/i) || raw.match(/[?&]id=([^&#]+)/i);
-    if (m && m[1]) {
-        return `https://drive.google.com/thumbnail?id=${encodeURIComponent(m[1])}&sz=w160`;
-    }
-    return raw;
+function esAdministradorPerfil() {
+    try {
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.esAdmin === 'function') {
+            return window.PB_PERFILES.esAdmin();
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.esAdmin === 'function') {
+            return window.parent.PB_PERFILES.esAdmin();
+        }
+    } catch (e) {}
+    return false;
 }
 
 function obtenerUsuarioActualSup() {
-    let ses = null;
     try {
-        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function') {
-            ses = window.SUPERVISION_AUTH.getSession();
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerUsuarioActual === 'function') {
+            return window.PB_PERFILES.obtenerUsuarioActual();
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.obtenerUsuarioActual === 'function') {
+            return window.parent.PB_PERFILES.obtenerUsuarioActual();
         }
     } catch (e) {}
-    if (!ses) {
-        try {
-            if (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH && typeof window.parent.SUPERVISION_AUTH.getSession === 'function') {
-                ses = window.parent.SUPERVISION_AUTH.getSession();
-            }
-        } catch (e) {}
+    return { nombre: 'Usuario', email: '', foto: '', esAdmin: false };
+}
+
+function generarEnvioId(prefijo = 'op') {
+    const clean = String(prefijo || 'op').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'op';
+    return 'env_' + clean + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+function formatearFechaHoraLocal(isoStr) {
+    if (!isoStr) return '';
+    try {
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return String(isoStr);
+        return d.toLocaleString('es-HN', {
+            day: '2-digit', month: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit'
+        });
+    } catch (e) {
+        return String(isoStr);
     }
-    if (!ses) {
+}
+
+function renderBadgeAutorHtml(nombre, foto, fecha, opts = {}) {
+    const cleanName = String(nombre || '').trim();
+    if (!cleanName) return '';
+    const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    const size = Math.max(18, parseInt(opts.size, 10) || 22);
+    const iniciales = cleanName.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'U';
+    let fotoUrl = String(foto || '').trim();
+    if (!fotoUrl) {
         try {
-            const raw = localStorage.getItem('pibrisa_sup_session_v2');
-            if (raw) ses = JSON.parse(raw);
-        } catch (e) {}
-    }
-    const nombre = String((ses && (ses.displayName || ses.supervisor || ses.nombre)) || 'Usuario').trim() || 'Usuario';
-    let foto = normalizarUrlFotoAutor((ses && (ses.photoUrl || ses.fotoUrl || ses.foto)) || '');
-    if (!foto) {
-        try {
-            const auth = window.SUPERVISION_AUTH || (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH);
+            const auth = window.SUPERVISION_AUTH || (window.parent && window.parent.SUPERVISION_AUTH);
             if (auth && typeof auth.obtenerFotoSupervisor === 'function') {
-                foto = normalizarUrlFotoAutor(auth.obtenerFotoSupervisor(nombre));
+                fotoUrl = auth.obtenerFotoSupervisor(cleanName) || '';
             }
         } catch (e) {}
     }
-    return {
-        nombre,
-        foto,
-        email: String((ses && ses.email) || '').trim(),
-        uid: String((ses && ses.uid) || '').trim(),
-        role: String((ses && ses.role) || '').trim()
-    };
+    const prefixHtml = opts.prefix ? '<span class="pb-autor-prefix">' + esc(opts.prefix) + '</span>' : '';
+    const avatarHtml = fotoUrl
+        ? '<span class="pb-autor-avatar" style="width:' + size + 'px;height:' + size + 'px;"><img src="' + esc(fotoUrl) + '" alt="' + esc(cleanName) + '" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display=\'none\';if(this.nextElementSibling)this.nextElementSibling.style.display=\'inline-flex\';"><span class="pb-autor-fallback" style="display:none;">' + esc(iniciales) + '</span></span>'
+        : '<span class="pb-autor-avatar" style="width:' + size + 'px;height:' + size + 'px;"><span class="pb-autor-fallback">' + esc(iniciales) + '</span></span>';
+    const fechaHtml = (fecha && opts.showFecha !== false) ? '<span class="pb-autor-fecha">· ' + esc(formatearFechaHoraLocal(fecha)) + '</span>' : '';
+    return '<span class="pb-autor-chip" title="' + esc(cleanName + (fecha ? ' (' + formatearFechaHoraLocal(fecha) + ')' : '')) + '">' + prefixHtml + avatarHtml + '<span class="pb-autor-nombre">' + esc(cleanName) + '</span>' + fechaHtml + '</span>';
 }
 
-function escaparHtmlAutor(texto) {
-    return String(texto || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+function obtenerFechaNacimientoObj(fechaStr) {
+    if (!fechaStr) return null;
+    const s = String(fechaStr).trim();
+    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const d = parsearFechaFlexible(s);
+    return (d && !isNaN(d.getTime())) ? d : null;
 }
 
-function obtenerInicialesAutor(nombre) {
-    const partes = String(nombre || '').trim().split(/\s+/).filter(Boolean);
-    if (!partes.length) return 'US';
-    if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
-    return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
-}
-
-function renderBadgeAutorHtml(autorNombre, autorFoto, fechaMod = '', opts = {}) {
-    const nombre = String(autorNombre || '').trim();
-    if (!nombre) return '';
-    const foto = normalizarUrlFotoAutor(autorFoto || '');
-    const iniciales = obtenerInicialesAutor(nombre);
-    const nombreSafe = escaparHtmlAutor(nombre);
-    const fotoSafe = escaparHtmlAutor(foto);
-    const size = Number(opts.size) || 22;
-    const prefijo = opts.prefijo ? `<span class="pb-autor-prefix">${escaparHtmlAutor(opts.prefijo)}</span>` : '';
-    const fechaTxt = fechaMod ? formatearFecha(fechaMod) : '';
-    const horaTxt = fechaMod ? formatearHoraDesdeFecha(fechaMod) : '';
-    const fechaHtml = (opts.mostrarFecha && fechaTxt)
-        ? `<span class="pb-autor-fecha">${escaparHtmlAutor(fechaTxt + (horaTxt ? ' ' + horaTxt : ''))}</span>`
-        : '';
-    const avatarHtml = foto
-        ? `<span class="pb-autor-avatar" style="width:${size}px;height:${size}px;">
-               <img src="${fotoSafe}" alt="${nombreSafe}" loading="lazy" decoding="async"
-                    onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';">
-               <span class="pb-autor-fallback" style="display:none;">${escaparHtmlAutor(iniciales)}</span>
-           </span>`
-        : `<span class="pb-autor-avatar" style="width:${size}px;height:${size}px;">
-               <span class="pb-autor-fallback">${escaparHtmlAutor(iniciales)}</span>
-           </span>`;
-    return `<span class="pb-autor-chip" title="${nombreSafe}${fechaTxt ? ' • ' + escaparHtmlAutor(fechaTxt + (horaTxt ? ' ' + horaTxt : '')) : ''}">${prefijo}${avatarHtml}<span class="pb-autor-nombre">${nombreSafe}</span>${fechaHtml}</span>`;
-}
-
-function generarEnvioId(prefijo = 'ENV') {
-    const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
-        ? crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()
-        : (Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6)).toUpperCase();
-    return `${prefijo}-${Date.now().toString(36).toUpperCase()}-${rand}`;
+function comprimirImagen(file, maxW = 900, maxH = 900, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+        if (!file) return reject(new Error('Archivo no válido'));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('La imagen seleccionada no es válida.'));
+            img.onload = () => {
+                let w = img.width, h = img.height;
+                const ratio = Math.min(maxW / w, maxH / h, 1);
+                w = Math.round(w * ratio);
+                h = Math.round(h * ratio);
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+    });
 }
 
 const CRITERIOS_EVALUACION = {
@@ -375,23 +383,18 @@ function archivoABase64(file) {
 }
 
 function getDiasSinIncidentes(incidentesList) {
-    const fechaInicioStr = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerFechaInicioIncidentesActiva === 'function')
-        ? window.PB_PERFILES.obtenerFechaInicioIncidentesActiva()
-        : '';
-    const hoy = new Date();
-    hoy.setHours(0, 0, 0, 0);
-
-    const fechaBase = fechaInicioStr ? new Date(fechaInicioStr + 'T00:00:00') : new Date(hoy.getTime());
-    if (isNaN(fechaBase.getTime())) return 0;
-
-    const fechasValidas = (incidentesList || [])
-        .map(i => i && i.fechaIncidente ? new Date(i.fechaIncidente + 'T00:00:00') : null)
-        .filter(d => d && !isNaN(d.getTime()) && d >= fechaBase);
-
-    if (fechasValidas.length === 0) {
-        return Math.max(0, Math.floor((hoy - fechaBase) / (1000 * 60 * 60 * 24)));
+    if (!incidentesList || incidentesList.length === 0) {
+        const _perfilInc = obtenerPerfilActivoSeguro();
+    const _fechaBaseStr = (_perfilInc && _perfilInc.fechaInicioIncidentes && /^\d{4}-\d{2}-\d{2}$/.test(_perfilInc.fechaInicioIncidentes))
+        ? _perfilInc.fechaInicioIncidentes
+        : getHoyStr();
+    const fechaBase = new Date(_fechaBaseStr + 'T00:00:00');
+        return Math.max(0, Math.floor((new Date() - fechaBase) / (1000 * 60 * 60 * 24)));
     }
-    const ultimo = new Date(Math.max(...fechasValidas.map(d => d.getTime())));
+    const fechas = incidentesList.map(i => new Date(i.fechaIncidente + 'T00:00:00')).filter(d => !isNaN(d.getTime()));
+    if (fechas.length === 0) return 0;
+    const ultimo = new Date(Math.max(...fechas.map(d => d.getTime())));
+    const hoy = new Date();
     if (hoy < ultimo) return 0;
     return Math.floor((hoy - ultimo) / (1000 * 60 * 60 * 24));
 }
@@ -484,38 +487,33 @@ function obtenerRangoFechasStr(fechaIniStr, fechaFinStr) {
 }
 
 function calcularDatosAsistenciaDia(activos, egresos, ausencias, fechaStr) {
-    const identidadesActivas = new Set();
-    const nombresActivos = new Set();
+    const ingresosDespues = (activos || []).filter(c => c.fechaInicio && c.fechaInicio > fechaStr).length;
+    const egresosDespues = (egresos || []).filter(e => e.fechaEgreso && e.fechaEgreso > fechaStr).length;
+    const activosDia = (activos || []).length - ingresosDespues + egresosDespues;
 
-    (activos || []).forEach(c => {
-        if (!c.fechaInicio || c.fechaInicio <= fechaStr) {
-            if (c.identidad) identidadesActivas.add(String(c.identidad).trim());
-            if (c.nombre) nombresActivos.add(String(c.nombre).trim().toLowerCase());
-        }
-    });
-    (egresos || []).forEach(e => {
-        if (e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
-            if (e.identidad) identidadesActivas.add(String(e.identidad).trim());
-            if (e.nombre) nombresActivos.add(String(e.nombre).trim().toLowerCase());
-        }
-    });
-
-    const activosDia = identidadesActivas.size;
     const egresosDia = (egresos || []).filter(e => e.fechaEgreso === fechaStr).length;
-
     const ingresosUnicos = new Set();
     (activos || []).forEach(c => { if (c.fechaInicio === fechaStr && c.identidad) ingresosUnicos.add(c.identidad); });
     (egresos || []).forEach(e => { if (e.fechaInicio === fechaStr && e.identidad) ingresosUnicos.add(e.identidad); });
     const ingresosDia = ingresosUnicos.size;
 
+    const identidadesActivas = new Set();
+    (activos || []).forEach(c => {
+        if (c.identidad && c.fechaInicio && c.fechaInicio <= fechaStr) {
+            identidadesActivas.add(c.identidad);
+        }
+    });
+    (egresos || []).forEach(e => {
+        if (e.identidad && e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
+            identidadesActivas.add(e.identidad);
+        }
+    });
+
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
         const fin = a.fechaFin || a.fecha;
-        if (!a.fecha || fechaStr < a.fecha || fechaStr > fin) return;
-        const idNorm = String(a.identidad || '').trim();
-        const nomNorm = String(a.nombre || '').trim().toLowerCase();
-        if ((idNorm && identidadesActivas.has(idNorm)) || (!idNorm && nomNorm && nombresActivos.has(nomNorm))) {
-            ausentesUnicos.add(idNorm || nomNorm);
+        if (fechaStr >= a.fecha && fechaStr <= fin && identidadesActivas.has(a.identidad)) {
+            ausentesUnicos.add(a.identidad);
         }
     });
 
@@ -526,29 +524,14 @@ function calcularDatosAsistenciaDia(activos, egresos, ausencias, fechaStr) {
         ausentes: ausentesDia,
         egresos: egresosDia,
         ingresos: ingresosDia,
-        presentes: Math.max(0, activosDia - ausentesDia)
+        presentes: activosDia - ausentesDia
     };
 }
 
 function calcularRectificacionDiaAsistencia(regActual, activos, egresos, ingresos, ausencias) {
     const fechaStr = regActual.fecha;
-    const identidadesActivas = new Set();
-    const nombresActivos = new Set();
+    const activosGuardados = Number(regActual.activos || 0);
 
-    (activos || []).forEach(c => {
-        if (!c.fechaInicio || c.fechaInicio <= fechaStr) {
-            if (c.identidad) identidadesActivas.add(String(c.identidad).trim());
-            if (c.nombre) nombresActivos.add(String(c.nombre).trim().toLowerCase());
-        }
-    });
-    (egresos || []).forEach(e => {
-        if (e.fechaInicio && e.fechaInicio <= fechaStr && e.fechaEgreso && e.fechaEgreso > fechaStr) {
-            if (e.identidad) identidadesActivas.add(String(e.identidad).trim());
-            if (e.nombre) nombresActivos.add(String(e.nombre).trim().toLowerCase());
-        }
-    });
-
-    const activosDia = identidadesActivas.size > 0 ? identidadesActivas.size : Number(regActual.activos || 0);
     const egresosDia = (egresos || []).filter(e => e.fechaEgreso === fechaStr).length;
 
     const ingresosUnicos = new Set();
@@ -558,29 +541,30 @@ function calcularRectificacionDiaAsistencia(regActual, activos, egresos, ingreso
     });
     const ingresosDia = ingresosUnicos.size;
 
+    const activosSet = new Set((activos || []).map(c => c.identidad).filter(Boolean));
+    const egresadosAntesSet = new Set();
+    (egresos || []).forEach(e => {
+        if (e.identidad && !activosSet.has(e.identidad) && e.fechaEgreso && e.fechaEgreso <= fechaStr) {
+            egresadosAntesSet.add(e.identidad);
+        }
+    });
+
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
         const fin = a.fechaFin || a.fecha;
-        if (!a.fecha || fechaStr < a.fecha || fechaStr > fin) return;
-        const idNorm = String(a.identidad || '').trim();
-        const nomNorm = String(a.nombre || '').trim().toLowerCase();
-        // Si conocemos el padrón de activos del día, validamos contra él; si no hay activos cargados aún, contamos el registro.
-        const pertenece = identidadesActivas.size === 0
-            || (idNorm && identidadesActivas.has(idNorm))
-            || (!idNorm && nomNorm && nombresActivos.has(nomNorm));
-        if (pertenece) {
-            ausentesUnicos.add(idNorm || nomNorm);
+        if (a.identidad && fechaStr >= a.fecha && fechaStr <= fin && !egresadosAntesSet.has(a.identidad)) {
+            ausentesUnicos.add(a.identidad);
         }
     });
 
     const ausentesDia = ausentesUnicos.size;
     return {
         fecha: fechaStr,
-        activos: activosDia,
+        activos: activosGuardados,
         ausentes: ausentesDia,
         egresos: egresosDia,
         ingresos: ingresosDia,
-        presentes: Math.max(0, activosDia - ausentesDia)
+        presentes: Math.max(0, activosGuardados - ausentesDia)
     };
 }
 
@@ -592,9 +576,8 @@ function rectificarAsistenciaEnCache(cache, fechasAfectadas) {
     cache.asistencia = cache.asistencia.map(reg => {
         if (!fechasSet.has(reg.fecha)) return reg;
         const nuevo = calcularRectificacionDiaAsistencia(reg, cache.activos, cache.egresos, cache.ingresos, cache.ausencias);
-        if (Number(reg.activos || 0) !== nuevo.activos ||
-            Number(reg.ausentes || 0) !== nuevo.ausentes ||
-            Number(reg.presentes || 0) !== nuevo.presentes ||
+        if (Number(reg.ausentes) !== nuevo.ausentes ||
+            Number(reg.presentes) !== nuevo.presentes ||
             Number(reg.egresos || 0) !== nuevo.egresos ||
             Number(reg.ingresos || 0) !== nuevo.ingresos) {
             rectificados++;
@@ -618,12 +601,33 @@ function obtenerMesesContrato(duracion) {
 
 function calcularFechaVencimientoContrato(fechaInicioStr, duracion) {
     if (!fechaInicioStr) return null;
-    const fechaInicio = new Date(fechaInicioStr + 'T00:00:00');
-    if (isNaN(fechaInicio.getTime())) return null;
+    const match = String(fechaInicioStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    let anio, mes, dia;
+    if (match) {
+        anio = parseInt(match[1], 10);
+        mes = parseInt(match[2], 10) - 1;
+        dia = parseInt(match[3], 10);
+    } else {
+        const dTmp = new Date(fechaInicioStr + 'T00:00:00');
+        if (isNaN(dTmp.getTime())) return null;
+        anio = dTmp.getFullYear();
+        mes = dTmp.getMonth();
+        dia = dTmp.getDate();
+    }
     const meses = obtenerMesesContrato(duracion);
-    const fechaVencimiento = new Date(fechaInicio);
-    fechaVencimiento.setMonth(fechaVencimiento.getMonth() + meses);
-    fechaVencimiento.setDate(fechaVencimiento.getDate() - 1);
+    const totalMeses = mes + meses;
+    const anioDestino = anio + Math.floor(totalMeses / 12);
+    const mesDestino = totalMeses % 12;
+    const ultimoDiaMesDestino = new Date(anioDestino, mesDestino + 1, 0).getDate();
+    const diaAjustado = Math.min(dia, ultimoDiaMesDestino);
+    const fechaVencimiento = new Date(anioDestino, mesDestino, diaAjustado);
+    // Restar 2 días calendario
+    fechaVencimiento.setDate(fechaVencimiento.getDate() - 2);
+    // Excepción: si termina siendo día 31, ajustar al día 30 del mismo mes
+    if (fechaVencimiento.getDate() === 31) {
+        fechaVencimiento.setDate(30);
+    }
+    fechaVencimiento.setHours(0, 0, 0, 0);
     return fechaVencimiento;
 }
 

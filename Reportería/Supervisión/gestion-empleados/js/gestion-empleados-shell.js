@@ -1,15 +1,13 @@
         let datosLocales = {
             activos: [], ingresos: [], egresos: [], ausencias: [],
-            disciplina: [], evaluaciones: [], incidentes: [], asistencia: []
+            disciplina: [], evaluaciones: [], incidentes: [], horasExtras: [], asistencia: []
         };
         let solicitudesPermisos = [];
         let sugerenciasBuzon = [];
         let solicitudesCarnets = [];
         let sincronizando = false;
-        let actualizandoServidor = false;
         let isOnline = navigator.onLine;
         let modoAdmin = true;
-        let esAdminPerfiles = false;
 
         // Estado para puente de subpáginas (Swal + Modales Bootstrap + Overlay + postMessage file://)
         window.__pbEsPaginaPrincipal = true;
@@ -495,17 +493,7 @@
             });
         }
 
-        let subpaginaActual = {
-            url: 'gestion-empleados/pages/dashboard.html',
-            title: 'Resumen de Colaboradores',
-            icon: 'fas fa-home'
-        };
-
         function abrirSubpaginaInline(url, title, icon, $clickedItem = null, hacerScroll = true) {
-            if (!window.PB_PERFILES || !window.PB_PERFILES.obtenerActivo()) {
-                return;
-            }
-            subpaginaActual = { url, title, icon };
             activeSwalPopup = null;
             activeRemoteReqId = null;
             activeMovedModals.clear();
@@ -558,1370 +546,661 @@
             }
         }
 
+        
+
+        function _pbBuildPerfilQueryUrl(accion) {
+            const perfil = (window.PB_PERFILES && window.PB_PERFILES.obtenerActivo()) || null;
+            if (!perfil || !perfil.id) return null;
+            const base = window.PB_PERFILES.obtenerScriptUrl();
+            const sid = perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+            return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + encodeURIComponent(perfil.id) + sid + '&_t=' + Date.now();
+        }
+
         async function refrescarPermisosSilencioso() {
-            if (!modoAdmin || !window.PB_PERFILES || !window.PB_PERFILES.obtenerActivo()) return;
-            const permCache = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = permCache ? (permCache.datos || []) : [];
-            actualizarBadgePermisos();
+            if (!navigator.onLine) return;
+            const url = _pbBuildPerfilQueryUrl('obtener_permisos');
+            if (!url) return;
+            try {
+                const pendPerm = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'permisos');
+                if (pendPerm.length > 0) return;
+                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
+                const data = await resp.json();
+                if (data && data.success) {
+                    const lista = data.permisos || data.solicitudes || [];
+                    await PB_DB.guardarCache('permisos', lista);
+                    solicitudesPermisos = lista;
+                    actualizarBadgePermisos();
+                }
+            } catch (e) {}
         }
 
         async function refrescarBuzonSilencioso() {
-            if (!modoAdmin || !window.PB_PERFILES || !window.PB_PERFILES.obtenerActivo()) return;
-            const sugCache = await PB_DB.obtenerCache('sugerencias');
-            sugerenciasBuzon = sugCache ? (sugCache.datos || []) : [];
-            actualizarBadgeSugerencias();
+            if (!navigator.onLine) return;
+            const url = _pbBuildPerfilQueryUrl('obtener_buzon');
+            if (!url) return;
+            try {
+                const pendBuzon = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon');
+                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
+                const data = await resp.json();
+                if (data && data.success) {
+                    let lista = data.sugerencias || [];
+                    if (pendBuzon.length > 0) {
+                        const filasPend = new Set();
+                        const fechasPend = new Set();
+                        pendBuzon.forEach(p => {
+                            (p.payload && p.payload.items || []).forEach(it => {
+                                if (it.fila) filasPend.add(Number(it.fila));
+                                if (it.fecha) fechasPend.add(String(it.fecha));
+                            });
+                        });
+                        lista = lista.map(s => (filasPend.has(Number(s.fila)) || (s.fecha && fechasPend.has(String(s.fecha)))) ? { ...s, vista: true } : s);
+                    }
+                    await PB_DB.guardarCache('sugerencias', lista);
+                    sugerenciasBuzon = lista;
+                    actualizarBadgeSugerencias();
+                }
+            } catch (e) {}
         }
 
         async function refrescarCarnetsSilencioso() {
-            if (!modoAdmin || !window.PB_PERFILES || !window.PB_PERFILES.obtenerActivo()) return;
-            const carnetCache = await PB_DB.obtenerCache('carnets');
-            solicitudesCarnets = carnetCache ? (carnetCache.datos || []) : [];
-            actualizarBadgeCarnets();
+            if (!navigator.onLine) return;
+            const url = _pbBuildPerfilQueryUrl('obtener_carnets');
+            if (!url) return;
+            try {
+                const pendCarnets = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets');
+                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
+                const data = await resp.json();
+                if (data && data.success) {
+                    let lista = data.carnets || data.solicitudes || [];
+                    if (pendCarnets.length > 0) {
+                        const filasPend = new Set();
+                        const fechasPend = new Set();
+                        pendCarnets.forEach(p => {
+                            (p.payload && p.payload.items || []).forEach(it => {
+                                if (it.fila) filasPend.add(Number(it.fila));
+                                if (it.fechaSolicitud) fechasPend.add(String(it.fechaSolicitud));
+                            });
+                        });
+                        lista = lista.map(s => (filasPend.has(Number(s.fila)) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) ? { ...s, vista: true } : s);
+                    }
+                    await PB_DB.guardarCache('carnets', lista);
+                    solicitudesCarnets = lista;
+                    actualizarBadgeCarnets();
+                }
+            } catch (e) {}
         }
 
-        // ==================== PERFILES (PROYECTO / UBICACIÓN + META DIARIA + INCIDENTES) ====================
-        function renderSelectorPerfiles() {
-            const lista = window.PB_PERFILES ? window.PB_PERFILES.listar() : [];
-            const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-            const selectEl = document.getElementById('select-perfil-activo');
-            const badgeMeta = document.getElementById('badge-meta-perfil');
-            const textoMeta = document.getElementById('texto-meta-perfil');
-            const badgeFechaInc = document.getElementById('badge-fecha-incidentes');
-            const textoFechaInc = document.getElementById('texto-fecha-incidentes');
-            const btnImportarExcel = document.getElementById('btn-importar-excel');
-            const btnEditar = document.getElementById('btn-editar-perfil');
-            const cardVacia = document.getElementById('pb-sin-perfil-card');
-            const tabsCard = document.getElementById('pb-tabs-card');
-            const bodyCard = document.getElementById('pb-body-card');
-            const cfgResumen = document.getElementById('cfg-resumen-perfil');
+        function escapeHtml(s) {
+            return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
 
-            const btnNuevo = document.getElementById('btn-nuevo-perfil');
-            const btnGestionar = document.getElementById('btn-gestionar-perfiles');
+        function actualizarEstadoConexion() {
+            isOnline = navigator.onLine;
+            const ind = document.getElementById('conexion-indicator');
+            const tip = document.getElementById('conexion-tooltip');
+            const banner = document.getElementById('offline-banner');
+            if (ind) {
+                ind.classList.toggle('online', isOnline);
+                ind.classList.toggle('offline', !isOnline);
+                ind.title = isOnline ? 'Conectado a internet' : 'Sin conexión a internet';
+            }
+            if (tip) tip.textContent = isOnline ? 'Conectado a internet' : 'Sin conexión a internet';
+            if (banner) banner.classList.toggle('show', !isOnline);
+        }
+
+        async function actualizarBadgePendientes() {
+            const badge = document.getElementById('badge-pendientes');
+            const btn = document.getElementById('btn-sync');
+            if (!badge || !btn) return;
+            try {
+                const count = await PB_DB.contarPendientes();
+                badge.textContent = count;
+                badge.style.display = count > 0 ? 'inline-flex' : 'none';
+                btn.classList.toggle('has-pending', count > 0);
+            } catch (e) {}
+        }
+
+        function actualizarBadgeSugerencias() {
+            const btn = document.getElementById('btn-sugerencias-header');
+            const badge = document.getElementById('badge-sugerencias');
+            if (!btn || !badge) return;
+            const sinVer = (sugerenciasBuzon || []).filter(s => !s.vista).length;
+            badge.textContent = sinVer;
+            btn.style.display = sinVer > 0 ? 'inline-flex' : 'none';
+        }
+
+        function actualizarBadgeCarnets() {
+            const btn = document.getElementById('btn-carnets-header');
+            const badge = document.getElementById('badge-carnets');
+            if (!btn || !badge) return;
+            const sinVer = (solicitudesCarnets || []).filter(s => !s.vista).length;
+            badge.textContent = sinVer;
+            btn.style.display = sinVer > 0 ? 'inline-flex' : 'none';
+        }
+
+        function actualizarBadgePermisos() {
+            const btn = document.getElementById('btn-permisos-header');
+            const badge = document.getElementById('badge-permisos');
+            if (!btn || !badge) return;
+            const pend = (solicitudesPermisos || []).filter(p => String(p.estado || 'Pendiente').toLowerCase() === 'pendiente').length;
+            badge.textContent = pend;
+            btn.style.display = pend > 0 ? 'inline-flex' : 'none';
+        }
+
+        function actualizarIndicadorCumpleTab() {
+            const gift = document.getElementById('cumple-tab-gift');
+            if (!gift) return;
+            const hoy = new Date();
+            const mesHoy = hoy.getMonth() + 1;
+            const diaHoy = hoy.getDate();
+            const hayHoy = (datosLocales.activos || []).some(c => {
+                if (!c.fechaNacimiento) return false;
+                const d = typeof obtenerFechaNacimientoObj === 'function' ? obtenerFechaNacimientoObj(c.fechaNacimiento) : new Date(c.fechaNacimiento + 'T00:00:00');
+                return d && !isNaN(d.getTime()) && (d.getMonth() + 1) === mesHoy && d.getDate() === diaHoy;
+            });
+            gift.style.display = hayHoy ? 'inline' : 'none';
+        }
+
+        async function cargarVistaDesdeIndexedDB() {
+            try {
+                const datos = await PB_DB.obtenerDatosPrincipales();
+                datosLocales = datos || datosLocales;
+                const perm = await PB_DB.obtenerCache('permisos');
+                const buz = await PB_DB.obtenerCache('sugerencias');
+                const carn = await PB_DB.obtenerCache('carnets');
+                solicitudesPermisos = (perm && Array.isArray(perm.datos)) ? perm.datos : [];
+                sugerenciasBuzon = (buz && Array.isArray(buz.datos)) ? buz.datos : [];
+                solicitudesCarnets = (carn && Array.isArray(carn.datos)) ? carn.datos : [];
+                actualizarIndicadorCumpleTab();
+                actualizarBadgePermisos();
+                actualizarBadgeSugerencias();
+                actualizarBadgeCarnets();
+            } catch (e) {}
+        }
+
+        function aplicarPermisosRolUI() {
+            const esAdmin = window.PB_PERFILES && window.PB_PERFILES.esAdmin();
+            const adminActions = document.getElementById('pb-perfil-admin-actions');
+            const navAudit = document.getElementById('nav-historial-cambios');
             const btnCrearPrimero = document.getElementById('btn-crear-primer-perfil');
-            const btnCfgAdmin = document.getElementById('btn-cfg-administrar-perfiles');
+            if (adminActions) adminActions.style.display = esAdmin ? 'flex' : 'none';
+            if (navAudit) navAudit.style.display = esAdmin ? '' : 'none';
+            if (btnCrearPrimero) btnCrearPrimero.style.display = esAdmin ? 'inline-flex' : 'none';
+        }
 
-            if (btnNuevo) btnNuevo.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
-            if (btnGestionar) btnGestionar.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
-            if (btnCrearPrimero) btnCrearPrimero.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
-            if (btnCfgAdmin) btnCfgAdmin.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
+        function renderizarSelectorPerfiles() {
+            const select = document.getElementById('select-perfil-activo');
+            const sinPerfilView = document.getElementById('pb-sin-perfil-view');
+            const workspace = document.getElementById('pb-workspace-container');
+            const tituloVacio = document.getElementById('pb-sin-perfil-titulo');
+            const descVacio = document.getElementById('pb-sin-perfil-desc');
+            if (!select) return;
 
-            if (!selectEl) return;
+            const esAdmin = window.PB_PERFILES.esAdmin();
+            const visibles = window.PB_PERFILES.listarVisibles();
+            const activo = window.PB_PERFILES.obtenerActivo();
 
-            if (lista.length === 0 || !activo) {
-                selectEl.innerHTML = '<option value="">— Sin perfiles creados —</option>';
-                selectEl.disabled = true;
-                if (badgeMeta) badgeMeta.style.display = 'none';
-                if (badgeFechaInc) badgeFechaInc.style.display = 'none';
-                if (btnImportarExcel) btnImportarExcel.style.display = 'none';
-                if (btnEditar) btnEditar.style.display = 'none';
-                if (cardVacia) cardVacia.style.display = 'block';
-                if (tabsCard) tabsCard.style.display = 'none';
-                if (bodyCard) bodyCard.style.display = 'none';
-                if (cfgResumen) {
-                    cfgResumen.textContent = esAdminPerfiles
-                        ? 'Aún no hay perfiles creados. Crea tu primer Proyecto o Proyecto / Ubicación con su meta diaria y fecha de incidentes.'
-                        : 'Aún no hay perfiles creados. Solicita a un administrador que cree el perfil del proyecto.';
+            if (visibles.length === 0) {
+                select.innerHTML = '<option value="">Sin perfiles disponibles</option>';
+                select.disabled = true;
+                if (workspace) workspace.style.display = 'none';
+                if (sinPerfilView) sinPerfilView.style.display = 'block';
+                if (tituloVacio) tituloVacio.textContent = esAdmin ? 'Aún no hay perfiles creados' : 'Sin proyectos asignados';
+                if (descVacio) {
+                    descVacio.textContent = esAdmin
+                        ? 'Crea tu primer perfil de Proyecto / Ubicación para comenzar a gestionar los colaboradores.'
+                        : 'Aún no tienes proyectos ni ubicaciones asignados. Solicita acceso a un administrador.';
                 }
-                const iframeEl = document.getElementById('iframeSubpagina');
-                if (iframeEl) iframeEl.src = 'about:blank';
                 return;
             }
 
-            selectEl.disabled = false;
-            selectEl.innerHTML = lista.map(p => {
-                const label = window.PB_PERFILES.formatearEtiqueta(p);
-                return `<option value="${escapeHtml(p.id)}" ${p.id === activo.id ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+            select.disabled = false;
+            select.innerHTML = visibles.map(p => {
+                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
+                const sel = (activo && activo.id === p.id) ? ' selected' : '';
+                return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
             }).join('');
 
-            if (badgeMeta && textoMeta) {
-                textoMeta.textContent = `${activo.metaEmpleadosDiarios} emp.`;
-                badgeMeta.style.display = 'inline-flex';
-            }
-            if (badgeFechaInc && textoFechaInc) {
-                const fechaFormateada = typeof formatearFecha === 'function'
-                    ? formatearFecha(activo.fechaInicioIncidentes)
-                    : (activo.fechaInicioIncidentes || '—');
-                textoFechaInc.textContent = fechaFormateada || '—';
-                badgeFechaInc.style.display = 'inline-flex';
-            }
-            if (btnImportarExcel) btnImportarExcel.style.display = 'inline-flex';
-            if (btnEditar) btnEditar.style.display = esAdminPerfiles ? 'inline-flex' : 'none';
-            if (cardVacia) cardVacia.style.display = 'none';
-            if (tabsCard) tabsCard.style.display = 'block';
-            if (bodyCard) bodyCard.style.display = 'block';
-            if (cfgResumen) {
-                const fechaIncFmt = typeof formatearFecha === 'function'
-                    ? formatearFecha(activo.fechaInicioIncidentes)
-                    : (activo.fechaInicioIncidentes || '—');
-                const enlaceSheet = activo.spreadsheetUrl
-                    ? ` · <a href="${escapeHtml(activo.spreadsheetUrl)}" target="_blank" rel="noopener" class="fw-semibold text-success text-decoration-none"><i class="fas fa-table me-1"></i>Abrir Google Sheets</a>`
-                    : '';
-                cfgResumen.innerHTML = `Perfil activo: <strong>${escapeHtml(window.PB_PERFILES.formatearEtiqueta(activo))}</strong> · Meta diaria: <strong>${activo.metaEmpleadosDiarios} emp.</strong> · Incidentes desde: <strong>${escapeHtml(fechaIncFmt)}</strong>${enlaceSheet}`;
-            }
-            actualizarOffsetStickyTabs();
+            if (sinPerfilView) sinPerfilView.style.display = 'none';
+            if (workspace) workspace.style.display = 'block';
         }
 
-        async function cambiarPerfilActivo(id, recargarSubpagina = true) {
-            if (!window.PB_PERFILES) return;
-            const perfil = window.PB_PERFILES.seleccionar(id);
-            if (!perfil) return;
+        async function activarPerfilYRecargar(forzarDescarga = false) {
+            const activo = window.PB_PERFILES.obtenerActivo();
+            renderizarSelectorPerfiles();
+            if (!activo) return;
 
             await PB_DB.cerrar();
-            renderSelectorPerfiles();
             await cargarVistaDesdeIndexedDB();
             await actualizarBadgePendientes();
 
-            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                ? window.PB_SYNC.obtenerUrlScript()
-                : '';
-            if (urlScript && perfil.spreadsheetId && navigator.onLine) {
-                const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal');
-                if (pendientes.length === 0) {
-                    const descargado = await PB_SYNC.descargarDesdeServidor(!datosLocales.updatedAt);
-                    if (descargado) {
-                        await cargarVistaDesdeIndexedDB();
-                        await actualizarBadgePendientes();
-                    }
-                }
-            }
+            const iframe = document.getElementById('iframeSubpagina');
+            const urlActual = (iframe && iframe.dataset && iframe.dataset.pbCurrentUrl) || 'gestion-empleados/pages/dashboard.html';
+            const tituloActual = (document.getElementById('subpagina-titulo') && document.getElementById('subpagina-titulo').textContent) || 'Resumen de Colaboradores';
 
-            if (recargarSubpagina) {
-                const destino = subpaginaActual && subpaginaActual.url
-                    ? subpaginaActual
-                    : { url: 'gestion-empleados/pages/dashboard.html', title: 'Resumen de Colaboradores', icon: 'fas fa-home' };
-                abrirSubpaginaInline(destino.url, destino.title, destino.icon, null, false);
+            abrirSubpaginaInline(urlActual, tituloActual, 'fas fa-home', null, false);
+
+            const cachePrincipal = await PB_DB.obtenerCache('principal');
+            const pendientes = await PB_DB.contarPendientes();
+            if (navigator.onLine && (forzarDescarga || !cachePrincipal)) {
+                const res = await PB_SYNC.descargarDesdeServidor(!cachePrincipal);
+                if (res && res.ok) {
+                    await cargarVistaDesdeIndexedDB();
+                    notificarIframeActualizado();
+                }
+            } else if (navigator.onLine && pendientes === 0) {
+                PB_SYNC.descargarDesdeServidor(false).then(async res => {
+                    if (res && res.ok) {
+                        await cargarVistaDesdeIndexedDB();
+                        notificarIframeActualizado();
+                    }
+                });
             }
         }
 
-        async function abrirModalFormularioPerfil(perfilExistente = null) {
-            if (!esAdminPerfiles) {
-                Swal.fire('Solo administradores', 'Solo los administradores pueden crear o modificar perfiles de proyecto.', 'info');
-                return false;
-            }
-            const esEdicion = Boolean(perfilExistente && perfilExistente.id);
-            const titulo = esEdicion ? 'Editar Perfil' : 'Nuevo Perfil (Proyecto / Ubicación)';
-            const proyVal = esEdicion ? (perfilExistente.proyecto || '') : '';
-            const ubicVal = esEdicion ? (perfilExistente.ubicacion || '') : '';
-            const metaVal = esEdicion ? (perfilExistente.metaEmpleadosDiarios || '') : '';
-            const fechaIncVal = esEdicion
-                ? (perfilExistente.fechaInicioIncidentes || window.PB_PERFILES.hoyISO())
-                : window.PB_PERFILES.hoyISO();
-            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                ? window.PB_SYNC.obtenerUrlScript()
-                : '';
-            const notaSheet = (!esEdicion && urlScript)
-                ? '<div class="alert alert-success py-2 px-3 small mb-0 mt-3"><i class="fas fa-table me-1"></i>Al guardar, se creará automáticamente su libro de <strong>Google Sheets</strong> y su carpeta de fotos en Google Drive.</div>'
-                : ((esEdicion && !perfilExistente.spreadsheetId && urlScript)
-                    ? '<div class="alert alert-info py-2 px-3 small mb-0 mt-3"><i class="fas fa-link me-1"></i>Este perfil aún no tenía libro en Google Sheets. Al guardar se creará y vinculará automáticamente en Drive.</div>'
-                    : '');
+        // ==================== MODALES DE PERFILES + ASIGNACIÓN DE SUPERVISORES (SOLO ADMIN) ====================
+        async function abrirModalFormularioPerfil(perfilEditar = null) {
+            if (!window.PB_PERFILES.esAdmin()) return;
+            const esEdicion = Boolean(perfilEditar && perfilEditar.id);
+            const hoy = typeof getHoyStr === 'function' ? getHoyStr() : new Date().toISOString().slice(0, 10);
+
+            Swal.fire({ title: 'Cargando supervisores...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            let supervisores = [];
+            try {
+                supervisores = await window.PB_PERFILES.obtenerListaSupervisores();
+            } catch (e) {}
+            Swal.close();
+
+            const permitidosActuales = esEdicion ? window.PB_PERFILES.normalizarUsuariosPermitidos(perfilEditar.usuariosPermitidos) : [];
+            const normKey = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            const permitidosSet = new Set(permitidosActuales.map(normKey));
+
+            // Identificar correos/nombres manuales que no están en el listado de supervisores
+            const clavesLista = new Set();
+            supervisores.forEach(s => {
+                if (s.email) clavesLista.add(normKey(s.email));
+                if (s.nombre) clavesLista.add(normKey(s.nombre));
+            });
+            const extrasManuales = permitidosActuales.filter(entry => !clavesLista.has(normKey(entry)));
+
+            const checklistHtml = supervisores.length > 0
+                ? supervisores.map((s, idx) => {
+                    const checked = (s.email && permitidosSet.has(normKey(s.email))) || permitidosSet.has(normKey(s.nombre));
+                    const iniciales = s.nombre.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || 'S';
+                    const avatar = s.foto
+                        ? `<img src="${escapeHtml(s.foto)}" alt="" style="width:24px;height:24px;border-radius:50%;object-fit:cover;">`
+                        : `<span style="width:24px;height:24px;border-radius:50%;background:#2563eb;color:#fff;font-size:0.68rem;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">${escapeHtml(iniciales)}</span>`;
+                    return `
+                        <label class="d-flex align-items-center gap-2 p-2 border rounded mb-1" style="cursor:pointer;">
+                            <input class="form-check-input mt-0 pb-chk-sup-permiso" type="checkbox" value="${escapeHtml(s.valor)}" id="chk-sup-${idx}" ${checked ? 'checked' : ''}>
+                            ${avatar}
+                            <span class="flex-grow-1" style="min-width:0;">
+                                <span class="fw-semibold d-block small text-truncate">${escapeHtml(s.nombre)}</span>
+                                ${s.email ? `<span class="text-muted d-block" style="font-size:0.72rem;">${escapeHtml(s.email)}</span>` : ''}
+                            </span>
+                        </label>`;
+                }).join('')
+                : '<div class="small text-muted p-2">No se encontraron supervisores registrados. Puedes agregar correos manualmente abajo.</div>';
 
             const res = await Swal.fire({
-                title: `<i class="fas fa-building text-primary me-2"></i>${titulo}`,
+                title: esEdicion ? 'Editar Perfil de Proyecto' : 'Crear Nuevo Perfil',
+                width: '620px',
                 html: `
                     <div class="text-start">
-                        <div class="mb-3">
-                            <label for="swal-perfil-proyecto" class="form-label fw-semibold small mb-1">
-                                Proyecto <span class="text-danger">*</span>
-                            </label>
-                            <input id="swal-perfil-proyecto" type="text" class="form-control" maxlength="100"
-                                placeholder="Ej: CCG, Hospital Escuela, BAC..." value="${escapeHtml(proyVal)}">
-                        </div>
-                        <div class="mb-3">
-                            <label for="swal-perfil-ubicacion" class="form-label fw-semibold small mb-1">
-                                Ubicación <span class="text-muted fw-normal">(opcional)</span>
-                            </label>
-                            <input id="swal-perfil-ubicacion" type="text" class="form-control" maxlength="100"
-                                placeholder="Ej: Torre 1, Sucursal Centro (vacío si aplica a todo el proyecto)" value="${escapeHtml(ubicVal)}">
-                        </div>
-                        <div class="row g-2">
-                            <div class="col-12 col-sm-6">
-                                <label for="swal-perfil-meta" class="form-label fw-semibold small mb-1">
-                                    Meta de empleados diarios <span class="text-danger">*</span>
-                                </label>
-                                <input id="swal-perfil-meta" type="number" min="1" max="99999" step="1" class="form-control"
-                                    placeholder="Ej: 25" value="${escapeHtml(metaVal)}">
-                                <div class="form-text">
-                                    Para % de asistencia y meta diaria.
-                                </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold small mb-1">Proyecto *</label>
+                                <input type="text" id="swal-perf-proyecto" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.proyecto : '')}" placeholder="Ej: Edificio Corporativo">
                             </div>
-                            <div class="col-12 col-sm-6">
-                                <label for="swal-perfil-fecha-incidentes" class="form-label fw-semibold small mb-1">
-                                    Fecha inicio incidentes <span class="text-danger">*</span>
-                                </label>
-                                <input id="swal-perfil-fecha-incidentes" type="date" class="form-control"
-                                    value="${escapeHtml(fechaIncVal)}">
-                                <div class="form-text">
-                                    Inicio para contar días sin incidentes.
-                                </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold small mb-1">Ubicación (opcional)</label>
+                                <input type="text" id="swal-perf-ubicacion" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.ubicacion : '')}" placeholder="Ej: Torre Norte">
                             </div>
                         </div>
-                        ${notaSheet}
-                    </div>
-                `,
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold small mb-1">Meta de Empleados Diarios *</label>
+                                <input type="number" id="swal-perf-meta" class="form-control form-control-sm" min="1" max="5000" value="${escapeHtml(esEdicion ? perfilEditar.metaEmpleadosDiarios : 15)}">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label fw-bold small mb-1">Fecha Inicio Incidentes *</label>
+                                <input type="date" id="swal-perf-fecha-inc" class="form-control form-control-sm" value="${escapeHtml((esEdicion && perfilEditar.fechaInicioIncidentes) ? perfilEditar.fechaInicioIncidentes : hoy)}">
+                            </div>
+                        </div>
+                        <div class="mb-2">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label fw-bold small mb-0"><i class="fas fa-user-shield me-1 text-primary"></i>Supervisores con acceso a este perfil</label>
+                                <div class="d-flex gap-1">
+                                    <button type="button" id="btn-sup-sel-todos" class="btn btn-link btn-sm p-0 text-decoration-none" style="font-size:0.75rem;">Todos</button>
+                                    <span class="text-muted small">·</span>
+                                    <button type="button" id="btn-sup-sel-ninguno" class="btn btn-link btn-sm p-0 text-decoration-none text-danger" style="font-size:0.75rem;">Ninguno</button>
+                                </div>
+                            </div>
+                            <div style="max-height: 185px; overflow-y: auto; padding-right: 4px;">
+                                ${checklistHtml}
+                            </div>
+                            <div class="mt-2">
+                                <label class="form-label small text-muted mb-1">Accesos adicionales (correos o nombres separados por coma, opcional)</label>
+                                <input type="text" id="swal-perf-extras" class="form-control form-control-sm" value="${escapeHtml(extrasManuales.join(', '))}" placeholder="supervisor@empresa.com">
+                            </div>
+                            <div class="form-text" style="font-size:0.74rem;">Los administradores siempre tienen acceso a todos los perfiles.</div>
+                        </div>
+                    </div>`,
                 showCancelButton: true,
-                confirmButtonText: esEdicion ? '<i class="fas fa-save me-1"></i>Guardar Cambios' : '<i class="fas fa-plus me-1"></i>Crear Perfil',
+                confirmButtonText: esEdicion ? '<i class="fas fa-save me-1"></i>Guardar cambios' : '<i class="fas fa-plus me-1"></i>Crear perfil',
                 cancelButtonText: 'Cancelar',
-                confirmButtonColor: '#2C73D2',
-                focusConfirm: false,
-                didOpen: () => {
-                    const inp = document.getElementById('swal-perfil-proyecto');
-                    if (inp) setTimeout(() => inp.focus(), 60);
+                didOpen: (popup) => {
+                    const btnAll = popup.querySelector('#btn-sup-sel-todos');
+                    const btnNone = popup.querySelector('#btn-sup-sel-ninguno');
+                    if (btnAll) btnAll.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = true; }));
+                    if (btnNone) btnNone.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = false; }));
                 },
                 preConfirm: () => {
-                    const proyecto = (document.getElementById('swal-perfil-proyecto').value || '').trim();
-                    const ubicacion = (document.getElementById('swal-perfil-ubicacion').value || '').trim();
-                    const metaRaw = (document.getElementById('swal-perfil-meta').value || '').trim();
-                    const fechaInicioIncidentes = (document.getElementById('swal-perfil-fecha-incidentes').value || '').trim();
-                    const meta = parseInt(metaRaw, 10);
-
+                    const proyecto = (document.getElementById('swal-perf-proyecto').value || '').trim();
+                    const ubicacion = (document.getElementById('swal-perf-ubicacion').value || '').trim();
+                    const meta = parseInt(document.getElementById('swal-perf-meta').value, 10);
+                    const fechaInc = (document.getElementById('swal-perf-fecha-inc').value || '').trim();
                     if (!proyecto) {
-                        Swal.showValidationMessage('Ingresa el nombre del proyecto.');
+                        Swal.showValidationMessage('Escribe el nombre del proyecto.');
                         return false;
                     }
-                    if (!Number.isFinite(meta) || meta < 1) {
-                        Swal.showValidationMessage('Ingresa una meta de empleados diarios válida (mínimo 1).');
+                    if (!meta || meta < 1) {
+                        Swal.showValidationMessage('La meta diaria debe ser mayor o igual a 1.');
                         return false;
                     }
-                    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaInicioIncidentes)) {
-                        Swal.showValidationMessage('Selecciona una fecha válida de inicio para el conteo de incidentes.');
-                        return false;
-                    }
-                    return { proyecto, ubicacion, metaEmpleadosDiarios: meta, fechaInicioIncidentes };
+                    const seleccionados = Array.from(document.querySelectorAll('.pb-chk-sup-permiso:checked')).map(c => c.value);
+                    const extrasRaw = (document.getElementById('swal-perf-extras').value || '').split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+                    const usuariosPermitidos = window.PB_PERFILES.normalizarUsuariosPermitidos([...seleccionados, ...extrasRaw]);
+                    return {
+                        id: esEdicion ? perfilEditar.id : '',
+                        proyecto,
+                        ubicacion,
+                        metaEmpleadosDiarios: meta,
+                        fechaInicioIncidentes: fechaInc || hoy,
+                        usuariosPermitidos
+                    };
                 }
             });
 
-            if (!res.isConfirmed || !res.value) return false;
+            if (!res.isConfirmed || !res.value) return;
+
+            Swal.fire({
+                title: esEdicion ? 'Guardando perfil...' : 'Creando perfil en el servidor...',
+                text: esEdicion ? 'Actualizando configuración y permisos.' : 'Configurando espacio del nuevo proyecto.',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading()
+            });
 
             try {
-                let guardado;
-                let sincronizadoConSheets = false;
-
-                if (urlScript && navigator.onLine) {
-                    $('#overlay').css('display', 'flex');
-                    $('#loadingMessage p').text(
-                        (!esEdicion || !perfilExistente.spreadsheetId)
-                            ? 'Creando libro de Google Sheets y carpeta de fotos en Drive...'
-                            : 'Actualizando perfil en Google Sheets...'
-                    );
-                    try {
-                        let perfilRemoto;
-                        if (esEdicion && perfilExistente.spreadsheetId) {
-                            perfilRemoto = await PB_SYNC.editarPerfilEnServidor(perfilExistente.id, res.value);
-                        } else {
-                            perfilRemoto = await PB_SYNC.crearPerfilEnServidor({
-                                id: esEdicion ? perfilExistente.id : '',
-                                ...res.value
-                            });
-                        }
-                        guardado = window.PB_PERFILES.guardarPerfilDesdeServidor(perfilRemoto);
-                        sincronizadoConSheets = true;
-                    } finally {
-                        $('#overlay').hide();
-                        $('#loadingMessage p').text('');
-                    }
+                if (esEdicion) {
+                    await window.PB_PERFILES.editarEnServidor(res.value);
                 } else {
-                    if (esEdicion) {
-                        guardado = window.PB_PERFILES.actualizar(perfilExistente.id, res.value);
-                    } else {
-                        guardado = window.PB_PERFILES.crear(res.value);
-                    }
+                    await window.PB_PERFILES.crearEnServidor(res.value);
                 }
-
-                await PB_DB.cerrar();
-                renderSelectorPerfiles();
-                await cargarVistaDesdeIndexedDB();
-                await actualizarBadgePendientes();
-
-                const destino = esEdicion && subpaginaActual && subpaginaActual.url
-                    ? subpaginaActual
-                    : { url: 'gestion-empleados/pages/dashboard.html', title: 'Resumen de Colaboradores', icon: 'fas fa-home' };
-                abrirSubpaginaInline(destino.url, destino.title, destino.icon, null, false);
-
+                Swal.close();
+                await activarPerfilYRecargar(!esEdicion);
                 Swal.fire({
-                    toast: true,
-                    position: 'top-end',
                     icon: 'success',
-                    title: sincronizadoConSheets
-                        ? (esEdicion
-                            ? `Perfil actualizado en Google Sheets (${window.PB_PERFILES.formatearEtiqueta(guardado)})`
-                            : `Perfil y libro creados en Google Sheets (${window.PB_PERFILES.formatearEtiqueta(guardado)})`)
-                        : (esEdicion
-                            ? `Perfil actualizado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`
-                            : `Perfil creado (${window.PB_PERFILES.formatearEtiqueta(guardado)})`),
-                    showConfirmButton: false,
-                    timer: 2600
+                    title: esEdicion ? 'Perfil actualizado' : 'Perfil creado correctamente',
+                    timer: 1800,
+                    showConfirmButton: false
                 });
-                return true;
             } catch (err) {
-                await Swal.fire('No se pudo guardar', err.message || 'Verifica los datos del perfil.', 'warning');
-                return false;
+                Swal.fire({ icon: 'error', title: 'No se pudo guardar', text: err.message || 'Error al comunicarse con el servidor.' });
             }
         }
 
-        async function abrirGestorPerfiles() {
-            if (!esAdminPerfiles) {
-                Swal.fire('Solo administradores', 'Solo los administradores pueden crear, modificar o eliminar perfiles.', 'info');
+        async function abrirModalGestionarPerfiles() {
+            if (!window.PB_PERFILES.esAdmin()) return;
+            const todos = window.PB_PERFILES.listarTodos();
+            const activo = window.PB_PERFILES.obtenerActivo();
+
+            if (todos.length === 0) {
+                abrirModalFormularioPerfil(null);
                 return;
             }
-            const lista = window.PB_PERFILES ? window.PB_PERFILES.listar() : [];
-            const activoId = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivoId() : '';
 
-            let cuerpoHtml = '';
-            if (lista.length === 0) {
-                cuerpoHtml = `
-                    <div class="empty-state py-4">
-                        <i class="fas fa-building"></i>
-                        <p class="mb-0">Aún no has creado perfiles de Proyecto / Ubicación.</p>
+            const itemsHtml = todos.map(p => {
+                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
+                const cantSup = (p.usuariosPermitidos || []).length;
+                const esAct = activo && activo.id === p.id;
+                return `
+                    <div class="pb-perfil-list-item ${esAct ? 'activo' : ''}">
+                        <div style="min-width:0; flex:1;">
+                            <div class="fw-bold small text-truncate">${et} ${esAct ? '<span class="badge bg-primary ms-1">Activo</span>' : ''}</div>
+                            <div class="pb-perfil-list-meta">
+                                Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>
+                            </div>
+                        </div>
+                        <div class="d-flex gap-1 flex-shrink-0">
+                            <button type="button" class="btn btn-sm btn-outline-primary btn-edit-perf" data-id="${escapeHtml(p.id)}" title="Editar perfil y accesos"><i class="fas fa-edit"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-danger btn-del-perf" data-id="${escapeHtml(p.id)}" title="Eliminar perfil"><i class="fas fa-trash-alt"></i></button>
+                        </div>
                     </div>`;
-            } else {
-                cuerpoHtml = '<div style="max-height: 360px; overflow-y: auto; padding-right: 4px;">';
-                lista.forEach(p => {
-                    const esActivo = p.id === activoId;
-                    const etiqueta = window.PB_PERFILES.formatearEtiqueta(p);
-                    const fechaIncFmt = typeof formatearFecha === 'function'
-                        ? formatearFecha(p.fechaInicioIncidentes)
-                        : (p.fechaInicioIncidentes || '—');
-                    cuerpoHtml += `
-                        <div class="pb-perfil-list-item ${esActivo ? 'activo' : ''}">
-                            <div style="min-width: 0; flex: 1;">
-                                <div class="fw-bold text-truncate">
-                                    ${escapeHtml(etiqueta)}
-                                    ${esActivo ? '<span class="badge bg-primary ms-1" style="font-size:0.68rem;">Activo</span>' : ''}
-                                </div>
-                                <div class="pb-perfil-list-meta">
-                                    <i class="fas fa-bullseye me-1"></i>Meta: <strong>${p.metaEmpleadosDiarios}</strong> emp.
-                                    &nbsp;·&nbsp;
-                                    <i class="fas fa-shield-alt me-1"></i>Incidentes desde: <strong>${escapeHtml(fechaIncFmt)}</strong>
-                                </div>
-                            </div>
-                            <div class="d-flex align-items-center gap-1 flex-shrink-0">
-                                ${p.spreadsheetUrl ? `<a href="${escapeHtml(p.spreadsheetUrl)}" target="_blank" rel="noopener" class="btn btn-outline-success btn-sm" title="Abrir libro de Google Sheets"><i class="fas fa-table"></i></a>` : ''}
-                                ${!esActivo ? `<button type="button" class="btn btn-outline-primary btn-sm btn-sel-perfil-modal" data-id="${escapeHtml(p.id)}" title="Activar este perfil"><i class="fas fa-check"></i></button>` : ''}
-                                <button type="button" class="btn btn-outline-secondary btn-sm btn-edit-perfil-modal" data-id="${escapeHtml(p.id)}" title="Editar perfil"><i class="fas fa-edit"></i></button>
-                                <button type="button" class="btn btn-outline-danger btn-sm btn-del-perfil-modal" data-id="${escapeHtml(p.id)}" title="Eliminar perfil"><i class="fas fa-trash"></i></button>
-                            </div>
-                        </div>`;
-                });
-                cuerpoHtml += '</div>';
-            }
+            }).join('');
 
-            const result = await Swal.fire({
-                title: '<i class="fas fa-layer-group text-primary me-2"></i>Perfiles de Proyecto / Ubicación',
-                html: `
-                    <p class="small text-muted mb-3">
-                        Cada perfil maneja su propio libro de Google Sheets, personal, asistencia, ausencias, disciplina, incidentes, meta diaria y fecha de inicio de incidentes.
-                    </p>
-                    ${cuerpoHtml}
-                `,
-                width: window.innerWidth < 576 ? '95%' : '660px',
-                showCancelButton: true,
-                confirmButtonText: '<i class="fas fa-plus me-1"></i>Nuevo Perfil',
-                cancelButtonText: 'Cerrar',
-                confirmButtonColor: '#2C73D2',
+            await Swal.fire({
+                title: 'Administrar Perfiles y Accesos',
+                html: `<div style="max-height:55vh; overflow-y:auto;">${itemsHtml}</div>`,
+                width: '660px',
+                showConfirmButton: false,
+                showCloseButton: true,
                 didOpen: (popup) => {
-                    popup.querySelectorAll('.btn-sel-perfil-modal').forEach(btn => {
-                        btn.addEventListener('click', async () => {
+                    popup.querySelectorAll('.btn-edit-perf').forEach(btn => {
+                        btn.addEventListener('click', () => {
                             const id = btn.getAttribute('data-id');
+                            const target = todos.find(x => x.id === id);
                             Swal.close();
-                            await cambiarPerfilActivo(id, true);
+                            if (target) setTimeout(() => abrirModalFormularioPerfil(target), 120);
                         });
                     });
-                    popup.querySelectorAll('.btn-edit-perfil-modal').forEach(btn => {
+                    popup.querySelectorAll('.btn-del-perf').forEach(btn => {
                         btn.addEventListener('click', async () => {
                             const id = btn.getAttribute('data-id');
-                            const perf = window.PB_PERFILES.obtenerPorId(id);
-                            Swal.close();
-                            if (perf) {
-                                await abrirModalFormularioPerfil(perf);
-                            }
-                        });
-                    });
-                    popup.querySelectorAll('.btn-del-perfil-modal').forEach(btn => {
-                        btn.addEventListener('click', async () => {
-                            const id = btn.getAttribute('data-id');
-                            const perf = window.PB_PERFILES.obtenerPorId(id);
-                            if (!perf) return;
-                            const etiqueta = window.PB_PERFILES.formatearEtiqueta(perf);
+                            const target = todos.find(x => x.id === id);
+                            if (!target) return;
+                            const et = window.PB_PERFILES.formatearEtiqueta(target);
                             const conf = await Swal.fire({
-                                title: '¿Eliminar perfil?',
-                                html: `Se eliminará el perfil <strong>${escapeHtml(etiqueta)}</strong> de la lista activa y se limpiará su copia local.<br><span class="small text-muted">El libro de Google Sheets en Google Drive se conservará como respaldo.</span>`,
                                 icon: 'warning',
+                                title: `¿Eliminar "${et}"?`,
+                                text: 'El perfil dejará de mostrarse en Gestión de Empleados.',
                                 showCancelButton: true,
-                                confirmButtonColor: '#e74c3c',
+                                confirmButtonColor: '#dc2626',
                                 confirmButtonText: 'Sí, eliminar',
                                 cancelButtonText: 'Cancelar'
                             });
-                            if (!conf.isConfirmed) {
-                                abrirGestorPerfiles();
-                                return;
+                            if (!conf.isConfirmed) return;
+                            Swal.fire({ title: 'Eliminando perfil...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                            try {
+                                await window.PB_PERFILES.eliminarEnServidor(id);
+                                Swal.close();
+                                await activarPerfilYRecargar(false);
+                                Swal.fire({ icon: 'success', title: 'Perfil eliminado', timer: 1600, showConfirmButton: false });
+                            } catch (err) {
+                                Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo eliminar el perfil.' });
                             }
-                            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                                ? window.PB_SYNC.obtenerUrlScript()
-                                : '';
-                            if (urlScript && perf.spreadsheetId && navigator.onLine) {
-                                $('#overlay').css('display', 'flex');
-                                $('#loadingMessage p').text('Actualizando índice de perfiles en Google Sheets...');
-                                try {
-                                    await PB_SYNC.eliminarPerfilEnServidor(id);
-                                } catch (e) {
-                                    console.warn('No se pudo actualizar el índice remoto al eliminar:', e);
-                                } finally {
-                                    $('#overlay').hide();
-                                    $('#loadingMessage p').text('');
-                                }
-                            }
-                            await window.PB_PERFILES.eliminar(id);
-                            renderSelectorPerfiles();
-                            const nuevoActivo = window.PB_PERFILES.obtenerActivo();
-                            if (nuevoActivo) {
-                                await cargarVistaDesdeIndexedDB();
-                                await actualizarBadgePendientes();
-                                abrirSubpaginaInline('gestion-empleados/pages/dashboard.html', 'Resumen de Colaboradores', 'fas fa-home', $('#dashboard-tab'), false);
-                            } else {
-                                datosLocales = {
-                                    activos: [], ingresos: [], egresos: [], ausencias: [],
-                                    disciplina: [], evaluaciones: [], incidentes: [], asistencia: []
-                                };
-                                solicitudesPermisos = [];
-                                sugerenciasBuzon = [];
-                                solicitudesCarnets = [];
-                                actualizarBadgeSugerencias();
-                                actualizarBadgeCarnets();
-                                actualizarBadgePermisos();
-                                actualizarIndicadorCumpleTab();
-                                $('#badge-pendientes').hide();
-                            }
-                            Swal.fire({
-                                toast: true,
-                                position: 'top-end',
-                                icon: 'success',
-                                title: 'Perfil eliminado',
-                                showConfirmButton: false,
-                                timer: 1800
-                            });
                         });
                     });
                 }
             });
+        }
 
-            if (result.isConfirmed) {
-                await abrirModalFormularioPerfil(null);
+        function configurarEventos() {
+            window.addEventListener('online', actualizarEstadoConexion);
+            window.addEventListener('offline', actualizarEstadoConexion);
+            window.addEventListener('resize', actualizarOffsetStickyTabs);
+
+            // Click en pestañas / menú desplegable
+            $(document).on('click', '.open-iframe', function (e) {
+                e.preventDefault();
+                const $el = $(this);
+                const url = $el.data('url');
+                const title = $el.data('title') || $el.text().trim();
+                const icon = $el.data('icon') || 'fas fa-file';
+                if (!url) return;
+                $('#myTab .nav-link').removeClass('active');
+                const $parentDropdown = $el.closest('.dropdown');
+                if ($parentDropdown.length) {
+                    $parentDropdown.find('> .nav-link').addClass('active');
+                } else {
+                    $el.addClass('active');
+                }
+                abrirSubpaginaInline(url, title, icon, $el, true);
+            });
+
+            // Selector de perfil
+            const selPerfil = document.getElementById('select-perfil-activo');
+            if (selPerfil) {
+                selPerfil.addEventListener('change', async () => {
+                    const id = selPerfil.value;
+                    if (!id) return;
+                    window.PB_PERFILES.seleccionarActivo(id);
+                    await activarPerfilYRecargar(false);
+                });
+            }
+
+            // Botones admin de perfiles
+            const btnNuevo = document.getElementById('btn-nuevo-perfil');
+            const btnPrimero = document.getElementById('btn-crear-primer-perfil');
+            const btnGestionar = document.getElementById('btn-gestionar-perfiles');
+            const btnExcel = document.getElementById('btn-importar-excel');
+            if (btnNuevo) btnNuevo.addEventListener('click', () => abrirModalFormularioPerfil(null));
+            if (btnPrimero) btnPrimero.addEventListener('click', () => abrirModalFormularioPerfil(null));
+            if (btnGestionar) btnGestionar.addEventListener('click', () => abrirModalGestionarPerfiles());
+            if (btnExcel) btnExcel.addEventListener('click', () => {
+                if (window.PB_IMPORTAR) {
+                    window.PB_IMPORTAR.abrirModalImportarExcel(async () => {
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                        notificarIframeActualizado();
+                    });
+                }
+            });
+
+            // Botón Actualizar / Sincronizar desde el servidor (respuesta inmediata al clic)
+            const btnRefresh = document.getElementById('btn-descargar-servidor');
+            if (btnRefresh) {
+                btnRefresh.addEventListener('click', async () => {
+                    if (sincronizando) return;
+                    const icon = btnRefresh.querySelector('i');
+                    sincronizando = true;
+                    btnRefresh.disabled = true;
+                    if (icon) icon.classList.add('fa-spin');
+                    try {
+                        if (navigator.onLine) {
+                            await window.PB_PERFILES.sincronizarDesdeServidor().catch(() => {});
+                            renderizarSelectorPerfiles();
+                        }
+                        const res = await PB_SYNC.descargarDesdeServidor(true);
+                        if (res && res.ok) {
+                            await cargarVistaDesdeIndexedDB();
+                            await actualizarBadgePendientes();
+                            notificarIframeActualizado();
+                        }
+                    } finally {
+                        sincronizando = false;
+                        btnRefresh.disabled = false;
+                        if (icon) icon.classList.remove('fa-spin');
+                    }
+                });
+            }
+
+            // Botón Cambios Pendientes por Sincronizar
+            const btnSync = document.getElementById('btn-sync');
+            if (btnSync) {
+                btnSync.addEventListener('click', async () => {
+                    await PB_SYNC.abrirModalColaPendientes(async () => {
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                        notificarIframeActualizado();
+                    });
+                });
+            }
+
+            // Accesos rápidos del header a Mensajería
+            const btnSug = document.getElementById('btn-sugerencias-header');
+            const btnCarn = document.getElementById('btn-carnets-header');
+            const btnPerm = document.getElementById('btn-permisos-header');
+            if (btnSug) btnSug.addEventListener('click', () => abrirSubpaginaInline('gestion-empleados/pages/buzon-sugerencias.html', 'Buzón de Sugerencias', 'fas fa-comment-dots', null, true));
+            if (btnCarn) btnCarn.addEventListener('click', () => abrirSubpaginaInline('gestion-empleados/pages/solicitud-carnets.html', 'Solicitud de Carnets', 'fas fa-id-badge', null, true));
+            if (btnPerm) btnPerm.addEventListener('click', () => abrirSubpaginaInline('gestion-empleados/pages/gestion-permisos.html', 'Gestión de Permisos', 'fas fa-file-alt', null, true));
+
+            // Escuchar cambios de IndexedDB desde subpáginas
+            window.addEventListener('message', async (ev) => {
+                if (ev.data && ev.data.type === 'PB_DB_EVENT') {
+                    await cargarVistaDesdeIndexedDB();
+                    await actualizarBadgePendientes();
+                }
+            });
+            if (typeof BroadcastChannel !== 'undefined') {
+                try {
+                    const ch = new BroadcastChannel('pb_sup_rrhh_sync_channel');
+                    ch.onmessage = async () => {
+                        await cargarVistaDesdeIndexedDB();
+                        await actualizarBadgePendientes();
+                    };
+                } catch (e) {}
             }
         }
 
         async function initializeApp() {
-            // Verificar sesión activa de Supervisión (lectura local, 0 Firebase).
-            // Todos los usuarios con acceso pueden operar; solo los administradores pueden crear/modificar/eliminar perfiles.
-            const supSession = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
+            actualizarEstadoConexion();
+            actualizarOffsetStickyTabs();
+
+            // Verificar sesión de Supervisión
+            const ses = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
                 ? window.SUPERVISION_AUTH.getSession()
                 : null;
 
-            if (!supSession) {
-                const gate = document.getElementById('geGateRestringido');
-                const ws = document.getElementById('main-workspace');
-                if (gate) gate.style.display = 'flex';
-                if (ws) ws.style.display = 'none';
-                actualizarEstadoConexion();
+            const authGate = document.getElementById('ge-auth-gate');
+            const appShell = document.getElementById('ge-app-shell');
+
+            if (!ses) {
+                if (authGate) authGate.style.display = 'flex';
+                if (appShell) appShell.style.display = 'none';
+                const btnLogin = document.getElementById('btn-ge-iniciar-sesion');
+                if (btnLogin) {
+                    btnLogin.addEventListener('click', async () => {
+                        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
+                            const ok = await window.SUPERVISION_AUTH.abrirModalLogin();
+                            if (ok) window.location.reload();
+                        }
+                    });
+                }
                 return;
             }
 
-            esAdminPerfiles = supSession.role === 'admin';
-            modoAdmin = true;
-
-            const gate = document.getElementById('geGateRestringido');
-            const ws = document.getElementById('main-workspace');
-            if (gate) gate.style.display = 'none';
-            if (ws) ws.style.display = 'block';
+            if (authGate) authGate.style.display = 'none';
+            if (appShell) appShell.style.display = 'block';
 
             configurarEventos();
-            aplicarEstadoAdminUI();
-            actualizarEstadoConexion();
+            aplicarPermisosRolUI();
 
-            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                ? window.PB_SYNC.obtenerUrlScript()
-                : '';
-            if (urlScript && navigator.onLine) {
-                await PB_SYNC.descargarPerfilesDesdeServidor();
-            }
-
-            renderSelectorPerfiles();
-            actualizarOffsetStickyTabs();
-
-            const perfilActivo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-            if (perfilActivo) {
-                abrirSubpaginaInline('gestion-empleados/pages/dashboard.html', 'Resumen de Colaboradores', 'fas fa-home', $('#dashboard-tab'), false);
-                await cargarVistaDesdeIndexedDB();
-                await actualizarBadgePendientes();
-
-                if (urlScript && perfilActivo.spreadsheetId && navigator.onLine) {
-                    const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal');
-                    if (pendientes.length === 0) {
-                        const descargado = await PB_SYNC.descargarDesdeServidor(false);
-                        if (descargado) {
-                            renderSelectorPerfiles();
-                            await cargarVistaDesdeIndexedDB();
-                            await actualizarBadgePendientes();
-                            notificarIframeActualizado();
-                        }
-                    }
+            // Mostrar perfiles en caché de inmediato y refrescar desde el servidor
+            renderizarSelectorPerfiles();
+            if (navigator.onLine) {
+                try {
+                    await window.PB_PERFILES.sincronizarDesdeServidor();
+                    renderizarSelectorPerfiles();
+                } catch (e) {
+                    console.warn('No se pudieron actualizar perfiles desde el servidor:', e);
                 }
             }
-        }
 
-        // ==================== CONFIGURACIONES ====================
-        function abrirConfig() {
-            renderSelectorPerfiles();
-            document.getElementById('cfgModalBackdrop').classList.add('show');
-            document.getElementById('cfgModalWrapper').classList.add('show');
-            document.body.style.overflow = 'hidden';
-        }
-
-        function cerrarConfig() {
-            document.getElementById('cfgModalBackdrop').classList.remove('show');
-            document.getElementById('cfgModalWrapper').classList.remove('show');
-            document.body.style.overflow = '';
-        }
-
-        document.getElementById('cfgModalBackdrop').addEventListener('click', cerrarConfig);
-        document.addEventListener('keydown', function(e) {
-            if (e.key === 'Escape' && document.getElementById('cfgModalWrapper').classList.contains('show')) {
-                cerrarConfig();
-            }
-        });
-
-        function aplicarEstadoAdminUI() {
-            modoAdmin = true;
-            const $navMensajeria = document.getElementById('nav-mensajeria');
-            if ($navMensajeria) $navMensajeria.style.display = 'block';
-            $('.admin-only-menu').show();
-            $('#btn-sync').css('display', 'flex');
-
-            actualizarBadgeSugerencias();
-            actualizarBadgeCarnets();
-            actualizarBadgePermisos();
-            actualizarBadgePendientes();
-            actualizarOffsetStickyTabs();
-        }
-
-        async function cargarVistaDesdeIndexedDB() {
-            datosLocales = await PB_DB.obtenerDatosPrincipales();
-            const permCache = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = permCache ? (permCache.datos || []) : [];
-
-            const sugCache = await PB_DB.obtenerCache('sugerencias');
-            sugerenciasBuzon = sugCache ? (sugCache.datos || []) : [];
-
-            const carnetCache = await PB_DB.obtenerCache('carnets');
-            solicitudesCarnets = carnetCache ? (carnetCache.datos || []) : [];
-
-            actualizarBadgeSugerencias();
-            actualizarBadgeCarnets();
-            actualizarBadgePermisos();
-            actualizarEstadoConexion();
-            actualizarIndicadorCumpleTab();
-        }
-
-        function actualizarIndicadorCumpleTab() {
-            const giftEl = document.getElementById('cumple-tab-gift');
-            const tabEl = document.getElementById('cumpleaneros-tab');
-            if (!giftEl || !tabEl) return;
-
-            const activos = Array.isArray(datosLocales && datosLocales.activos) ? datosLocales.activos : [];
-            const hoy = (window.PibrisaDate && typeof window.PibrisaDate.now === 'function')
-                ? window.PibrisaDate.now()
-                : null;
-            const diaHoy = hoy ? hoy.date() : new Date().getDate();
-            const mesHoy = hoy ? hoy.month() : new Date().getMonth();
-
-            const cumplesHoy = activos.filter(col => {
-                if (!col || !col.fechaNacimiento) return false;
-                if (window.PibrisaDate && typeof window.PibrisaDate.parseFechaNacimiento === 'function') {
-                    const fn = window.PibrisaDate.parseFechaNacimiento(col.fechaNacimiento);
-                    return fn && fn.date() === diaHoy && fn.month() === mesHoy;
-                }
-                const d = new Date(col.fechaNacimiento + 'T00:00:00');
-                return !isNaN(d.getTime()) && d.getDate() === diaHoy && d.getMonth() === mesHoy;
-            });
-
-            if (cumplesHoy.length > 0) {
-                const nombres = cumplesHoy.map(c => c.nombre).filter(Boolean).join(', ');
-                const textoTitle = cumplesHoy.length === 1
-                    ? `¡Hoy cumple años ${nombres}!`
-                    : `¡Hoy cumplen años: ${nombres}!`;
-                giftEl.style.display = 'inline-flex';
-                giftEl.title = textoTitle;
-                tabEl.classList.add('tiene-cumple-hoy');
-                tabEl.title = textoTitle;
-            } else {
-                giftEl.style.display = 'none';
-                tabEl.classList.remove('tiene-cumple-hoy');
-                tabEl.removeAttribute('title');
-            }
-        }
-
-        // ==================== CONEXIÓN Y BADGES EN ENCABEZADO ====================
-        function actualizarEstadoConexion() {
-            isOnline = navigator.onLine;
-            const indicator = document.getElementById('conexion-indicator');
-            const icon = document.getElementById('conexion-icon');
-            const tooltip = document.getElementById('conexion-tooltip');
-            const banner = document.getElementById('offline-banner');
-            const btnSync = document.getElementById('btn-sync');
-
-            if (isOnline) {
-                indicator.className = 'conexion-indicator pb-topbar-wifi online';
-                icon.className = 'fas fa-wifi';
-                const fechaAct = datosLocales.updatedAt ? ` (${new Date(datosLocales.updatedAt).toLocaleTimeString('es-ES')})` : '';
-                tooltip.textContent = 'Conectado a internet' + fechaAct;
-                banner.classList.remove('active');
-                btnSync.title = 'Revisar y sincronizar pendientes';
-            } else {
-                indicator.className = 'conexion-indicator pb-topbar-wifi offline';
-                icon.className = 'fas fa-plug-circle-xmark';
-                tooltip.textContent = 'Sin conexión - Modo offline';
-                banner.classList.add('active');
-                btnSync.title = 'Sin conexión - No se puede sincronizar';
-            }
-            actualizarBotonesSel();
-            actualizarOffsetStickyTabs();
-        }
-
-        async function actualizarBadgePendientes() {
-            if (!modoAdmin) {
-                document.getElementById('badge-pendientes').style.display = 'none';
-                return;
-            }
-            const count = await PB_DB.contarPendientes();
-            const badge = document.getElementById('badge-pendientes');
-            if (count > 0) {
-                badge.textContent = count > 99 ? '99+' : count;
-                badge.style.display = 'flex';
-            } else {
-                badge.style.display = 'none';
-            }
-        }
-
-        function configurarEventos() {
-            actualizarOffsetStickyTabs();
-            window.addEventListener('resize', actualizarOffsetStickyTabs);
-            window.addEventListener('scroll', actualizarOffsetStickyTabs, { passive: true });
-            if (typeof ResizeObserver !== 'undefined') {
-                const headerEl = document.getElementById('pb-sticky-header');
-                if (headerEl) new ResizeObserver(actualizarOffsetStickyTabs).observe(headerEl);
-            }
-
-            window.addEventListener('online', () => {
-                actualizarEstadoConexion();
-                if (modoAdmin) {
+            const activo = window.PB_PERFILES.obtenerActivo();
+            if (activo) {
+                await activarPerfilYRecargar(false);
+                if (navigator.onLine) {
                     refrescarBuzonSilencioso();
                     refrescarCarnetsSilencioso();
                     refrescarPermisosSilencioso();
                 }
-            });
-            window.addEventListener('offline', actualizarEstadoConexion);
-
-            if (syncChannel) {
-                syncChannel.onmessage = async () => {
-                    await cargarVistaDesdeIndexedDB();
-                    await actualizarBadgePendientes();
-                };
             }
 
-            window.addEventListener('message', async (event) => {
-                if (!event.data || !event.data.tipo) return;
-                const { tipo } = event.data;
-
-                if (tipo === 'PB_DB_EVENT') {
-                    await cargarVistaDesdeIndexedDB();
-                    await actualizarBadgePendientes();
-                    return;
-                }
-
-                if (tipo === 'PB_IFRAME_ALTURA') {
-                    const iframe = document.getElementById('iframeSubpagina');
-                    if (iframe && $('#subpagina-pane').hasClass('active')) {
-                        const altura = Math.max(450, Number(event.data.altura) || 450);
-                        iframe.style.height = altura + 'px';
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_STYLE') {
-                    const st = document.createElement('style');
-                    st.setAttribute('data-pb-remote-style', event.data.reqId || '1');
-                    st.textContent = event.data.css || '';
-                    document.head.appendChild(st);
-                    return;
-                }
-
-                if (tipo === 'PB_OPEN_PHOTO_VIEWER') {
-                    if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
-                        window.PibrisaUI.openPhotoViewer(
-                            event.data.fotos || [],
-                            event.data.indice || 0,
-                            event.data.titulo || 'Vista Previa',
-                            Object.assign({ useNativeOverlay: true }, event.data.opts || {})
-                        );
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_CLEAR_FILE') {
-                    if (activeSwalPopup && event.data.targetId) {
-                        const inp = activeSwalPopup.querySelector('#' + CSS.escape(event.data.targetId));
-                        if (inp && inp.type === 'file') {
-                            try { inp.value = ''; } catch (e) {}
-                        }
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_PATCH_ATTR') {
-                    if (!activeSwalPopup || event.data.reqId !== activeRemoteReqId) return;
-                    const htmlCont = activeSwalPopup.querySelector('.swal2-html-container');
-                    if (!htmlCont) return;
-                    const target = event.data.targetId
-                        ? htmlCont.querySelector('#' + CSS.escape(event.data.targetId))
-                        : resolverRutaIndiceDesdeRaiz(event.data.path, htmlCont);
-                    if (target) {
-                        if (typeof event.data.className === 'string') target.className = event.data.className;
-                        if (typeof event.data.src === 'string' && target.tagName === 'IMG') target.src = event.data.src;
-                        if (typeof event.data.previewSrc === 'string') target.setAttribute('data-preview-src', event.data.previewSrc);
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_PATCH_HTML') {
-                    if (!activeSwalPopup || event.data.reqId !== activeRemoteReqId) return;
-                    const htmlCont = activeSwalPopup.querySelector('.swal2-html-container');
-                    if (!htmlCont) return;
-                    const target = event.data.targetId
-                        ? htmlCont.querySelector('#' + CSS.escape(event.data.targetId))
-                        : resolverRutaIndiceDesdeRaiz(event.data.path, htmlCont);
-                    if (target) {
-                        const preservedFiles = new Map();
-                        target.querySelectorAll('input[type="file"][id]').forEach(fi => {
-                            preservedFiles.set(fi.id, fi);
-                        });
-                        target.innerHTML = event.data.html || '';
-                        preservedFiles.forEach((origInput, id) => {
-                            const replacement = target.querySelector('#' + CSS.escape(id));
-                            if (replacement && replacement.parentNode) {
-                                replacement.parentNode.replaceChild(origInput, replacement);
-                            }
-                        });
-                        reescribirEventosInline(target, null, event.source);
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_CHART') {
-                    const container = activeSwalPopup || document;
-                    const canvas = container.querySelector('#' + CSS.escape(event.data.canvasId || ''));
-                    if (canvas && typeof Chart === 'function') {
-                        try {
-                            new Chart(canvas.getContext('2d'), event.data.config);
-                        } catch (e) {
-                            console.error('Error renderizando gráfico remoto:', e);
-                        }
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_PRECONFIRM_RES') {
-                    const resolver = preConfirmResolvers.get(event.data.reqId);
-                    if (resolver) {
-                        preConfirmResolvers.delete(event.data.reqId);
-                        resolver(event.data);
-                    }
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_VALIDATION') {
-                    Swal.showValidationMessage(event.data.msg || '');
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_CLOSE') {
-                    Swal.close();
-                    return;
-                }
-
-                if (tipo === 'PB_SWAL_FIRE') {
-                    const { reqId, opts, hasPreConfirm } = event.data;
-                    const sourceWin = event.source;
-                    const swalOpts = Object.assign({}, opts || {});
-
-                    swalOpts.didOpen = (popup) => {
-                        activeSwalPopup = popup;
-                        activeRemoteReqId = reqId;
-                        if (window.PibrisaUI && typeof window.PibrisaUI.ensureEvidenceStyles === 'function') {
-                            window.PibrisaUI.ensureEvidenceStyles(document);
-                        }
-                        reescribirEventosInline(popup, null, sourceWin);
-
-                        const htmlCont = popup.querySelector('.swal2-html-container');
-                        if (htmlCont) {
-                            const enviarCambioArchivo = async (el) => {
-                                if (!el || el.type !== 'file') return;
-                                const path = obtenerRutaIndiceDesdeRaiz(el, htmlCont);
-                                const f = (el.files && el.files[0]) ? el.files[0] : null;
-                                let filePayload = null;
-                                if (f) {
-                                    try {
-                                        const base64 = await archivoABase64(f);
-                                        filePayload = {
-                                            __pbFile: true,
-                                            name: f.name,
-                                            type: f.type,
-                                            lastModified: f.lastModified,
-                                            base64
-                                        };
-                                    } catch (e) {}
-                                }
-                                try {
-                                    sourceWin.postMessage({
-                                        tipo: 'PB_SWAL_FILE_CHANGE',
-                                        reqId,
-                                        targetId: el.id || '',
-                                        path,
-                                        file: filePayload
-                                    }, '*');
-                                } catch (e) {}
-                            };
-
-                            ['input', 'change'].forEach(evtType => {
-                                htmlCont.addEventListener(evtType, (ev) => {
-                                    const el = ev.target;
-                                    if (!el) return;
-                                    if (el.type === 'file') {
-                                        if (evtType === 'change') enviarCambioArchivo(el);
-                                        return;
-                                    }
-                                    const path = obtenerRutaIndiceDesdeRaiz(el, htmlCont);
-                                    try {
-                                        sourceWin.postMessage({
-                                            tipo: 'PB_SWAL_EVENT',
-                                            reqId,
-                                            eventType: evtType,
-                                            targetId: el.id || '',
-                                            path,
-                                            value: el.value,
-                                            checked: el.checked
-                                        }, '*');
-                                    } catch (e) {}
-                                });
-                            });
-
-                            if (window.PibrisaUI && typeof window.PibrisaUI.bindEvidenceDropzone === 'function') {
-                                htmlCont.querySelectorAll('.pb-evidencia-bloque').forEach(bloque => {
-                                    const inp = bloque.querySelector('input[type="file"]');
-                                    if (!inp) return;
-                                    window.PibrisaUI.bindEvidenceDropzone(bloque, (files) => {
-                                        const file = Array.from(files).find(f => f.type && f.type.startsWith('image/'));
-                                        if (!file) return;
-                                        try {
-                                            const dt = new DataTransfer();
-                                            dt.items.add(file);
-                                            inp.files = dt.files;
-                                        } catch (e) {}
-                                        enviarCambioArchivo(inp);
-                                    }, null);
-                                });
-                            }
-
-                            htmlCont.addEventListener('click', (ev) => {
-                                const el = ev.target;
-                                if (!el) return;
-                                if (el.closest('a[href], [data-bs-toggle], [data-pb-has-inline-click="1"], input, select, textarea, label')) return;
-                                const clickable = el.closest('button, .resumen-disciplina-item, [role="button"], .clickable') || el;
-                                const path = obtenerRutaIndiceDesdeRaiz(clickable, htmlCont);
-                                if (!path && !clickable.id) return;
-                                try {
-                                    sourceWin.postMessage({
-                                        tipo: 'PB_SWAL_CLICK',
-                                        reqId,
-                                        targetId: clickable.id || '',
-                                        path
-                                    }, '*');
-                                } catch (e) {}
-                            });
-                        }
-
-                        try {
-                            sourceWin.postMessage({ tipo: 'PB_SWAL_DID_OPEN', reqId }, '*');
-                        } catch (e) {}
-                    };
-
-                    if (hasPreConfirm) {
-                        swalOpts.preConfirm = async () => {
-                            const fields = await recolectarCamposPopup(activeSwalPopup);
-                            const respPre = await new Promise((resolve) => {
-                                preConfirmResolvers.set(reqId, resolve);
-                                try {
-                                    sourceWin.postMessage({ tipo: 'PB_SWAL_PRECONFIRM', reqId, fields }, '*');
-                                } catch (e) {
-                                    resolve({ valid: false, validationMessage: 'No se pudo validar el formulario.' });
-                                }
-                            });
-                            if (!respPre.valid) {
-                                if (respPre.validationMessage) {
-                                    Swal.showValidationMessage(respPre.validationMessage);
-                                }
-                                return false;
-                            }
-                            return true;
-                        };
-                    }
-
-                    swalOpts.willClose = () => {
-                        document.querySelectorAll(`[data-pb-remote-style="${reqId}"]`).forEach(el => el.remove());
-                        if (activeRemoteReqId === reqId) {
-                            activeRemoteReqId = null;
-                            activeSwalPopup = null;
-                        }
-                        try {
-                            sourceWin.postMessage({ tipo: 'PB_SWAL_WILL_CLOSE', reqId }, '*');
-                        } catch (e) {}
-                    };
-
-                    Swal.fire(swalOpts).then((result) => {
-                        try {
-                            sourceWin.postMessage({
-                                tipo: 'PB_SWAL_RESULT',
-                                reqId,
-                                result: {
-                                    isConfirmed: Boolean(result.isConfirmed),
-                                    isDenied: Boolean(result.isDenied),
-                                    isDismissed: Boolean(result.isDismissed),
-                                    value: result.value,
-                                    dismiss: result.dismiss
-                                }
-                            }, '*');
-                        } catch (e) {}
-                    });
-                }
-            });
-
-            enlazarLoadIframe(document.getElementById('iframeSubpagina'));
-
-            $(document).on('click', '.open-iframe', function(e) {
-                e.preventDefault();
-                const $item = $(this);
-                const url = $item.data('url');
-                const title = $item.data('title');
-                const icon = $item.data('icon');
-
-                const $toggle = $item.closest('.dropdown').find('[data-bs-toggle="dropdown"]');
-                if ($toggle.length) {
-                    const dd = bootstrap.Dropdown.getInstance($toggle[0]);
-                    if (dd) dd.hide();
-                }
-
-                abrirSubpaginaInline(url, title, icon, $item, true);
-            });
-
-            $('#select-perfil-activo').on('change', async function() {
-                const id = $(this).val();
-                if (id) await cambiarPerfilActivo(id, true);
-            });
-            $('#btn-importar-excel').on('click', () => {
-                if (window.PB_IMPORTAR_EXCEL && typeof window.PB_IMPORTAR_EXCEL.abrirModal === 'function') {
-                    window.PB_IMPORTAR_EXCEL.abrirModal(async () => {
-                        await cargarVistaDesdeIndexedDB();
-                        await actualizarBadgePendientes();
-                        notificarIframeActualizado();
-                    });
-                }
-            });
-            $('#btn-nuevo-perfil, #btn-crear-primer-perfil').on('click', () => {
-                abrirModalFormularioPerfil(null);
-            });
-            $('#btn-editar-perfil').on('click', () => {
-                const activo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-                if (activo) abrirModalFormularioPerfil(activo);
-            });
-            $('#btn-gestionar-perfiles').on('click', () => {
-                abrirGestorPerfiles();
-            });
-
-            $('#btn-descargar-servidor').on('click', async function() {
-                if (actualizandoServidor || sincronizando) return;
-
-                const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                    ? window.PB_SYNC.obtenerUrlScript()
-                    : '';
-                if (!urlScript) {
-                    return Swal.fire({
-                        icon: 'error',
-                        title: 'No se encontró el servicio de Google Sheets',
-                        text: 'Recarga la página para cargar la configuración más reciente.',
-                        confirmButtonColor: '#2C73D2'
-                    });
-                }
-                if (!navigator.onLine) {
-                    return Swal.fire('Sin conexión', 'No hay internet para actualizar datos desde Google Sheets.', 'warning');
-                }
-
-                // Verificar cambios pendientes antes de mostrar overlay para no bloquear el cuadro de confirmación
-                const pendientesCount = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'principal').length;
-                if (pendientesCount > 0) {
-                    const confirmacion = await Swal.fire({
-                        title: 'Tienes cambios sin sincronizar',
-                        html: `Hay <strong>${pendientesCount} cambio(s)</strong> pendientes de subir a Google Sheets.<br><br>
-                               Si descargas ahora sin sincronizar primero, la vista local volverá al estado del libro.<br><br>
-                               ¿Qué deseas hacer?`,
-                        icon: 'warning',
-                        showCancelButton: true,
-                        showDenyButton: true,
-                        confirmButtonText: 'Sincronizar primero',
-                        denyButtonText: 'Descargar de todas formas',
-                        cancelButtonText: 'Cancelar'
-                    });
-                    if (confirmacion.isConfirmed) {
-                        const okSync = await PB_SYNC.sincronizarTodo();
-                        if (okSync) {
-                            renderSelectorPerfiles();
-                            await cargarVistaDesdeIndexedDB();
-                            await actualizarBadgePendientes();
-                            notificarIframeActualizado();
-                        }
-                        return;
-                    } else if (!confirmacion.isDenied) {
-                        return;
-                    }
-                }
-
-                actualizandoServidor = true;
-                const $btn = $(this);
-                const $icon = $btn.find('i');
-                $btn.prop('disabled', true);
-                $icon.addClass('fa-spin');
-                $('#loadingMessage p').text('Actualizando datos desde Google Sheets...');
-                $('#overlay').css('display', 'flex');
-
-                try {
-                    const activoInicial = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-                    let ok = false;
-
-                    if (activoInicial && activoInicial.spreadsheetId) {
-                        const [, okDatos] = await Promise.all([
-                            PB_SYNC.descargarPerfilesDesdeServidor(),
-                            PB_SYNC.descargarDesdeServidor(false, { omitirConfirmacionPendientes: true })
-                        ]);
-                        ok = okDatos;
-                    } else {
-                        await PB_SYNC.descargarPerfilesDesdeServidor();
-                        renderSelectorPerfiles();
-                        const activoNuevo = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : null;
-                        if (!activoNuevo) {
-                            Swal.fire('Sin perfil activo', 'Crea o selecciona un perfil de Proyecto / Ubicación primero.', 'info');
-                            return;
-                        }
-                        ok = await PB_SYNC.descargarDesdeServidor(false, { omitirConfirmacionPendientes: true });
-                    }
-
-                    renderSelectorPerfiles();
-                    if (ok) {
-                        const activoFinal = window.PB_PERFILES ? window.PB_PERFILES.obtenerActivo() : activoInicial;
-                        await cargarVistaDesdeIndexedDB();
-                        await actualizarBadgePendientes();
-                        notificarIframeActualizado();
-                        Swal.fire({
-                            toast: true,
-                            position: 'top-end',
-                            icon: 'success',
-                            title: `Datos actualizados desde Google Sheets${activoFinal ? ' (' + window.PB_PERFILES.formatearEtiqueta(activoFinal) + ')' : ''}`,
-                            showConfirmButton: false,
-                            timer: 2200
-                        });
-                    }
-                } finally {
-                    actualizandoServidor = false;
-                    $btn.prop('disabled', false);
-                    $icon.removeClass('fa-spin');
-                    $('#overlay').hide();
-                    $('#loadingMessage p').text('');
-                }
-            });
-
-            $('#btn-sync').on('click', () => {
-                abrirModalSync();
-            });
-
-            $('#check-all-pendientes').on('change', function() {
-                document.querySelectorAll('.check-pend').forEach(c => c.checked = this.checked);
-                actualizarBotonesSel();
-            });
-            $(document).on('change', '.check-pend', actualizarBotonesSel);
-
-            $('#btn-sugerencias-header').on('click', () => {
-                if (!modoAdmin) return;
-                abrirSubpaginaInline('gestion-empleados/pages/buzon-sugerencias.html', 'Buzón de Sugerencias', 'fas fa-comment-dots');
-            });
-
-            $('#btn-carnets-header').on('click', () => {
-                if (!modoAdmin) return;
-                abrirSubpaginaInline('gestion-empleados/pages/solicitud-carnets.html', 'Solicitud de Carnets', 'fas fa-id-badge');
-            });
-
-            $('#btn-permisos-header').on('click', () => {
-                if (!modoAdmin) return;
-                abrirSubpaginaInline('gestion-empleados/pages/gestion-permisos.html', 'Gestión de Permisos', 'fas fa-file-alt');
-            });
-        }
-
-        // ==================== MODAL SYNC ====================
-        function escapeHtml(s) {
-            if (s === null || s === undefined) return '';
-            return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
-        }
-
-        async function abrirModalSync() {
-            const pend = await PB_DB.obtenerPendientes();
-            const lista = document.getElementById('lista-pendientes');
-            const contador = document.getElementById('contador-pendientes');
-            document.getElementById('check-all-pendientes').checked = false;
-
-            contador.textContent = `${pend.length} pendiente${pend.length !== 1 ? 's' : ''}`;
-
-            if (pend.length === 0) {
-                lista.innerHTML = `
-                    <div class="empty-state">
-                        <i class="fas fa-inbox"></i>
-                        <h3 style="font-size:1rem;">No hay cambios pendientes</h3>
-                        <p style="font-size:0.85rem;">Los cambios que guardes aparecerán aquí para sincronizar con el servidor.</p>
-                    </div>`;
-                actualizarBotonesSel();
-                document.getElementById('modal-sync').classList.add('active');
-                return;
-            }
-
-            lista.innerHTML = '';
-            pend.forEach((req, idx) => {
-                const fechaStr = new Date(req.timestamp).toLocaleString('es-ES');
-                const item = document.createElement('div');
-                item.className = 'pend-item' + (req.estado === 'error' ? ' has-error' : '');
-                item.dataset.id = req.id;
-
-                const origenTexto = req.destino === 'permisos' ? 'Permisos'
-                    : (req.destino === 'buzon' ? 'Buzón'
-                    : (req.destino === 'carnets' ? 'Carnets' : 'General'));
-                const origenClase = req.destino === 'permisos' ? 'permisos'
-                    : (req.destino === 'buzon' ? 'buzon'
-                    : (req.destino === 'carnets' ? 'carnets' : 'principal'));
-                const badgeFotos = (req.fotos && req.fotos.length > 0)
-                    ? `<span class="badge bg-info text-dark" style="font-size:0.7rem;"><i class="fas fa-camera me-1"></i>${req.fotos.length} foto(s)</span>`
-                    : '';
-
-                const autorChipHtml = (typeof renderBadgeAutorHtml === 'function' && req.autorNombre)
-                    ? renderBadgeAutorHtml(req.autorNombre, req.autorFoto || '', '', { size: 20 })
-                    : '';
-
-                let detailHtml = `<div><strong>Operación:</strong> <code>${escapeHtml(req.accion)}</code></div>`;
-                if (req.envioId) detailHtml += `<div><strong>ID de envío:</strong> <code>${escapeHtml(req.envioId)}</code></div>`;
-                if (req.autorNombre) detailHtml += `<div class="mt-1"><strong>Realizado por:</strong> ${autorChipHtml || escapeHtml(req.autorNombre)}</div>`;
-                if (req.detalle) detailHtml += `<div class="mt-1"><strong>Detalle:</strong> ${escapeHtml(req.detalle)}</div>`;
-                if (req.estado === 'error' && req.errorMsg) {
-                    detailHtml += `<div class="text-danger mt-1"><strong>Error previo:</strong> ${escapeHtml(req.errorMsg)}</div>`;
-                }
-
-                item.innerHTML = `
-                    <div class="pend-item-header">
-                        <input type="checkbox" class="check-pend" value="${req.id}" checked>
-                        <div class="pend-item-info">
-                            <div class="titulo">
-                                <span class="badge-origen ${origenClase}">${origenTexto}</span>
-                                <span>#${idx + 1} ${escapeHtml(req.titulo)}</span>
-                                ${badgeFotos}
-                            </div>
-                            <div class="meta d-flex align-items-center flex-wrap gap-2 mt-1">
-                                ${autorChipHtml}
-                                <span>${req.detalle ? `${escapeHtml(req.detalle)} &nbsp;·&nbsp; ` : ''}<i class="fas fa-clock"></i> ${fechaStr}</span>
-                            </div>
-                        </div>
-                        <i class="fas fa-chevron-right pend-expand-icon"></i>
-                    </div>
-                    <div class="pend-item-detail">${detailHtml}</div>
-                `;
-
-                const header = item.querySelector('.pend-item-header');
-                const checkbox = item.querySelector('.check-pend');
-                header.addEventListener('click', (e) => {
-                    if (e.target === checkbox) return;
-                    item.classList.toggle('expanded');
-                });
-                lista.appendChild(item);
-            });
-
-            document.getElementById('modal-sync').classList.add('active');
-            actualizarBotonesSel();
-        }
-
-        function cerrarModalSync() {
-            if (sincronizando) return;
-            document.getElementById('modal-sync').classList.remove('active');
-        }
-
-        function actualizarBotonesSel() {
-            const seleccionados = document.querySelectorAll('.check-pend:checked').length;
-            const total = document.querySelectorAll('.check-pend').length;
-            const btnSinc = document.getElementById('btn-sincronizar-seleccionados');
-            const btnDel = document.getElementById('btn-delete-sel');
-            const checkAll = document.getElementById('check-all-pendientes');
-
-            if (btnSinc) {
-                btnSinc.disabled = seleccionados === 0 || sincronizando || !isOnline;
-                btnSinc.title = !isOnline ? 'Sin conexión - No se puede sincronizar' : 'Sincronizar pendientes seleccionados';
-            }
-            if (btnDel) btnDel.disabled = seleccionados === 0 || sincronizando;
-            if (checkAll) {
-                checkAll.checked = total > 0 && seleccionados === total;
-                checkAll.disabled = sincronizando || total === 0;
-            }
-        }
-
-        async function sincronizarSeleccionados() {
-            if (sincronizando) return;
-            const urlScript = (window.PB_SYNC && typeof window.PB_SYNC.obtenerUrlScript === 'function')
-                ? window.PB_SYNC.obtenerUrlScript()
-                : '';
-            if (!urlScript) {
-                document.getElementById('modal-sync').classList.remove('active');
-                await Swal.fire({
-                    icon: 'error',
-                    title: 'No se encontró el servicio de Google Sheets',
-                    text: 'Recarga la página para cargar la configuración más reciente.',
-                    confirmButtonColor: '#2C73D2'
-                });
-                return;
-            }
-            if (!isOnline) {
-                Swal.fire('Sin conexión', 'Conéctate a internet para sincronizar los cambios con Google Sheets.', 'warning');
-                return;
-            }
-
-            const ids = Array.from(document.querySelectorAll('.check-pend:checked')).map(c => parseInt(c.value, 10));
-            if (ids.length === 0) return;
-
-            sincronizando = true;
-            document.getElementById('modal-sync').classList.remove('active');
-            $('#overlay').css('display', 'flex');
-
-            const todosPend = await PB_DB.obtenerPendientes();
-            const seleccionados = todosPend.filter(p => ids.includes(p.id));
-            let exitosos = 0;
-            let errores = 0;
-            let ultimoError = '';
-
-            try {
-                for (let i = 0; i < seleccionados.length; i++) {
-                    const item = seleccionados[i];
-                    $('#loadingMessage p').text(`Sincronizando ${i + 1} de ${seleccionados.length}: ${item.titulo}...`);
-                    try {
-                        await PB_SYNC._procesarItem(item);
-                        await PB_DB.eliminarPendiente(item.id);
-                        exitosos++;
-                    } catch (err) {
-                        console.error(`Error sincronizando item #${item.id}:`, err);
-                        ultimoError = err.message || 'Error desconocido';
-                        await PB_DB.actualizarEstadoPendiente(item.id, 'error', ultimoError);
-                        errores++;
-                        break;
-                    }
-                }
-
-                if (exitosos > 0) {
-                    $('#loadingMessage p').text('Actualizando copia local desde Google Sheets...');
-                    await PB_SYNC.descargarDesdeServidor(false);
-                }
-
-                await cargarVistaDesdeIndexedDB();
-                await actualizarBadgePendientes();
-                notificarIframeActualizado();
-
-                if (errores === 0) {
-                    Swal.fire({
-                        icon: 'success',
-                        title: 'Sincronización Completa',
-                        html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s) en Google Sheets.`,
-                        timer: 2400
-                    });
-                } else {
-                    Swal.fire({
-                        icon: 'warning',
-                        title: 'Sincronización detenida por error',
-                        html: `Se sincronizaron <strong>${exitosos}</strong> cambio(s), pero falló un elemento:<br><small class="text-danger">${escapeHtml(ultimoError)}</small>`
-                    });
-                }
-            } finally {
-                sincronizando = false;
-                $('#overlay').hide();
-                $('#loadingMessage p').text('');
-            }
-        }
-
-        async function eliminarSeleccionados() {
-            if (sincronizando) return;
-            const ids = Array.from(document.querySelectorAll('.check-pend:checked')).map(c => parseInt(c.value, 10));
-            if (ids.length === 0) return;
-
-            const r = await Swal.fire({
-                title: '¿Descartar cambios?',
-                html: `Se descartarán y desharán localmente <strong>${ids.length}</strong> cambio(s) pendiente(s) sin enviarlos al servidor.`,
-                icon: 'warning', showCancelButton: true, confirmButtonColor: '#e74c3c',
-                confirmButtonText: 'Sí, descartar y deshacer', cancelButtonText: 'Cancelar'
-            });
-            if (!r.isConfirmed) return;
-
-            if (typeof PB_DB.descartarPendientes === 'function') {
-                await PB_DB.descartarPendientes(ids);
-            } else {
-                for (const id of ids) await PB_DB.eliminarPendiente(id);
-            }
-            await cargarVistaDesdeIndexedDB();
-            await actualizarBadgePendientes();
-            notificarIframeActualizado();
-            abrirModalSync();
-
-            Swal.fire({
-                toast: true,
-                position: 'top-end',
-                icon: 'info',
-                title: `Se deshicieron ${ids.length} cambio(s) pendiente(s)`,
-                showConfirmButton: false,
-                timer: 2000
-            });
-        }
-
-        // ==================== SUGERENCIAS, CARNETS Y PERMISOS EN ENCABEZADO ====================
-
-        function actualizarBadgeSugerencias() {
-            if (!modoAdmin) {
-                $('#btn-sugerencias-header').css('display', 'none');
-                return;
-            }
-            const cantidad = sugerenciasBuzon.filter(s => !s.vista).length;
-            $('#badge-sugerencias').text(cantidad > 99 ? '99+' : cantidad);
-            $('#btn-sugerencias-header').css('display', cantidad > 0 ? 'flex' : 'none');
-        }
-
-        function actualizarBadgeCarnets() {
-            if (!modoAdmin) {
-                $('#btn-carnets-header').css('display', 'none');
-                return;
-            }
-            const cantidad = solicitudesCarnets.filter(s => !s.vista).length;
-            $('#badge-carnets').text(cantidad > 99 ? '99+' : cantidad);
-            $('#btn-carnets-header').css('display', cantidad > 0 ? 'flex' : 'none');
-        }
-
-        function actualizarBadgePermisos() {
-            if (!modoAdmin) {
-                $('#btn-permisos-header').css('display', 'none');
-                return;
-            }
-            const cantidad = solicitudesPermisos.filter(p => p.estado === 'Pendiente').length;
-            $('#badge-permisos').text(cantidad > 99 ? '99+' : cantidad);
-            $('#btn-permisos-header').css('display', cantidad > 0 ? 'flex' : 'none');
+            setInterval(async () => {
+                if (!navigator.onLine || !window.PB_PERFILES.obtenerActivo()) return;
+                await refrescarPermisosSilencioso();
+                await refrescarBuzonSilencioso();
+                await refrescarCarnetsSilencioso();
+            }, 300000);
         }

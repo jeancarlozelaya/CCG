@@ -1,3 +1,16 @@
+
+function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+    const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
+        ? window.PB_PERFILES.obtenerScriptUrl()
+        : (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '');
+    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+        ? window.PB_PERFILES.obtenerActivo()
+        : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+    const pid = perfil ? encodeURIComponent(perfil.id || '') : '';
+    const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+    return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+}
+
         let datos = { activos: [], egresos: [], ausencias: [], disciplina: [], evaluaciones: [], incidentes: [] };
         let colaboradoresActivos = [];
         let colaboradoresEgresos = [];
@@ -52,11 +65,50 @@
             incidentes = datos.incidentes || [];
         }
 
-        async function cargarPermisos() {
+        async function cargarPermisos(forzarRed = false) {
+            const container = $('#contenedor-permisos');
             const cached = await PB_DB.obtenerCache('permisos');
-            solicitudesPermisos = (cached && Array.isArray(cached.datos)) ? cached.datos : [];
-            actualizarContadoresPermisos();
-            filtrarYMostrarPermisos();
+
+            if (cached && cached.datos && !forzarRed) {
+                solicitudesPermisos = cached.datos;
+                actualizarContadoresPermisos();
+                filtrarYMostrarPermisos();
+            } else {
+                container.html('<div class="text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando solicitudes...</p></div>');
+            }
+
+            const pend = (await PB_DB.obtenerPendientes()).filter(x => x.destino === 'permisos');
+            if (navigator.onLine && pend.length === 0 && (forzarRed || !cached)) {
+                try {
+                    const res = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'));
+                    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                    const text = await res.text();
+                    const data = JSON.parse(text);
+                    if (!data.success) throw new Error(data.error || 'Error al cargar los permisos');
+
+                    solicitudesPermisos = (data.permisos || data.solicitudes || []);
+                    await PB_DB.guardarCache('permisos', solicitudesPermisos);
+                    PB_DB.notificarCambio('permisos_actualizado');
+                    actualizarContadoresPermisos();
+                    filtrarYMostrarPermisos();
+                } catch (error) {
+                    console.error('Error cargando permisos:', error);
+                    if (!cached) {
+                        container.html(`
+                            <div class="alert alert-danger text-center">
+                                <i class="fas fa-exclamation-triangle me-2"></i>
+                                Error al cargar las solicitudes: ${error.message}
+                                <br><button class="btn btn-primary btn-sm mt-2" onclick="cargarPermisos(true)">
+                                    <i class="fas fa-sync-alt me-2"></i>Reintentar
+                                </button>
+                            </div>`);
+                    }
+                }
+            } else if (pend.length > 0 && forzarRed) {
+                Swal.fire('Cambios pendientes', 'Tienes cambios de estado de permisos pendientes de sincronizar. Sincroniza desde la pantalla principal antes de descargar nuevos datos del servidor.', 'info');
+                actualizarContadoresPermisos();
+                filtrarYMostrarPermisos();
+            }
         }
 
         function cambiarFiltroPermisos(estado) {
@@ -284,10 +336,13 @@
                     : nombreColaborador;
 
                 await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('perm') : ('env_perm_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
                     titulo: `Permiso #${codigo} → ${nuevoEstado}`,
                     detalle: detallePendiente,
                     destino: 'permisos',
-                    accion: 'actualizarEstado',
+                    accion: 'actualizar_estado_permiso',
                     payload: { codigo, estado: nuevoEstado, motivoRechazo }
                 });
 

@@ -1761,9 +1761,10 @@
                 }
             });
 
+            restaurarEstadoBody();
             if (!resModal.isConfirmed || !resModal.value) return;
 
-            mostrarCarga('Guardando cambios...', 'Actualizando supervisión, hallazgos vinculados y servidor');
+            showLoading();
             try {
                 const { proyecto, ubicacion, subUbicacion } = resModal.value;
                 const resp = await window.SUPERVISION_FB.actualizarDestinoReporteAdmin(reporteId, {
@@ -1792,7 +1793,7 @@
                 });
 
                 reconstruirDatasetDashboardDesdeSnapshots();
-                ocultarCarga();
+                hideLoading();
 
                 const detalleH = resp.hallazgosActualizados > 0
                     ? ` También se actualizaron ${resp.hallazgosActualizados} hallazgo(s) vinculado(s).`
@@ -1808,7 +1809,7 @@
                     showConfirmButton: false
                 });
             } catch (err) {
-                ocultarCarga();
+                hideLoading();
                 console.error(err);
                 Swal.fire('Error', 'No se pudo actualizar la supervisión: ' + (err.message || err), 'error');
             }

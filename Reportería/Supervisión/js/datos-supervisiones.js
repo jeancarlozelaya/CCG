@@ -376,11 +376,9 @@
             const $thHalSel = document.getElementById('thHallazgosSelect');
             const $tabBtnMapa = document.getElementById('tabBtnMapa');
 
-            // Mantener oculto el botón de importación histórica de Sheets (código conservado por respaldo)
-            if ($btnImportar) $btnImportar.style.display = 'none';
-
             if (modoAdmin) {
                 if ($indicadorAdmin) $indicadorAdmin.classList.add('active');
+                if ($btnImportar) $btnImportar.style.display = 'flex';
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
                 if ($thSel) $thSel.style.display = '';
@@ -392,6 +390,7 @@
                 sincronizarPoliticaGpsDashboard(false);
             } else {
                 if ($indicadorAdmin) $indicadorAdmin.classList.remove('active');
+                if ($btnImportar) $btnImportar.style.display = 'none';
                 if ($btnPapelera) $btnPapelera.style.display = 'none';
                 if ($wrapSup) $wrapSup.style.display = 'none';
                 if ($thSel) $thSel.style.display = 'none';
@@ -1446,9 +1445,12 @@
                     botones = `<div class="d-flex justify-content-center">${btnVer}${btnShare}${btnDownload}${btnDelete}</div>`;
                 } else {
                     if (modoAdmin) {
-                        botones = `<div class="d-flex justify-content-center">
+                        botones = `<div class="d-flex justify-content-center align-items-center gap-1">
+                            <button class="btn btn-action btn-share" onclick="abrirImportarDesdeSheets()" title="PDF sin enlazar en Firebase · Clic para sincronizar faltantes desde Sheets"><i class="fas fa-sync-alt"></i></button>
                             <button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>
                         </div>`;
+                    } else {
+                        botones = '<span class="badge bg-light text-muted border" title="Archivo PDF en proceso de enlace">Sin PDF</span>';
                     }
                 }
 
@@ -2305,11 +2307,11 @@
             const anioActual = parseInt(document.getElementById('filtroAnio').value, 10) || new Date().getFullYear();
 
             const { value: formValues, isConfirmed } = await Swal.fire({
-                title: 'Importar histórico desde Google Sheets',
+                title: 'Sincronizar faltantes desde Sheets',
                 html: `
                     <div class="text-start">
                         <p class="small text-muted mb-3">
-                            Trae los reportes, hallazgos y programación existentes en tus hojas de Google Sheets del periodo seleccionado hacia la base de datos en tiempo real. No duplica registros existentes.
+                            Compara Firebase contra Google Sheets y recupera automáticamente <strong>PDFs sin enlazar</strong>, <strong>ubicaciones / sub-ubicaciones vacías</strong> y <strong>fotos Antes/Después de hallazgos</strong> sin duplicar registros existentes.
                         </p>
                         <div class="row g-2 mb-3">
                             <div class="col-7">
@@ -2324,7 +2326,21 @@
                                 <input type="number" id="impAnio" class="form-control form-control-sm" value="${anioActual}" min="2023" max="2035">
                             </div>
                         </div>
-                        <div class="mb-1">
+                        <div class="mb-2">
+                            <div class="form-check mb-1">
+                                <input class="form-check-input" type="checkbox" id="impRepararFaltantes" checked>
+                                <label class="form-check-label small" for="impRepararFaltantes">
+                                    Reparar faltantes en registros ya existentes (PDFs, ubicaciones y fotos)
+                                </label>
+                            </div>
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="impImportarNuevos">
+                                <label class="form-check-label small" for="impImportarNuevos">
+                                    Importar también registros nuevos que no existan en Firebase
+                                </label>
+                            </div>
+                        </div>
+                        <div class="mb-1 mt-3">
                             <label class="form-label small fw-semibold mb-1" for="impPwd">Contraseña de administrador del Script</label>
                             <div class="input-group input-group-sm">
                                 <input type="password" id="impPwd" class="form-control" placeholder="Contraseña del script de Google">
@@ -2336,7 +2352,7 @@
                     </div>
                 `,
                 showCancelButton: true,
-                confirmButtonText: 'Importar ahora',
+                confirmButtonText: 'Sincronizar ahora',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#2C73D2',
                 didOpen: () => {
@@ -2354,12 +2370,18 @@
                     const mesRaw = document.getElementById('impMes').value;
                     const mes = mesRaw === 'TODOS' ? 'TODOS' : parseInt(mesRaw, 10);
                     const anio = parseInt(document.getElementById('impAnio').value, 10);
+                    const repararFaltantes = !!document.getElementById('impRepararFaltantes')?.checked;
+                    const importarNuevos = !!document.getElementById('impImportarNuevos')?.checked;
                     const adminPassword = String(document.getElementById('impPwd').value || '').trim();
+                    if (!repararFaltantes && !importarNuevos) {
+                        Swal.showValidationMessage('Selecciona al menos una opción de sincronización.');
+                        return false;
+                    }
                     if (!adminPassword) {
                         Swal.showValidationMessage('Ingresa la contraseña de administrador del Script de Google.');
                         return false;
                     }
-                    return { mes, anio, adminPassword };
+                    return { mes, anio, repararFaltantes, importarNuevos, adminPassword };
                 }
             });
             if (!isConfirmed || !formValues) return;
@@ -2374,21 +2396,31 @@
                 if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
                 consultarDatos(true, false);
-                const extras = [];
-                if (res.existentes) extras.push(`${res.existentes} ya estaban sincronizados`);
-                if (res.enPapelera) extras.push(`${res.enPapelera} en Papelera`);
-                if (res.errores) extras.push(`${res.errores} con error de formato`);
-                const detalleLinea = `${res.importados || 0} registros nuevos guardados en Firebase${extras.length ? ' · ' + extras.join(' · ') : ''}`;
+                const detalles = [];
+                if (res.reportesReparados) detalles.push(`<strong>${res.reportesReparados}</strong> reporte(s) reparado(s)`);
+                if (res.urlsRecuperadas) detalles.push(`<strong>${res.urlsRecuperadas}</strong> PDF(s) enlazado(s)`);
+                if (res.ubicacionesRecuperadas) detalles.push(`<strong>${res.ubicacionesRecuperadas}</strong> ubicación(es) recuperada(s)`);
+                if (res.hallazgosReparados) detalles.push(`<strong>${res.hallazgosReparados}</strong> hallazgo(s) reparado(s)`);
+                if (res.fotosAntesRecuperadas) detalles.push(`<strong>${res.fotosAntesRecuperadas}</strong> foto(s) Antes recuperada(s)`);
+                if (res.importados) detalles.push(`<strong>${res.importados}</strong> registro(s) nuevo(s) importado(s)`);
+                const resumenHtml = detalles.length
+                    ? `<div class="mt-2">${detalles.join('<br>')}</div>`
+                    : '<div class="mt-2 text-muted">No se encontraron faltantes por completar en el periodo seleccionado.</div>';
+                const pie = [
+                    `${res.reportes || 0} reportes y ${res.hallazgos || 0} hallazgos revisados`,
+                    res.enPapelera ? `${res.enPapelera} en Papelera` : '',
+                    res.errores ? `${res.errores} con error` : ''
+                ].filter(Boolean).join(' · ');
                 Swal.fire({
                     icon: 'success',
-                    title: 'Importación completada',
-                    html: `Se revisaron desde Sheets:<br><strong>${res.reportes || 0}</strong> reportes · <strong>${res.hallazgos || 0}</strong> hallazgos · <strong>${res.programaciones || 0}</strong> programaciones.<br><span class="small text-muted">(${detalleLinea})</span>`
+                    title: 'Sincronización completada',
+                    html: `${resumenHtml}<div class="small text-muted mt-2">(${pie})</div>`
                 });
             } catch (err) {
                 if (loadingSub) loadingSub.textContent = '';
                 hideLoading();
                 console.error(err);
-                Swal.fire('Error al importar', err.message || 'Verifica la contraseña e intenta de nuevo.', 'error');
+                Swal.fire('Error al sincronizar', err.message || 'Verifica la contraseña e intenta de nuevo.', 'error');
             }
         }
 

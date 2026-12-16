@@ -236,7 +236,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                     <i class="fas fa-hashtag me-1"></i>${escaparHtml(permiso.codigo)}
                                 </span>
                                 <span style="font-size: 0.8rem; color: #6c757d;">
-                                    <i class="fas fa-calendar-alt me-1"></i>${fechaSolicitud}
+                                    <i class="fas fa-calendar-alt me-1"></i>Solicitado: ${fechaSolicitud}
                                 </span>
                                 ${badgePendSync}
                                 ${botonPDF}
@@ -257,8 +257,8 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                             <h5 style="font-weight: 700; color: #2c3e50; margin: 0 0 4px 0; font-size: 1.05rem;">${escaparHtml((permiso.colaborador || permiso.nombre || 'Colaborador'))}</h5>
                                             <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;">
                                                 <span class="permiso-detalle-item"><i class="fas fa-phone"></i>Teléfono: ${escaparHtml(permiso.telefono || 'N/D')}</span>
-                                                ${detallePermiso}
                                                 <span class="permiso-detalle-item"><i class="fas fa-calendar-check"></i>Fecha del permiso: ${escaparHtml(fechaPermiso)}</span>
+                                                ${detallePermiso}
                                             </div>
                                         </div>
                                         ${permiso.firma && typeof permiso.firma === 'string' && permiso.firma.trim() ? `

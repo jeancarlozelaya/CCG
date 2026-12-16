@@ -724,7 +724,9 @@ async function restoreProgress(progressData) {
 // =========================================================================
 
 function inicializarProyectosUbicaciones() {
-    const prevProy = $selectProyecto ? $selectProyecto.val() : '';
+    const prevProy = ($selectProyecto && $selectProyecto.val()) || window.lastProyectoSeleccionado || '';
+    const prevUbi = ($selectUbicacion && $selectUbicacion.val()) || (prevProy && window.lastProyectoSeleccionado === prevProy ? (window.lastUbicacionSeleccionada || '') : '');
+    const prevSub = ($selectSubUbicacion && $selectSubUbicacion.val()) || (prevProy && window.lastProyectoSeleccionado === prevProy && (!prevUbi || window.lastUbicacionSeleccionada === prevUbi) ? (window.lastSubUbicacionSeleccionada || '') : '');
     ubicacionesPorProyecto = { ...CONFIG_PROYECTOS.proyectos };
     $selectProyecto.empty();
     $selectProyecto.append('<option value="">Seleccionar...</option>');
@@ -736,10 +738,36 @@ function inicializarProyectosUbicaciones() {
             opt.textContent = proyecto;
             $selectProyecto.append(opt);
         });
-    if (prevProy && Object.prototype.hasOwnProperty.call(ubicacionesPorProyecto, prevProy)) {
+    if (prevProy) {
+        if (!Object.prototype.hasOwnProperty.call(ubicacionesPorProyecto, prevProy)) {
+            const optExtra = document.createElement('option');
+            optExtra.value = prevProy;
+            optExtra.textContent = prevProy;
+            $selectProyecto.append(optExtra);
+        }
         $selectProyecto.val(prevProy);
     }
     actualizarUbicaciones();
+    if (prevUbi && $selectUbicacion && $selectUbicacion.length) {
+        const existeUbi = Array.from($selectUbicacion[0].options).some(o => o.value === prevUbi);
+        if (!existeUbi && !$('#col-ubicacion').is(':hidden')) {
+            $selectUbicacion.append($('<option>', { value: prevUbi, text: prevUbi }));
+        }
+        if (Array.from($selectUbicacion[0].options).some(o => o.value === prevUbi)) {
+            $selectUbicacion.val(prevUbi);
+        }
+    }
+    actualizarSubUbicaciones();
+    if (prevSub && $selectSubUbicacion && $selectSubUbicacion.length) {
+        const existeSub = Array.from($selectSubUbicacion[0].options).some(o => o.value === prevSub);
+        if (!existeSub && !$('#col-sub-ubicacion').is(':hidden')) {
+            $selectSubUbicacion.append($('<option>', { value: prevSub, text: prevSub }));
+        }
+        if (Array.from($selectSubUbicacion[0].options).some(o => o.value === prevSub)) {
+            $selectSubUbicacion.val(prevSub);
+        }
+    }
+    validarPagina1();
 }
 
 window.addEventListener('pibrisa:catalogo-actualizado', () => {
@@ -2847,6 +2875,11 @@ async function recolectarImagenesDeSnapshot(sessionObj) {
                     if (it && Array.isArray(it.fotos)) {
                         it.fotos.forEach(id => { if (id !== null && id !== undefined) ids.add(id); });
                     }
+                    if (it && it.fotosPorPregunta && typeof it.fotosPorPregunta === 'object') {
+                        Object.values(it.fotosPorPregunta).forEach(arr => {
+                            if (Array.isArray(arr)) arr.forEach(id => { if (id !== null && id !== undefined) ids.add(id); });
+                        });
+                    }
                 });
             }
         });
@@ -2891,6 +2924,11 @@ async function restaurarSnapshotPendienteEnFormulario(reporte) {
             if (Array.isArray(snapshot.multipleData[areaKey])) {
                 snapshot.multipleData[areaKey].forEach(it => {
                     if (it && Array.isArray(it.fotos)) it.fotos = remapIds(it.fotos);
+                    if (it && it.fotosPorPregunta && typeof it.fotosPorPregunta === 'object') {
+                        for (const qIdx of Object.keys(it.fotosPorPregunta)) {
+                            it.fotosPorPregunta[qIdx] = remapIds(it.fotosPorPregunta[qIdx]);
+                        }
+                    }
                 });
             }
         }
@@ -3704,9 +3742,12 @@ async function generatePDF() {
         const doc = new jsPDF('p', 'pt', 'letter');
         let fechaFormateada = 'dd-mm-aaaa';
         if (data.fecha) { const parts = data.fecha.split('-'); if (parts.length === 3) fechaFormateada = `${parts[2]}-${parts[1]}-${parts[0]}`; }
-        const proyecto = data.proyecto || 'Proyecto';
-        const ubicacion = data.ubicacion || '';
-        const subUbicacion = data.subUbicacion || '';
+        const proyecto = data.proyecto || window.lastProyectoSeleccionado || 'Proyecto';
+        const ubicacion = data.ubicacion || (window.lastProyectoSeleccionado === proyecto ? (window.lastUbicacionSeleccionada || '') : '');
+        const subUbicacion = data.subUbicacion || (window.lastProyectoSeleccionado === proyecto && (!ubicacion || window.lastUbicacionSeleccionada === ubicacion) ? (window.lastSubUbicacionSeleccionada || '') : '');
+        data.proyecto = proyecto;
+        data.ubicacion = ubicacion;
+        data.subUbicacion = subUbicacion;
         let nombreArchivoBase = `${fechaFormateada} - Reporte de Supervisión - ${proyecto}`;
         if (ubicacion) nombreArchivoBase += ` - ${ubicacion}`;
         if (subUbicacion) nombreArchivoBase += ` - ${subUbicacion}`;
@@ -4199,40 +4240,72 @@ async function procesarColaDeEnvio(listaDeReportes) {
                 };
                 let hallazgosCreadosMsg = '';
                 let pdfUrlFinal = '';
-                try {
-                    const resp = await fetch(SCRIPT_URL, {
-                        method: 'POST',
-                        body: JSON.stringify(requestData)
-                    });
-                    const jsonResp = await resp.json().catch(() => null);
-                    if (jsonResp && jsonResp.success === false) {
-                        throw new Error(jsonResp.error || 'Error en servidor');
-                    }
-                    const pdfUrl = (jsonResp && (jsonResp.pdfUrl || jsonResp.fileUrl)) || '';
-                    pdfUrlFinal = pdfUrl;
-                    if (fbRes && window.SUPERVISION_FB) {
-                        if (pdfUrl && typeof window.SUPERVISION_FB.actualizarUrlReporte === 'function') {
-                            await window.SUPERVISION_FB.actualizarUrlReporte(fbRes.reporteId, pdfUrl);
+                let jsonResp = null;
+                let driveUploadOk = false;
+
+                // Intentar subida estándar con lectura de respuesta (hasta 2 intentos) para capturar pdfUrl y fotoAntesUrl
+                for (let intentoDrive = 1; intentoDrive <= 2; intentoDrive++) {
+                    try {
+                        const resp = await fetch(SCRIPT_URL, {
+                            method: 'POST',
+                            redirect: 'follow',
+                            body: JSON.stringify(requestData)
+                        });
+                        const parsed = await resp.json().catch(() => null);
+                        if (parsed && parsed.success === false) {
+                            throw new Error(parsed.error || 'Error en servidor de archivos');
                         }
-                        if (Array.isArray(jsonResp && jsonResp.hallazgosDetalle) && jsonResp.hallazgosDetalle.length &&
-                            typeof window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive === 'function') {
-                            await window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive(jsonResp.hallazgosDetalle, fbRes.hallazgoIds || []);
+                        if (parsed && (parsed.success === true || parsed.pdfUrl || parsed.fileUrl || parsed.hallazgosDetalle)) {
+                            jsonResp = parsed;
+                            driveUploadOk = true;
+                            break;
+                        }
+                        if (!resp.ok) {
+                            throw new Error(`HTTP ${resp.status}`);
+                        }
+                        jsonResp = parsed;
+                        driveUploadOk = true;
+                        break;
+                    } catch (driveErr) {
+                        console.warn(`Intento ${intentoDrive} de subida de archivos falló:`, driveErr);
+                        if (intentoDrive < 2) {
+                            await new Promise(r => setTimeout(r, 1200));
                         }
                     }
-                    const cantH = (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length) || (jsonResp && jsonResp.hallazgosCreados) || 0;
-                    if (cantH > 0) {
-                        hallazgosCreadosMsg = ` (+${cantH} hallazgo${cantH > 1 ? 's' : ''})`;
-                    }
-                } catch (corsErr) {
-                    // Fallback no-cors para navegadores o políticas estrictas
+                }
+
+                if (!driveUploadOk) {
+                    // Último recurso no-cors solo si falló la subida estándar (nunca por errores de Firestore)
                     await fetch(SCRIPT_URL, {
                         method: 'POST',
                         mode: 'no-cors',
                         body: JSON.stringify(requestData)
                     });
-                    if (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length > 0) {
-                        hallazgosCreadosMsg = ` (+${fbRes.hallazgoIds.length} hallazgo${fbRes.hallazgoIds.length > 1 ? 's' : ''})`;
+                }
+
+                const pdfUrl = (jsonResp && (jsonResp.pdfUrl || jsonResp.fileUrl || jsonResp.url)) || '';
+                pdfUrlFinal = pdfUrl;
+
+                // 3) Enlazar URL del PDF y fotos Antes en Firestore (bloque independiente con reintento de sesión)
+                if (fbRes && window.SUPERVISION_FB) {
+                    if (pdfUrl && typeof window.SUPERVISION_FB.actualizarUrlReporte === 'function') {
+                        await window.SUPERVISION_FB.actualizarUrlReporte(fbRes.reporteId, pdfUrl);
                     }
+                    const listaFotosDrive = Array.isArray(jsonResp && jsonResp.hallazgosDetalle)
+                        ? jsonResp.hallazgosDetalle
+                        : (Array.isArray(jsonResp && jsonResp.hallazgos) ? jsonResp.hallazgos : []);
+                    if (listaFotosDrive.length && typeof window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive === 'function') {
+                        await window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive(
+                            listaFotosDrive,
+                            fbRes.hallazgoIds || [],
+                            Array.isArray(reporte.hallazgos) ? reporte.hallazgos : []
+                        );
+                    }
+                }
+
+                const cantH = (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length) || (jsonResp && jsonResp.hallazgosCreados) || 0;
+                if (cantH > 0) {
+                    hallazgosCreadosMsg = ` (+${cantH} hallazgo${cantH > 1 ? 's' : ''})`;
                 }
                 await marcarComoSincronizado(reporte.id, {
                     reporteId: (fbRes && fbRes.reporteId) || reporte.reporteId || '',

@@ -3684,48 +3684,100 @@ window.SUPERVISION_FB = (function () {
     }
 
     async function actualizarUrlReporte(reporteId, url) {
-        if (!reporteId || !url) return;
+        if (!reporteId || !url) return false;
         await ensureInit();
         const urlLimpia = truncar(url, 500);
-        try {
-            const prevCached = await obtenerDocEnCacheLocal('sup_reportes', reporteId);
-            const targetSup = (prevCached && prevCached.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
+        const ejecutarUpdate = async () => {
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 url: urlLimpia,
                 updatedAt: sdk.serverTimestamp()
             });
+        };
+        try {
+            try {
+                await ejecutarUpdate();
+            } catch (err1) {
+                console.warn('Reintentando actualizarUrlReporte tras refrescar sesión:', err1);
+                await refrescarTokenSesion().catch(() => null);
+                await new Promise(r => setTimeout(r, 400));
+                await ejecutarUpdate();
+            }
+            const prevCached = await obtenerDocEnCacheLocal('sup_reportes', reporteId);
+            const targetSup = (prevCached && prevCached.supervisor) || (auth && auth.currentUser ? auth.currentUser.displayName : '');
             await parchearCamposCache('sup_reportes', reporteId, { url: urlLimpia });
             if (targetSup) {
                 await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: false }]);
             }
+            return true;
         } catch (err) {
             console.warn('No se pudo sincronizar URL del PDF en Firestore:', err);
+            return false;
         }
     }
 
-    async function actualizarFotosHallazgosDesdeDrive(hallazgosCreadosDrive, hallazgoIdsLocal) {
-        if (!Array.isArray(hallazgosCreadosDrive) || !hallazgosCreadosDrive.length) return;
+    async function actualizarFotosHallazgosDesdeDrive(hallazgosCreadosDrive, hallazgoIdsLocal, hallazgosOriginales = []) {
+        if (!Array.isArray(hallazgosCreadosDrive) || !hallazgosCreadosDrive.length) return 0;
         await ensureInit();
+        const normTxt = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const idsLocal = Array.isArray(hallazgoIdsLocal) ? hallazgoIdsLocal : [];
+        const idSet = new Set(idsLocal);
+        const usados = new Set();
         try {
             const patches = [];
             hallazgosCreadosDrive.forEach((hd, idx) => {
-                const targetId = hallazgoIdsLocal[idx];
-                if (targetId && hd && hd.fotoAntesUrl) {
-                    patches.push({ id: targetId, fotoAntesUrl: truncar(hd.fotoAntesUrl, 500) });
+                if (!hd) return;
+                const fotoUrl = truncar(hd.fotoAntesUrl || hd.fotoUrl || hd.urlFotoAntes || hd.fotoAntes || '', 500);
+                if (!fotoUrl || !/^https?:\/\//i.test(fotoUrl)) return;
+                let targetId = '';
+                if (hd.idHallazgo && idSet.has(hd.idHallazgo) && !usados.has(hd.idHallazgo)) {
+                    targetId = hd.idHallazgo;
+                } else if (idsLocal[idx] && !usados.has(idsLocal[idx])) {
+                    targetId = idsLocal[idx];
+                } else if (Array.isArray(hallazgosOriginales) && hallazgosOriginales.length) {
+                    const hdArea = normTxt(hd.area);
+                    const hdPreg = normTxt(hd.hallazgo || hd.pregunta);
+                    const matchIdx = hallazgosOriginales.findIndex((orig, oIdx) => {
+                        const cid = idsLocal[oIdx];
+                        if (!cid || usados.has(cid)) return false;
+                        return normTxt(orig.area) === hdArea && normTxt(orig.hallazgo || orig.pregunta) === hdPreg;
+                    });
+                    if (matchIdx >= 0 && idsLocal[matchIdx]) targetId = idsLocal[matchIdx];
+                }
+                if (targetId) {
+                    usados.add(targetId);
+                    patches.push({ id: targetId, fotoAntesUrl: fotoUrl });
                 }
             });
             if (patches.length > 0) {
                 const CHUNK_FOTOS = 5;
+                let actualizados = 0;
                 for (let i = 0; i < patches.length; i += CHUNK_FOTOS) {
                     const slice = patches.slice(i, i + CHUNK_FOTOS);
-                    const batch = sdk.writeBatch(db);
-                    slice.forEach(p => {
-                        batch.update(sdk.doc(db, 'sup_hallazgos', p.id), {
-                            fotoAntesUrl: p.fotoAntesUrl,
-                            updatedAt: sdk.serverTimestamp()
+                    try {
+                        const batch = sdk.writeBatch(db);
+                        slice.forEach(p => {
+                            batch.update(sdk.doc(db, 'sup_hallazgos', p.id), {
+                                fotoAntesUrl: p.fotoAntesUrl,
+                                updatedAt: sdk.serverTimestamp()
+                            });
                         });
-                    });
-                    await batch.commit();
+                        await batch.commit();
+                        actualizados += slice.length;
+                    } catch (batchErr) {
+                        console.warn('Reintentando actualización de fotos Antes tras refrescar sesión:', batchErr);
+                        await refrescarTokenSesion().catch(() => null);
+                        for (const p of slice) {
+                            try {
+                                await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', p.id), {
+                                    fotoAntesUrl: p.fotoAntesUrl,
+                                    updatedAt: sdk.serverTimestamp()
+                                });
+                                actualizados++;
+                            } catch (singleErr) {
+                                console.warn(`No se pudo actualizar fotoAntesUrl en ${p.id}:`, singleErr);
+                            }
+                        }
+                    }
                 }
                 const cambiosNotif = [];
                 for (const p of patches) {
@@ -3735,9 +3787,12 @@ window.SUPERVISION_FB = (function () {
                     if (sup) cambiosNotif.push({ supervisor: sup, col: 'sup_hallazgos', docId: p.id, eliminado: false });
                 }
                 if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
+                return actualizados;
             }
+            return 0;
         } catch (err) {
             console.warn('No se pudieron sincronizar URLs de fotos Antes en Firestore:', err);
+            return 0;
         }
     }
 
@@ -4302,7 +4357,14 @@ window.SUPERVISION_FB = (function () {
     // IMPORTACIÓN HISTÓRICA DESDE GOOGLE SHEETS (SOLO ADMINISTRADOR)
     // =========================================================================
 
-    async function importarHistoricoDesdeSheets({ adminPassword, mes, anio, onProgress }) {
+    async function importarHistoricoDesdeSheets({
+        adminPassword,
+        mes,
+        anio,
+        repararFaltantes = true,
+        importarNuevos = true,
+        onProgress
+    }) {
         await ensureInit();
         const url = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
         if (!url) throw new Error('Endpoint de Apps Script no configurado.');
@@ -4339,9 +4401,25 @@ window.SUPERVISION_FB = (function () {
             const s = truncar(val || '', maxLen);
             return s.length >= 2 ? s : fallback;
         };
+        const normKey = (v) => String(v || '')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .trim().toLowerCase().replace(/\s+/g, ' ');
+        const esUrlHttp = (v) => /^https?:\/\//i.test(String(v || '').trim());
+        const normHoraMin = (h) => {
+            const m = String(h || '').trim().match(/^(\d{1,2}):(\d{2})/);
+            return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+        };
+        const extraerDriveIdCorto = (urlStr) => {
+            const s = String(urlStr || '');
+            const m = s.match(/\/d\/([a-zA-Z0-9_-]{8,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{8,})/);
+            return m ? m[1].slice(0, 18) : '';
+        };
 
-        const opsMap = new Map();
+        const sheetsReportes = [];
+        const sheetsHallazgos = [];
+        const sheetsProgramaciones = [];
         const hallazgosVistosPorId = new Map();
+        const repIdsVistos = new Set();
         let totalReportes = 0;
         let totalHallazgos = 0;
         let totalProgramaciones = 0;
@@ -4351,7 +4429,7 @@ window.SUPERVISION_FB = (function () {
             const mNum = mesesAImportar[mIdx];
             notify(`Leyendo Google Sheets (${mIdx + 1}/${mesesAImportar.length}) — Mes ${String(mNum).padStart(2, '0')}/${anioNum}...`);
 
-            const [datosResp, agendaResp] = await Promise.all([
+            const peticiones = [
                 fetch(url, {
                     method: 'POST',
                     body: JSON.stringify({
@@ -4360,39 +4438,35 @@ window.SUPERVISION_FB = (function () {
                         anio: String(anioNum),
                         sessionToken: sheetsToken
                     })
-                }).then(r => r.json()),
-                fetch(url, {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        action: 'obtenerAgendaSupervisor',
-                        mes: mNum,
-                        anio: anioNum,
-                        sessionToken: sheetsToken
-                    })
                 }).then(r => r.json())
-            ]);
+            ];
+            if (importarNuevos) {
+                peticiones.push(
+                    fetch(url, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            action: 'obtenerAgendaSupervisor',
+                            mes: mNum,
+                            anio: anioNum,
+                            sessionToken: sheetsToken
+                        })
+                    }).then(r => r.json())
+                );
+            }
+            const [datosResp, agendaResp] = await Promise.all(peticiones);
 
             const reportes = (datosResp.status === 'success' && Array.isArray(datosResp.data?.listaReportes)) ? datosResp.data.listaReportes : [];
             const hallazgos = (!hallazgosYaRecolectados && datosResp.status === 'success' && Array.isArray(datosResp.data?.hallazgosLista))
                 ? datosResp.data.hallazgosLista
                 : [];
             if (hallazgos.length > 0) hallazgosYaRecolectados = true;
-            const agenda = (agendaResp.status === 'success' && Array.isArray(agendaResp.data?.programacion)) ? agendaResp.data.programacion : [];
-            const sups = (datosResp.status === 'success' && Array.isArray(datosResp.data?.supervisores)) ? datosResp.data.supervisores : [];
+            const agenda = (agendaResp && agendaResp.status === 'success' && Array.isArray(agendaResp.data?.programacion)) ? agendaResp.data.programacion : [];
 
             totalReportes += reportes.length;
             totalHallazgos += hallazgos.length;
             totalProgramaciones += agenda.length;
 
-            // Nota: no re-crear supervisores históricos desde Sheets para no reactivar ex-supervisores dados de baja.
-
-            // Reportes
-            const extraerDriveIdCorto = (urlStr) => {
-                const s = String(urlStr || '');
-                const m = s.match(/\/d\/([a-zA-Z0-9_-]{8,})/) || s.match(/[?&]id=([a-zA-Z0-9_-]{8,})/);
-                return m ? m[1].slice(0, 18) : '';
-            };
-
+            // Normalizar Reportes desde Sheets
             reportes.forEach((r, idx) => {
                 let fechaIso = '';
                 const rawIso = String(r.fechaIso || '').trim();
@@ -4418,32 +4492,34 @@ window.SUPERVISION_FB = (function () {
 
                 const supNombre = ensureMin2(r.supervisor, 'Sin asignar', 100);
                 const proyNombre = ensureMin2(r.proyecto, 'Proyecto', 120);
-                let repId = truncar(
-                    r.reporteId || slugId(`${proyNombre}_${fechaIso}_${supNombre}_${mNum}_${idx}`, 'imp'),
+                const rawRepId = truncar(r.reporteId || '', 120).replace(/[^a-zA-Z0-9_-]/g, '_');
+                let repId = rawRepId || truncar(
+                    slugId(`${proyNombre}_${fechaIso}_${supNombre}_${mNum}_${idx}`, 'imp'),
                     120
                 ).replace(/[^a-zA-Z0-9_-]/g, '_');
                 if (!repId) repId = `imp_${anioSafe}_${mNum}_${idx}`;
 
-                // Evitar colisiones de ID si dos reportes largos se truncan igual en slugId
-                if (opsMap.has(`sup_reportes/${repId}`)) {
+                if (repIdsVistos.has(repId)) {
                     const driveTag = extraerDriveIdCorto(r.url);
                     const sufijo = driveTag ? `_${driveTag}` : `_m${mNum}_i${idx}`;
                     repId = `${repId.slice(0, Math.max(10, 120 - sufijo.length))}${sufijo}`.replace(/[^a-zA-Z0-9_-]/g, '_');
                     let extra = 2;
-                    while (opsMap.has(`sup_reportes/${repId}`)) {
+                    while (repIdsVistos.has(repId)) {
                         const tag = `_${extra++}`;
                         repId = `${repId.slice(0, 120 - tag.length)}${tag}`;
                     }
                 }
+                repIdsVistos.add(repId);
 
                 const fechaDisplayRaw = truncar(r.fecha || `${String(diaSafe).padStart(2, '0')}/${String(mesSafe).padStart(2, '0')}/${anioSafe}`, 20);
                 const fechaDisplay = fechaDisplayRaw.length >= 8
                     ? fechaDisplayRaw
                     : `${String(diaSafe).padStart(2, '0')}/${String(mesSafe).padStart(2, '0')}/${anioSafe}`;
 
-                opsMap.set(`sup_reportes/${repId}`, {
+                sheetsReportes.push({
                     col: 'sup_reportes',
                     id: repId,
+                    rawReporteId: rawRepId,
                     data: {
                         reporteId: repId,
                         supervisorUid: resolveUid(supNombre),
@@ -4472,7 +4548,7 @@ window.SUPERVISION_FB = (function () {
                 });
             });
 
-            // Hallazgos (todos los proyectos, evitando colisión si dos proyectos comparten HAL-2026-0001)
+            // Normalizar Hallazgos desde Sheets
             hallazgos.forEach((h, idx) => {
                 const proyNombre = ensureMin2(h.proyecto, 'Proyecto', 120);
                 const supNombre = ensureMin2(h.supervisor, 'Sin asignar', 100);
@@ -4484,10 +4560,11 @@ window.SUPERVISION_FB = (function () {
                 }
                 hallazgosVistosPorId.set(hid, proyNombre);
                 const dm = String(h.fechaCreacion || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-                const fIso = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : String(h.fechaCreacion || '').slice(0, 10);
-                opsMap.set(`sup_hallazgos/${hid}`, {
+                const fIso = dm ? `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}` : String(h.fechaCreacionIso || h.fechaCreacion || '').slice(0, 10);
+                sheetsHallazgos.push({
                     col: 'sup_hallazgos',
                     id: hid,
+                    rawIdHallazgo: rawHid,
                     data: {
                         idHallazgo: hid,
                         reporteId: truncar(h.reporteId || '', 128),
@@ -4512,15 +4589,15 @@ window.SUPERVISION_FB = (function () {
                             : null,
                         accionCorrectiva: truncar(h.accionCorrectiva || '', 1000),
                         cerradoPor: truncar(h.cerradoPor || '', 120),
-                        fotoAntesUrl: truncar(h.fotoAntesUrl || '', 500),
-                        fotoDespuesUrl: truncar(h.fotoDespuesUrl || '', 500),
+                        fotoAntesUrl: truncar(h.fotoAntesUrl || h.fotoUrl || h.fotoAntes || '', 500),
+                        fotoDespuesUrl: truncar(h.fotoDespuesUrl || h.fotoDespues || '', 500),
                         createdAt: sdk.serverTimestamp(),
                         updatedAt: sdk.serverTimestamp()
                     }
                 });
             });
 
-            // Agenda / Programación
+            // Normalizar Agenda / Programación desde Sheets
             agenda.forEach((a, idx) => {
                 const fecha = truncar(a.fechaProgramada || `${anioNum}-${String(mNum).padStart(2, '0')}-01`, 10);
                 if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return;
@@ -4554,39 +4631,340 @@ window.SUPERVISION_FB = (function () {
                     updatedAt: sdk.serverTimestamp()
                 };
                 if (horaFin) docData.horaFin = horaFin;
-                opsMap.set(`sup_programaciones/${pid}`, {
-                    col: 'sup_programaciones',
-                    id: pid,
-                    data: docData
-                });
+                sheetsProgramaciones.push({ col: 'sup_programaciones', id: pid, data: docData });
             });
         }
 
-        // Verificación paralela de existentes y guardado en lotes con respaldo por documento
-        const ops = Array.from(opsMap.values());
-        notify(`Verificando ${ops.length} registros en Firebase...`);
+        // 2. Cargar documentos existentes en Firebase para el año (evita duplicados y permite reparar faltantes)
+        notify('Comparando con registros actuales en Firebase...');
+        const [repSnap, halSnap] = await Promise.all([
+            sdk.getDocs(sdk.query(sdk.collection(db, 'sup_reportes'), sdk.where('anio', '==', anioNum))),
+            sdk.getDocs(sdk.collection(db, 'sup_hallazgos'))
+        ]);
+
+        const fbReportesList = [];
+        const fbReportesById = new Map();
+        repSnap.forEach(d => {
+            const obj = { id: d.id, ...d.data() };
+            fbReportesList.push(obj);
+            fbReportesById.set(d.id, obj);
+            if (obj.reporteId) fbReportesById.set(obj.reporteId, obj);
+        });
+
+        const fbHallazgosList = [];
+        const fbHallazgosById = new Map();
+        halSnap.forEach(d => {
+            const obj = { id: d.id, ...d.data() };
+            fbHallazgosList.push(obj);
+            fbHallazgosById.set(d.id, obj);
+            if (obj.idHallazgo) fbHallazgosById.set(obj.idHallazgo, obj);
+        });
+
         const pendientesCrear = [];
+        const patchesReportes = [];
+        const patchesHallazgos = [];
+        const cambiosNotif = [];
         let existentes = 0;
         let enPapelera = 0;
+        let reportesReparados = 0;
+        let hallazgosReparados = 0;
+        let urlsRecuperadas = 0;
+        let ubicacionesRecuperadas = 0;
+        let fotosAntesRecuperadas = 0;
 
-        for (let i = 0; i < ops.length; i += 25) {
-            const grupo = ops.slice(i, i + 25);
-            const snaps = await Promise.all(grupo.map(op => sdk.getDoc(sdk.doc(db, op.col, op.id))));
-            snaps.forEach((snap, idx) => {
-                const op = grupo[idx];
-                if (!snap.exists()) {
-                    pendientesCrear.push(op);
-                } else {
-                    existentes++;
-                    if (op.col === 'sup_reportes' && snap.data()?.eliminado === true) {
-                        enPapelera++;
+        // 3. Reconciliar Reportes (ID exacto o firma compuesta inteligente sin duplicar)
+        const fbRepUsados = new Set();
+        const encontrarReporteFirebase = (op) => {
+            const d = op.data;
+            if (op.rawReporteId && fbReportesById.has(op.rawReporteId)) {
+                const exact = fbReportesById.get(op.rawReporteId);
+                if (!fbRepUsados.has(exact.id)) return exact;
+            }
+            if (fbReportesById.has(op.id)) {
+                const exact = fbReportesById.get(op.id);
+                if (!fbRepUsados.has(exact.id)) return exact;
+            }
+            // Emparejar por URL de Drive si ya existe con otro ID
+            const driveTag = extraerDriveIdCorto(d.url);
+            if (driveTag) {
+                const byDrive = fbReportesList.find(fb => !fbRepUsados.has(fb.id) && extraerDriveIdCorto(fb.url) === driveTag);
+                if (byDrive) return byDrive;
+            }
+            // Emparejar por firma compuesta: fechaIso + proyecto + supervisor
+            const fKey = d.fechaIso;
+            const pKey = normKey(d.proyecto);
+            const sKey = normKey(d.supervisor);
+            const candidatos = fbReportesList.filter(fb =>
+                !fbRepUsados.has(fb.id) &&
+                String(fb.fechaIso || '').slice(0, 10) === fKey &&
+                normKey(fb.proyecto) === pKey &&
+                normKey(fb.supervisor) === sKey
+            );
+            if (candidatos.length === 0) return null;
+
+            const hMinSheets = normHoraMin(d.hora);
+            const uSheets = normKey(d.ubicacion);
+            const subSheets = normKey(d.subUbicacion);
+
+            let mejor = null;
+            let mejorScore = -1;
+            for (const cand of candidatos) {
+                let score = 0;
+                const candUbi = normKey(cand.ubicacion);
+                const candSub = normKey(cand.subUbicacion);
+                const candHora = normHoraMin(cand.hora);
+
+                if (hMinSheets && candHora && hMinSheets === candHora) score += 50;
+                if (uSheets && candUbi) {
+                    if (uSheets === candUbi) score += 40;
+                    else continue; // Ubicación diferente explícita: no es el mismo reporte
+                } else if (uSheets && !candUbi) {
+                    // Reporte en Firebase guardado sin ubicación (caso típico a reparar)
+                    score += 22;
+                }
+                if (subSheets && candSub) {
+                    if (subSheets === candSub) score += 25;
+                    else continue;
+                } else if (subSheets && !candSub) {
+                    score += 12;
+                }
+                if (d.puntaje !== null && cand.puntaje !== null && cand.puntaje !== undefined && Math.abs(Number(d.puntaje) - Number(cand.puntaje)) < 0.2) {
+                    score += 15;
+                }
+                if (Number(d.hallazgos || 0) === Number(cand.hallazgos || 0)) score += 10;
+                if (!esUrlHttp(cand.url) && esUrlHttp(d.url)) score += 18;
+                if (candidatos.length === 1) score += 15;
+
+                if (score > mejorScore) {
+                    mejorScore = score;
+                    mejor = cand;
+                }
+            }
+            return mejorScore >= 20 ? mejor : null;
+        };
+
+        for (const op of sheetsReportes) {
+            const fbMatch = encontrarReporteFirebase(op);
+            if (fbMatch) {
+                fbRepUsados.add(fbMatch.id);
+                existentes++;
+                if (fbMatch.eliminado === true) {
+                    enPapelera++;
+                    continue;
+                }
+                if (repararFaltantes) {
+                    const patch = {};
+                    if (!esUrlHttp(fbMatch.url) && esUrlHttp(op.data.url)) {
+                        patch.url = op.data.url;
+                        urlsRecuperadas++;
+                    }
+                    if (!String(fbMatch.ubicacion || '').trim() && String(op.data.ubicacion || '').trim()) {
+                        patch.ubicacion = op.data.ubicacion;
+                        ubicacionesRecuperadas++;
+                    }
+                    if (!String(fbMatch.subUbicacion || '').trim() && String(op.data.subUbicacion || '').trim()) {
+                        patch.subUbicacion = op.data.subUbicacion;
+                        if (!patch.ubicacion) ubicacionesRecuperadas++;
+                    }
+                    if (!String(fbMatch.seleccionMultiple || '').trim() && String(op.data.seleccionMultiple || '').trim()) {
+                        patch.seleccionMultiple = op.data.seleccionMultiple;
+                    }
+                    if (Object.keys(patch).length > 0) {
+                        Object.assign(fbMatch, patch);
+                        patchesReportes.push({
+                            id: fbMatch.id,
+                            supervisor: fbMatch.supervisor || op.data.supervisor,
+                            patch: { ...patch, updatedAt: sdk.serverTimestamp() }
+                        });
                     }
                 }
-            });
+            } else if (importarNuevos) {
+                pendientesCrear.push(op);
+            }
         }
 
-        let importados = 0;
+        // 4. Reconciliar Hallazgos (ID exacto, reporteId + área/texto, o firma compuesta)
+        const fbHalUsados = new Set();
+        const encontrarHallazgoFirebase = (op) => {
+            const d = op.data;
+            if (fbHallazgosById.has(op.id)) {
+                const exact = fbHallazgosById.get(op.id);
+                if (!fbHalUsados.has(exact.id)) return exact;
+            }
+            if (op.rawIdHallazgo && fbHallazgosById.has(op.rawIdHallazgo)) {
+                const exact = fbHallazgosById.get(op.rawIdHallazgo);
+                if (!fbHalUsados.has(exact.id)) return exact;
+            }
+            const areaK = normKey(d.area);
+            const halK = normKey(d.hallazgo).slice(0, 90);
+            const proyK = normKey(d.proyecto);
+            const supK = normKey(d.supervisor);
+            const fechaK = String(d.fechaCreacionIso || '').slice(0, 10);
+
+            // Match por reporteId + área + hallazgo
+            if (d.reporteId) {
+                const byRep = fbHallazgosList.find(fb =>
+                    !fbHalUsados.has(fb.id) &&
+                    fb.reporteId === d.reporteId &&
+                    normKey(fb.area) === areaK &&
+                    normKey(fb.hallazgo).slice(0, 90) === halK
+                );
+                if (byRep) return byRep;
+            }
+
+            // Match por firma compuesta: fecha + proyecto + área + hallazgo
+            const candidatos = fbHallazgosList.filter(fb =>
+                !fbHalUsados.has(fb.id) &&
+                normKey(fb.proyecto) === proyK &&
+                String(fb.fechaCreacionIso || '').slice(0, 10) === fechaK &&
+                normKey(fb.area) === areaK &&
+                normKey(fb.hallazgo).slice(0, 90) === halK
+            );
+            if (candidatos.length === 0) return null;
+
+            let mejor = null;
+            let mejorScore = -1;
+            for (const cand of candidatos) {
+                let score = 20;
+                if (normKey(cand.supervisor) === supK) score += 30;
+                if (!esUrlHttp(cand.fotoAntesUrl) && esUrlHttp(d.fotoAntesUrl)) score += 25;
+                if (normKey(cand.observacion) === normKey(d.observacion)) score += 15;
+                if (score > mejorScore) {
+                    mejorScore = score;
+                    mejor = cand;
+                }
+            }
+            return mejor;
+        };
+
+        for (const op of sheetsHallazgos) {
+            const fbMatch = encontrarHallazgoFirebase(op);
+            if (fbMatch) {
+                fbHalUsados.add(fbMatch.id);
+                existentes++;
+                if (fbMatch.eliminado === true) {
+                    enPapelera++;
+                    continue;
+                }
+                if (repararFaltantes) {
+                    const patch = {};
+                    const parentRep = fbMatch.reporteId ? fbReportesById.get(fbMatch.reporteId) : null;
+                    if (!esUrlHttp(fbMatch.fotoAntesUrl) && esUrlHttp(op.data.fotoAntesUrl)) {
+                        patch.fotoAntesUrl = op.data.fotoAntesUrl;
+                        fotosAntesRecuperadas++;
+                    }
+                    if (!esUrlHttp(fbMatch.fotoDespuesUrl) && esUrlHttp(op.data.fotoDespuesUrl)) {
+                        patch.fotoDespuesUrl = op.data.fotoDespuesUrl;
+                    }
+                    const ubiFuente = String(op.data.ubicacion || (parentRep && parentRep.ubicacion) || '').trim();
+                    if (!String(fbMatch.ubicacion || '').trim() && ubiFuente) {
+                        patch.ubicacion = truncar(ubiFuente, 160);
+                    }
+                    const subFuente = String(op.data.subUbicacion || (parentRep && parentRep.subUbicacion) || '').trim();
+                    if (!String(fbMatch.subUbicacion || '').trim() && subFuente) {
+                        patch.subUbicacion = truncar(subFuente, 160);
+                    }
+                    if (Object.keys(patch).length > 0) {
+                        // Cumplir regla de seguridad si el hallazgo ya está Cerrado
+                        if (fbMatch.estado === 'Cerrado') {
+                            const fDespFinal = patch.fotoDespuesUrl || fbMatch.fotoDespuesUrl || '';
+                            const accFinal = fbMatch.accionCorrectiva || op.data.accionCorrectiva || '';
+                            if (fDespFinal.length < 10 || accFinal.length < 2) {
+                                continue;
+                            }
+                            if (!fbMatch.accionCorrectiva && op.data.accionCorrectiva) {
+                                patch.accionCorrectiva = op.data.accionCorrectiva;
+                            }
+                        }
+                        Object.assign(fbMatch, patch);
+                        patchesHallazgos.push({
+                            id: fbMatch.id,
+                            supervisor: fbMatch.supervisor || op.data.supervisor,
+                            patch: { ...patch, updatedAt: sdk.serverTimestamp() }
+                        });
+                    }
+                }
+            } else if (importarNuevos) {
+                pendientesCrear.push(op);
+            }
+        }
+
+        // 4B. Heredar ubicacion/subUbicacion a hallazgos en Firebase cuyo reporte padre ya fue reparado
+        if (repararFaltantes) {
+            const yaParcheadosHal = new Set(patchesHallazgos.map(p => p.id));
+            for (const fbH of fbHallazgosList) {
+                if (fbH.eliminado === true || yaParcheadosHal.has(fbH.id) || !fbH.reporteId) continue;
+                const parentRep = fbReportesById.get(fbH.reporteId);
+                if (!parentRep) continue;
+                const patch = {};
+                if (!String(fbH.ubicacion || '').trim() && String(parentRep.ubicacion || '').trim()) {
+                    patch.ubicacion = truncar(parentRep.ubicacion, 160);
+                }
+                if (!String(fbH.subUbicacion || '').trim() && String(parentRep.subUbicacion || '').trim()) {
+                    patch.subUbicacion = truncar(parentRep.subUbicacion, 160);
+                }
+                if (Object.keys(patch).length > 0) {
+                    if (fbH.estado === 'Cerrado' && ((fbH.fotoDespuesUrl || '').length < 10 || (fbH.accionCorrectiva || '').length < 2)) {
+                        continue;
+                    }
+                    patchesHallazgos.push({
+                        id: fbH.id,
+                        supervisor: fbH.supervisor || parentRep.supervisor,
+                        patch: { ...patch, updatedAt: sdk.serverTimestamp() }
+                    });
+                }
+            }
+        }
+
+        // 5. Verificar programaciones nuevas solo si importarNuevos está activo
+        if (importarNuevos && sheetsProgramaciones.length > 0) {
+            for (let i = 0; i < sheetsProgramaciones.length; i += 25) {
+                const grupo = sheetsProgramaciones.slice(i, i + 25);
+                const snaps = await Promise.all(grupo.map(op => sdk.getDoc(sdk.doc(db, op.col, op.id))));
+                snaps.forEach((snap, idx) => {
+                    if (!snap.exists()) pendientesCrear.push(grupo[idx]);
+                    else existentes++;
+                });
+            }
+        }
+
         let errores = 0;
+
+        // 6. Aplicar reparaciones sobre reportes y hallazgos existentes
+        if (patchesReportes.length > 0) {
+            notify(`Reparando ${patchesReportes.length} reporte(s) con datos/PDF faltantes...`);
+            for (const p of patchesReportes) {
+                try {
+                    await sdk.updateDoc(sdk.doc(db, 'sup_reportes', p.id), p.patch);
+                    reportesReparados++;
+                    if (p.supervisor) {
+                        cambiosNotif.push({ supervisor: p.supervisor, col: 'sup_reportes', docId: p.id, eliminado: false });
+                    }
+                } catch (ePatchRep) {
+                    errores++;
+                    console.warn(`No se pudo reparar sup_reportes/${p.id}:`, ePatchRep?.message || ePatchRep);
+                }
+            }
+        }
+
+        if (patchesHallazgos.length > 0) {
+            notify(`Reparando ${patchesHallazgos.length} hallazgo(s) con fotos/ubicación faltantes...`);
+            for (const p of patchesHallazgos) {
+                try {
+                    await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', p.id), p.patch);
+                    hallazgosReparados++;
+                    if (p.supervisor) {
+                        cambiosNotif.push({ supervisor: p.supervisor, col: 'sup_hallazgos', docId: p.id, eliminado: false });
+                    }
+                } catch (ePatchHal) {
+                    errores++;
+                    console.warn(`No se pudo reparar sup_hallazgos/${p.id}:`, ePatchHal?.message || ePatchHal);
+                }
+            }
+        }
+
+        // 7. Crear registros realmente nuevos (si importarNuevos = true)
+        let importados = 0;
         if (pendientesCrear.length > 0) {
             notify(`Guardando ${pendientesCrear.length} registros nuevos en Firebase...`);
             for (let i = 0; i < pendientesCrear.length; i += 350) {
@@ -4613,10 +4991,14 @@ window.SUPERVISION_FB = (function () {
             }
         }
 
-        const limpiarTodo = importados > 400;
+        if (cambiosNotif.length > 0) {
+            await notificarCambiosSupervisor(cambiosNotif).catch(() => {});
+        }
+
+        const limpiarTodo = (importados + reportesReparados + hallazgosReparados) > 0;
         await Promise.all([
             marcarDeltaPendiente('sup_reportes', { limpiarHidratados: limpiarTodo }),
-            marcarDeltaPendiente('sup_programaciones', { limpiarHidratados: limpiarTodo }),
+            marcarDeltaPendiente('sup_programaciones', { limpiarHidratados: importados > 0 }),
             marcarDeltaPendiente('sup_hallazgos', { limpiarHidratados: limpiarTodo })
         ]);
         return {
@@ -4624,6 +5006,11 @@ window.SUPERVISION_FB = (function () {
             hallazgos: totalHallazgos,
             programaciones: totalProgramaciones,
             agenda: totalProgramaciones,
+            reportesReparados,
+            hallazgosReparados,
+            urlsRecuperadas,
+            ubicacionesRecuperadas,
+            fotosAntesRecuperadas,
             importados,
             existentes,
             enPapelera,

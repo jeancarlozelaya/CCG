@@ -218,9 +218,36 @@
         return 'env_' + (prefijo || 'op') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     }
 
+    async function fetchMovilSeguro(url, opciones, reintentos = 2) {
+        let ultimoErr = null;
+        for (let intento = 0; intento <= reintentos; intento++) {
+            try {
+                const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 25000) : null;
+                const opts = Object.assign({ credentials: 'omit', redirect: 'follow' }, opciones || {});
+                if (ctrl) opts.signal = ctrl.signal;
+                try {
+                    const resp = await fetch(url, opts);
+                    if (timer) clearTimeout(timer);
+                    return resp;
+                } catch (err) {
+                    if (timer) clearTimeout(timer);
+                    throw err;
+                }
+            } catch (err) {
+                ultimoErr = err;
+                if (intento < reintentos) {
+                    await new Promise(r => setTimeout(r, 900 * (intento + 1)));
+                }
+            }
+        }
+        throw ultimoErr || new Error('No se pudo conectar con el servidor.');
+    }
+
     async function sincronizarDesdeServidor() {
         const url = obtenerScriptUrl();
-        const resp = await fetch(url + '?accion=listar_perfiles&_t=' + Date.now(), { cache: 'no-store' });
+        if (!url) throw new Error('Servicio del servidor no configurado.');
+        const resp = await fetchMovilSeguro(url + '?accion=listar_perfiles&_t=' + Date.now(), { method: 'GET' }, 2);
         if (!resp.ok) throw new Error('Error de conexión con el servidor (HTTP ' + resp.status + ').');
         const data = await resp.json();
         if (!data || data.error) {
@@ -256,11 +283,11 @@
                 body.append(k, String(v));
             }
         });
-        const resp = await fetch(url, {
+        const resp = await fetchMovilSeguro(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
             body: body.toString()
-        });
+        }, 1);
         if (!resp.ok) throw new Error('Error del servidor (HTTP ' + resp.status + ').');
         const data = await resp.json();
         if (!data || data.success === false || data.error) {

@@ -2,7 +2,7 @@
 // Compatible con GitHub Pages (/CCG/) y servidores en raíz (/)
 
 // ⚠️ Cambia esta versión cuando desees forzar limpieza de caché del shell
-const CACHE_NAME_INDEX = 'pibrisa-index-v3.6.5';
+const CACHE_NAME_INDEX = 'pibrisa-index-v3.6.6';
 const RUNTIME_MEDIA_CACHE = 'pibrisa-media-v2';
 const RUNTIME_API_CACHE = 'pibrisa-api-v2';
 
@@ -174,7 +174,7 @@ function isAppsScriptRead(urlObj) {
 function normalizeAppsScriptRequest(request) {
     try {
         const u = new URL(request.url);
-        ['t', '_', 'ts', 'nocache', 'cb'].forEach((k) => u.searchParams.delete(k));
+        ['t', '_t', '_', 'ts', 'nocache', 'cb'].forEach((k) => u.searchParams.delete(k));
         u.searchParams.sort();
         return new Request(u.toString(), { method: 'GET' });
     } catch {
@@ -273,7 +273,8 @@ self.addEventListener('fetch', function (event) {
         urlObj.pathname.endsWith('version.json') ||
         urlObj.hostname.endsWith('googleapis.com') ||
         urlObj.hostname.endsWith('firebaseapp.com') ||
-        urlObj.hostname.endsWith('gstatic.com')) {
+        urlObj.hostname.endsWith('gstatic.com') ||
+        urlObj.hostname.endsWith('googleusercontent.com')) {
         return;
     }
 
@@ -295,9 +296,9 @@ self.addEventListener('fetch', function (event) {
         return;
     }
 
-    // 4. Lecturas GET a Google Apps Script: Network-first con respaldo offline en caché
+    // 4. Lecturas GET a Google Apps Script: Network-first con timeout amplio para redes móviles
     if (isAppsScriptRead(urlObj)) {
-        event.respondWith(networkFirst(request, RUNTIME_API_CACHE, 6000));
+        event.respondWith(networkFirst(request, RUNTIME_API_CACHE, 25000));
         return;
     }
 });

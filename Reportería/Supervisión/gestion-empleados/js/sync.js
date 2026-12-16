@@ -35,6 +35,32 @@ const PB_SYNC = {
         return 'env_' + (prefijo || 'op') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     },
 
+    async _fetchSeguro(url, opciones, reintentos = 2) {
+        let ultimoErr = null;
+        for (let intento = 0; intento <= reintentos; intento++) {
+            try {
+                const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+                const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 25000) : null;
+                const opts = Object.assign({ credentials: 'omit', redirect: 'follow' }, opciones || {});
+                if (ctrl) opts.signal = ctrl.signal;
+                try {
+                    const resp = await fetch(url, opts);
+                    if (timer) clearTimeout(timer);
+                    return resp;
+                } catch (err) {
+                    if (timer) clearTimeout(timer);
+                    throw err;
+                }
+            } catch (err) {
+                ultimoErr = err;
+                if (intento < reintentos) {
+                    await new Promise(r => setTimeout(r, 900 * (intento + 1)));
+                }
+            }
+        }
+        throw ultimoErr || new Error('No se pudo conectar con el servidor.');
+    },
+
     async descargarDesdeServidor(mostrarOverlay = true) {
         if (!navigator.onLine) {
             if (mostrarOverlay && window.Swal) {
@@ -85,10 +111,8 @@ const PB_SYNC = {
             const baseUrl = this._obtenerUrlServidor();
             const qs = `&perfilId=${encodeURIComponent(perfil.id)}&spreadsheetId=${encodeURIComponent(perfil.spreadsheetId || '')}&_t=${Date.now()}`;
 
-            const [respPrincipal, respMensajeria] = await Promise.all([
-                fetch(`${baseUrl}?accion=obtener_datos${qs}`, { cache: 'no-store' }),
-                fetch(`${baseUrl}?accion=obtener_mensajeria${qs}`, { cache: 'no-store' }).catch(() => null)
-            ]);
+            const respPrincipal = await this._fetchSeguro(`${baseUrl}?accion=obtener_datos${qs}`, { method: 'GET' }, 2);
+            const respMensajeria = await this._fetchSeguro(`${baseUrl}?accion=obtener_mensajeria${qs}`, { method: 'GET' }, 1).catch(() => null);
 
             if (!respPrincipal.ok) {
                 throw new Error(`El servidor respondió con estado HTTP ${respPrincipal.status}.`);
@@ -154,7 +178,9 @@ const PB_SYNC = {
                 Swal.fire({
                     icon: 'error',
                     title: 'No se pudo actualizar',
-                    text: error.message || 'Ocurrió un error al comunicarse con el servidor.'
+                    text: /failed to fetch|load failed|abort|network/i.test(String(error && error.message || ''))
+                        ? 'La conexión con el servidor tardó demasiado o se interrumpió. Intenta nuevamente con el botón Actualizar.'
+                        : (error.message || 'Ocurrió un error al comunicarse con el servidor.')
                 });
             }
             return { ok: false, error: error.message };
@@ -177,11 +203,11 @@ const PB_SYNC = {
             body.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
         });
 
-        const res = await fetch(url, {
+        const res = await this._fetchSeguro(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
             body: body.toString()
-        });
+        }, 1);
         if (!res.ok) {
             throw new Error(`Error del servidor (HTTP ${res.status})`);
         }

@@ -483,7 +483,30 @@
 
         function enlazarLoadIframe(iframeEl) {
             if (!iframeEl) return;
+            function _pbAutoAlturaIframe(ifr) {
+                try {
+                    const doc = ifr && (ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document));
+                    if (!doc || !doc.body) return;
+                    const h = Math.max(
+                        520,
+                        doc.body.scrollHeight || 0,
+                        doc.documentElement ? doc.documentElement.scrollHeight : 0
+                    ) + 28;
+                    ifr.style.height = h + 'px';
+                } catch (e) {}
+            }
             iframeEl.addEventListener('load', () => {
+                setTimeout(() => _pbAutoAlturaIframe(iframeEl), 120);
+                setTimeout(() => _pbAutoAlturaIframe(iframeEl), 500);
+                try {
+                    const doc = iframeEl.contentDocument;
+                    if (doc && doc.body && typeof ResizeObserver !== 'undefined') {
+                        if (iframeEl._pbResizeObs) { try { iframeEl._pbResizeObs.disconnect(); } catch (e) {} }
+                        const obs = new ResizeObserver(() => _pbAutoAlturaIframe(iframeEl));
+                        obs.observe(doc.body);
+                        iframeEl._pbResizeObs = obs;
+                    }
+                } catch (e) {}
                 if (window.location.protocol === 'file:') return;
                 if (iframeEl.src && !iframeEl.src.endsWith('about:blank')) {
                     try {
@@ -1045,6 +1068,11 @@
                 } else {
                     $el.addClass('active');
                 }
+                const $toggle = $el.closest('.dropdown').find('[data-bs-toggle="dropdown"]');
+                if ($toggle.length && window.bootstrap && bootstrap.Dropdown) {
+                    const dd = bootstrap.Dropdown.getInstance($toggle[0]);
+                    if (dd) dd.hide();
+                }
                 abrirSubpaginaInline(url, title, icon, $el, true);
             });
 
@@ -1125,13 +1153,283 @@
             if (btnCarn) btnCarn.addEventListener('click', () => abrirSubpaginaInline('gestion-empleados/pages/solicitud-carnets.html', 'Solicitud de Carnets', 'fas fa-id-badge', null, true));
             if (btnPerm) btnPerm.addEventListener('click', () => abrirSubpaginaInline('gestion-empleados/pages/gestion-permisos.html', 'Gestión de Permisos', 'fas fa-file-alt', null, true));
 
-            // Escuchar cambios de IndexedDB desde subpáginas
-            window.addEventListener('message', async (ev) => {
-                if (ev.data && ev.data.type === 'PB_DB_EVENT') {
+window.addEventListener('message', async (event) => {
+                if (!event.data || !event.data.tipo) return;
+                const { tipo } = event.data;
+
+                if (tipo === 'PB_DB_EVENT') {
                     await cargarVistaDesdeIndexedDB();
                     await actualizarBadgePendientes();
+                    return;
+                }
+
+                if (tipo === 'PB_IFRAME_ALTURA') {
+                    const iframe = document.getElementById('iframeSubpagina');
+                    if (iframe && $('#subpagina-pane').hasClass('active')) {
+                        const altura = Math.max(450, Number(event.data.altura) || 450);
+                        iframe.style.height = altura + 'px';
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_STYLE') {
+                    const st = document.createElement('style');
+                    st.setAttribute('data-pb-remote-style', event.data.reqId || '1');
+                    st.textContent = event.data.css || '';
+                    document.head.appendChild(st);
+                    return;
+                }
+
+                if (tipo === 'PB_OPEN_PHOTO_VIEWER') {
+                    if (window.PibrisaUI && typeof window.PibrisaUI.openPhotoViewer === 'function') {
+                        window.PibrisaUI.openPhotoViewer(
+                            event.data.fotos || [],
+                            event.data.indice || 0,
+                            event.data.titulo || 'Vista Previa',
+                            Object.assign({ useNativeOverlay: true }, event.data.opts || {})
+                        );
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_CLEAR_FILE') {
+                    if (activeSwalPopup && event.data.targetId) {
+                        const inp = activeSwalPopup.querySelector('#' + CSS.escape(event.data.targetId));
+                        if (inp && inp.type === 'file') {
+                            try { inp.value = ''; } catch (e) {}
+                        }
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_PATCH_ATTR') {
+                    if (!activeSwalPopup || event.data.reqId !== activeRemoteReqId) return;
+                    const htmlCont = activeSwalPopup.querySelector('.swal2-html-container');
+                    if (!htmlCont) return;
+                    const target = event.data.targetId
+                        ? htmlCont.querySelector('#' + CSS.escape(event.data.targetId))
+                        : resolverRutaIndiceDesdeRaiz(event.data.path, htmlCont);
+                    if (target) {
+                        if (typeof event.data.className === 'string') target.className = event.data.className;
+                        if (typeof event.data.src === 'string' && target.tagName === 'IMG') target.src = event.data.src;
+                        if (typeof event.data.previewSrc === 'string') target.setAttribute('data-preview-src', event.data.previewSrc);
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_PATCH_HTML') {
+                    if (!activeSwalPopup || event.data.reqId !== activeRemoteReqId) return;
+                    const htmlCont = activeSwalPopup.querySelector('.swal2-html-container');
+                    if (!htmlCont) return;
+                    const target = event.data.targetId
+                        ? htmlCont.querySelector('#' + CSS.escape(event.data.targetId))
+                        : resolverRutaIndiceDesdeRaiz(event.data.path, htmlCont);
+                    if (target) {
+                        const preservedFiles = new Map();
+                        target.querySelectorAll('input[type="file"][id]').forEach(fi => {
+                            preservedFiles.set(fi.id, fi);
+                        });
+                        target.innerHTML = event.data.html || '';
+                        preservedFiles.forEach((origInput, id) => {
+                            const replacement = target.querySelector('#' + CSS.escape(id));
+                            if (replacement && replacement.parentNode) {
+                                replacement.parentNode.replaceChild(origInput, replacement);
+                            }
+                        });
+                        reescribirEventosInline(target, null, event.source);
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_CHART') {
+                    const container = activeSwalPopup || document;
+                    const canvas = container.querySelector('#' + CSS.escape(event.data.canvasId || ''));
+                    if (canvas && typeof Chart === 'function') {
+                        try {
+                            new Chart(canvas.getContext('2d'), event.data.config);
+                        } catch (e) {
+                            console.error('Error renderizando gráfico remoto:', e);
+                        }
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_PRECONFIRM_RES') {
+                    const resolver = preConfirmResolvers.get(event.data.reqId);
+                    if (resolver) {
+                        preConfirmResolvers.delete(event.data.reqId);
+                        resolver(event.data);
+                    }
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_VALIDATION') {
+                    Swal.showValidationMessage(event.data.msg || '');
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_CLOSE') {
+                    Swal.close();
+                    return;
+                }
+
+                if (tipo === 'PB_SWAL_FIRE') {
+                    const { reqId, opts, hasPreConfirm } = event.data;
+                    const sourceWin = event.source;
+                    const swalOpts = Object.assign({}, opts || {});
+
+                    swalOpts.didOpen = (popup) => {
+                        activeSwalPopup = popup;
+                        activeRemoteReqId = reqId;
+                        if (window.PibrisaUI && typeof window.PibrisaUI.ensureEvidenceStyles === 'function') {
+                            window.PibrisaUI.ensureEvidenceStyles(document);
+                        }
+                        reescribirEventosInline(popup, null, sourceWin);
+
+                        const htmlCont = popup.querySelector('.swal2-html-container');
+                        if (htmlCont) {
+                            const enviarCambioArchivo = async (el) => {
+                                if (!el || el.type !== 'file') return;
+                                const path = obtenerRutaIndiceDesdeRaiz(el, htmlCont);
+                                const f = (el.files && el.files[0]) ? el.files[0] : null;
+                                let filePayload = null;
+                                if (f) {
+                                    try {
+                                        const base64 = await archivoABase64(f);
+                                        filePayload = {
+                                            __pbFile: true,
+                                            name: f.name,
+                                            type: f.type,
+                                            lastModified: f.lastModified,
+                                            base64
+                                        };
+                                    } catch (e) {}
+                                }
+                                try {
+                                    sourceWin.postMessage({
+                                        tipo: 'PB_SWAL_FILE_CHANGE',
+                                        reqId,
+                                        targetId: el.id || '',
+                                        path,
+                                        file: filePayload
+                                    }, '*');
+                                } catch (e) {}
+                            };
+
+                            ['input', 'change'].forEach(evtType => {
+                                htmlCont.addEventListener(evtType, (ev) => {
+                                    const el = ev.target;
+                                    if (!el) return;
+                                    if (el.type === 'file') {
+                                        if (evtType === 'change') enviarCambioArchivo(el);
+                                        return;
+                                    }
+                                    const path = obtenerRutaIndiceDesdeRaiz(el, htmlCont);
+                                    try {
+                                        sourceWin.postMessage({
+                                            tipo: 'PB_SWAL_EVENT',
+                                            reqId,
+                                            eventType: evtType,
+                                            targetId: el.id || '',
+                                            path,
+                                            value: el.value,
+                                            checked: el.checked
+                                        }, '*');
+                                    } catch (e) {}
+                                });
+                            });
+
+                            if (window.PibrisaUI && typeof window.PibrisaUI.bindEvidenceDropzone === 'function') {
+                                htmlCont.querySelectorAll('.pb-evidencia-bloque').forEach(bloque => {
+                                    const inp = bloque.querySelector('input[type="file"]');
+                                    if (!inp) return;
+                                    window.PibrisaUI.bindEvidenceDropzone(bloque, (files) => {
+                                        const file = Array.from(files).find(f => f.type && f.type.startsWith('image/'));
+                                        if (!file) return;
+                                        try {
+                                            const dt = new DataTransfer();
+                                            dt.items.add(file);
+                                            inp.files = dt.files;
+                                        } catch (e) {}
+                                        enviarCambioArchivo(inp);
+                                    }, null);
+                                });
+                            }
+
+                            htmlCont.addEventListener('click', (ev) => {
+                                const el = ev.target;
+                                if (!el) return;
+                                if (el.closest('a[href], [data-bs-toggle], [data-pb-has-inline-click="1"], input, select, textarea, label')) return;
+                                const clickable = el.closest('button, .resumen-disciplina-item, [role="button"], .clickable') || el;
+                                const path = obtenerRutaIndiceDesdeRaiz(clickable, htmlCont);
+                                if (!path && !clickable.id) return;
+                                try {
+                                    sourceWin.postMessage({
+                                        tipo: 'PB_SWAL_CLICK',
+                                        reqId,
+                                        targetId: clickable.id || '',
+                                        path
+                                    }, '*');
+                                } catch (e) {}
+                            });
+                        }
+
+                        try {
+                            sourceWin.postMessage({ tipo: 'PB_SWAL_DID_OPEN', reqId }, '*');
+                        } catch (e) {}
+                    };
+
+                    if (hasPreConfirm) {
+                        swalOpts.preConfirm = async () => {
+                            const fields = await recolectarCamposPopup(activeSwalPopup);
+                            const respPre = await new Promise((resolve) => {
+                                preConfirmResolvers.set(reqId, resolve);
+                                try {
+                                    sourceWin.postMessage({ tipo: 'PB_SWAL_PRECONFIRM', reqId, fields }, '*');
+                                } catch (e) {
+                                    resolve({ valid: false, validationMessage: 'No se pudo validar el formulario.' });
+                                }
+                            });
+                            if (!respPre.valid) {
+                                if (respPre.validationMessage) {
+                                    Swal.showValidationMessage(respPre.validationMessage);
+                                }
+                                return false;
+                            }
+                            return true;
+                        };
+                    }
+
+                    swalOpts.willClose = () => {
+                        document.querySelectorAll(`[data-pb-remote-style="${reqId}"]`).forEach(el => el.remove());
+                        if (activeRemoteReqId === reqId) {
+                            activeRemoteReqId = null;
+                            activeSwalPopup = null;
+                        }
+                        try {
+                            sourceWin.postMessage({ tipo: 'PB_SWAL_WILL_CLOSE', reqId }, '*');
+                        } catch (e) {}
+                    };
+
+                    Swal.fire(swalOpts).then((result) => {
+                        try {
+                            sourceWin.postMessage({
+                                tipo: 'PB_SWAL_RESULT',
+                                reqId,
+                                result: {
+                                    isConfirmed: Boolean(result.isConfirmed),
+                                    isDenied: Boolean(result.isDenied),
+                                    isDismissed: Boolean(result.isDismissed),
+                                    value: result.value,
+                                    dismiss: result.dismiss
+                                }
+                            }, '*');
+                        } catch (e) {}
+                    });
                 }
             });
+
+            enlazarLoadIframe(document.getElementById('iframeSubpagina'));
             if (typeof BroadcastChannel !== 'undefined') {
                 try {
                     const ch = new BroadcastChannel('pb_sup_rrhh_sync_channel');
@@ -1190,11 +1488,7 @@
             const activo = window.PB_PERFILES.obtenerActivo();
             if (activo) {
                 await activarPerfilYRecargar(false);
-                if (navigator.onLine) {
-                    refrescarBuzonSilencioso();
-                    refrescarCarnetsSilencioso();
-                    refrescarPermisosSilencioso();
-                }
+                // Mensajería ya se actualiza junto con descargarDesdeServidor para evitar saturar la red móvil
             }
 
             setInterval(async () => {

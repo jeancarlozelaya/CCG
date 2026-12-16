@@ -1,3 +1,9 @@
+function _extraerListaFotosPermiso(valor) {
+    if (!valor) return [];
+    if (Array.isArray(valor)) return valor.map(f => String(f || '').trim()).filter(Boolean);
+    return String(valor).split(/[;\n,]+/).map(f => f.trim()).filter(Boolean);
+}
+
 
 function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
     const base = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerScriptUrl === 'function')
@@ -137,7 +143,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             }
             if (textoBusqueda) {
                 filtrados = filtrados.filter(p =>
-                    (p.colaborador && p.colaborador.toLowerCase().includes(textoBusqueda)) ||
+                    ((p.colaborador || p.nombre || '').toLowerCase().includes(textoBusqueda)) ||
                     (p.codigo && p.codigo.toLowerCase().includes(textoBusqueda)) ||
                     (p.motivo && p.motivo.toLowerCase().includes(textoBusqueda)) ||
                     (p.motivoRechazo && p.motivoRechazo.toLowerCase().includes(textoBusqueda))
@@ -172,7 +178,8 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 else if (permiso.estado === 'Aprobado') { estadoClass = 'estado-aprobado-bg'; estadoColor = '#2ecc71'; }
 
                 let fotoUrl = '';
-                const iniciales = (permiso.colaborador || 'U').split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase();
+                const nombreColPerm = (permiso.colaborador || permiso.nombre || 'Colaborador') || permiso.nombre || 'Colaborador';
+                const iniciales = nombreColPerm.split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase();
                 let col = colaboradoresActivos.find(c => c.identidad === permiso.identidad) || colaboradoresEgresos.find(c => c.identidad === permiso.identidad);
                 if (col && col.fotoUrl) fotoUrl = col.fotoUrl;
 
@@ -195,7 +202,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
                 const identidadEscapada = permiso.identidad ? permiso.identidad.replace(/'/g, "\\'") : '';
                 const fotoHtml = fotoUrl
-                    ? `<img loading="lazy" decoding="async" src="${fotoUrl}" class="permiso-avatar" alt="${escaparAtributoHtml(permiso.colaborador)}" onclick="abrirHistorialColaborador('${identidadEscapada}')" onerror="this.style.display='none'; this.parentElement.innerHTML = '<div class=\\'permiso-avatar-placeholder\\' style=\\'background: ${estadoColor}; cursor: pointer;\\' onclick=\\'abrirHistorialColaborador(\\'${identidadEscapada}\\')\\'>${iniciales}</div>'">`
+                    ? `<img loading="lazy" decoding="async" src="${fotoUrl}" class="permiso-avatar" alt="${escaparAtributoHtml((permiso.colaborador || permiso.nombre || 'Colaborador'))}" onclick="abrirHistorialColaborador('${identidadEscapada}')" onerror="this.style.display='none'; this.parentElement.innerHTML = '<div class=\\'permiso-avatar-placeholder\\' style=\\'background: ${estadoColor}; cursor: pointer;\\' onclick=\\'abrirHistorialColaborador(\\'${identidadEscapada}\\')\\'>${iniciales}</div>'">`
                     : `<div class="permiso-avatar-placeholder" style="background: ${estadoColor};" onclick="abrirHistorialColaborador('${identidadEscapada}')">${iniciales}</div>`;
 
                 const botonPDF = `
@@ -247,14 +254,14 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                 <div style="flex: 1; min-width: 0;">
                                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 15px; flex-wrap: wrap;">
                                         <div style="flex: 1; min-width: 150px;">
-                                            <h5 style="font-weight: 700; color: #2c3e50; margin: 0 0 4px 0; font-size: 1.05rem;">${escaparHtml(permiso.colaborador)}</h5>
+                                            <h5 style="font-weight: 700; color: #2c3e50; margin: 0 0 4px 0; font-size: 1.05rem;">${escaparHtml((permiso.colaborador || permiso.nombre || 'Colaborador'))}</h5>
                                             <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;">
-                                                <span class="permiso-detalle-item"><i class="fas fa-phone"></i>Teléfono: ${escaparHtml(permiso.telefono)}</span>
+                                                <span class="permiso-detalle-item"><i class="fas fa-phone"></i>Teléfono: ${escaparHtml(permiso.telefono || 'N/D')}</span>
                                                 ${detallePermiso}
                                                 <span class="permiso-detalle-item"><i class="fas fa-calendar-check"></i>Fecha del permiso: ${escaparHtml(fechaPermiso)}</span>
                                             </div>
                                         </div>
-                                        ${permiso.firma && permiso.firma.trim() ? `
+                                        ${permiso.firma && typeof permiso.firma === 'string' && permiso.firma.trim() ? `
                                             <div style="flex-shrink: 0; text-align: center; background: #f0f8ff; padding: 6px 12px; border-radius: 8px; border: 1px solid #d4edda; min-width: 100px;">
                                                 <div style="font-size: 0.65rem; color: #28a745; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px;">
                                                     <i class="fas fa-signature me-1"></i>Firma
@@ -374,13 +381,13 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             if (!permiso || !permiso.fotos) return;
             const fotos = permiso.fotos.split(';').map(f => f.trim()).filter(Boolean);
             if (fotos.length === 0) return;
-            abrirVisorFotos(fotos, indice, `Evidencia — ${permiso.colaborador}`);
+            abrirVisorFotos(fotos, indice, `Evidencia — ${(permiso.colaborador || permiso.nombre || 'Colaborador')}`);
         }
 
         function verFirmaPermiso(codigo) {
             const permiso = solicitudesPermisos.find(p => p.codigo === codigo);
             if (!permiso || !permiso.firma || !permiso.firma.trim()) return;
-            abrirVisorFotos([permiso.firma.trim()], 0, `Firma — ${permiso.colaborador}`);
+            abrirVisorFotos([permiso.firma.trim()], 0, `Firma — ${(permiso.colaborador || permiso.nombre || 'Colaborador')}`);
         }
 
         function verFotoEvidencia(url) {
@@ -404,10 +411,10 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             $('#overlay').css('display', 'flex');
             const fechaSolicitud = formatearFecha(permiso.fechaSolicitud);
             const fechaPermiso = formatearFecha(permiso.fechaPermiso);
-            const detallePermiso = permiso.tipoPermiso === 'dias' ? `${permiso.cantidadDias} día(s)` : `${permiso.horasPermiso}`;
+            const detallePermiso = String(permiso.tipoPermiso || '').toLowerCase() === 'dias' ? `${permiso.cantidadDias || 1} día(s)` : (permiso.horasPermiso || permiso.tipoPermiso || 'N/D');
 
             let firmaHtml = '';
-            if (permiso.firma && permiso.firma.trim()) {
+            if (permiso.firma && typeof permiso.firma === 'string' && permiso.firma.trim()) {
                 firmaHtml = `
                     <div class="firma-box">
                         <div class="label">Firma del Solicitante</div>
@@ -418,7 +425,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     <div class="firma-box">
                         <div class="label">Firma del Solicitante</div>
                         <div class="linea-firma"></div>
-                        <div class="nombre-firma">${permiso.colaborador}</div>
+                        <div class="nombre-firma">${(permiso.colaborador || permiso.nombre || 'Colaborador')}</div>
                         <div class="cargo-firma">Colaborador</div>
                     </div>`;
             }
@@ -432,7 +439,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     <div style="margin-bottom: 15px;">
                         <div style="display: flex; padding: 5px 0; border-bottom: 1px solid #ecf0f1;">
                             <span style="font-weight: 600; color: #2c3e50; min-width: 140px; font-size: 11px;">Colaborador:</span>
-                            <span style="flex: 1; color: #34495e; font-size: 12px;">${permiso.colaborador}</span>
+                            <span style="flex: 1; color: #34495e; font-size: 12px;">${(permiso.colaborador || permiso.nombre || 'Colaborador')}</span>
                         </div>
                         <div style="display: flex; padding: 5px 0; border-bottom: 1px solid #ecf0f1;">
                             <span style="font-weight: 600; color: #2c3e50; min-width: 140px; font-size: 11px;">Identidad:</span>
@@ -519,7 +526,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     const pdfWidth = pdf.internal.pageSize.getWidth();
                     const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
                     pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
-                    pdf.save(`Permiso_${permiso.codigo}_${permiso.colaborador.replace(/\s/g, '_')}.pdf`);
+                    pdf.save(`Permiso_${permiso.codigo}_${(permiso.colaborador || permiso.nombre || 'Colaborador').replace(/\s/g, '_')}.pdf`);
                     document.body.removeChild(contenedor);
                     $('#overlay').hide();
                     Swal.fire({ icon: 'success', title: 'PDF Generado', text: `El permiso ${permiso.codigo} se ha descargado correctamente.`, timer: 2000 });

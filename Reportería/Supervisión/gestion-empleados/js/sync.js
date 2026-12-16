@@ -419,74 +419,82 @@ const PB_SYNC = {
         if (pendientes.length === 0) {
             if (window.Swal) {
                 Swal.fire({
-                    icon: 'info',
+                    icon: 'success',
                     title: 'Sin cambios pendientes',
-                    text: 'Todos los registros están sincronizados con el servidor.'
+                    text: 'Todos tus datos están sincronizados con el servidor.',
+                    confirmButtonText: 'Entendido'
                 });
             }
             return;
         }
 
         const esc = (s) => String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-
-        const listaHtml = pendientes.map(p => {
-            const fecha = p.creadoEn ? new Date(p.creadoEn).toLocaleString('es-HN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-            const badgeEstado = p.estado === 'error'
-                ? `<span class="badge bg-danger">Error</span>`
-                : `<span class="badge bg-warning text-dark">Pendiente</span>`;
-            const errHtml = p.errorMsg ? `<div class="small text-danger mt-1"><i class="fas fa-exclamation-circle me-1"></i>${esc(p.errorMsg)}</div>` : '';
-            return `
-                <div class="d-flex align-items-start justify-content-between gap-2 p-2 border rounded mb-2 text-start" data-pendiente-row="${p.id}">
-                    <div class="flex-grow-1" style="min-width:0;">
-                        <div class="d-flex align-items-center gap-2 flex-wrap">
-                            <strong class="small">${esc(p.titulo || p.accion)}</strong>
-                            ${badgeEstado}
-                            <span class="text-muted" style="font-size:0.74rem;">${esc(fecha)}</span>
+        let listaHtml = '<div id="lista-cola-pendientes" style="max-height: 400px; overflow-y: auto; padding-right: 4px;">';
+        pendientes.forEach((p, idx) => {
+            const rawTs = p.timestamp || p.creadoEn || Date.now();
+            const fecha = new Date(rawTs).toLocaleString('es-ES');
+            const tieneError = p.estado === 'error';
+            const badgeFotos = (p.fotos && p.fotos.length > 0)
+                ? `<span class="badge bg-info ms-1"><i class="fas fa-camera me-1"></i>${p.fotos.length} foto(s)</span>`
+                : '';
+            listaHtml += `
+                <div class="pending-item-card ${tieneError ? 'error' : ''}" data-id="${p.id}">
+                    <div style="flex: 1; min-width: 0;">
+                        <div style="font-weight: 700; color: #2c3e50; font-size: 0.92rem;">
+                            #${idx + 1} - ${esc(p.titulo || p.accion)} ${badgeFotos}
                         </div>
-                        <div class="small text-muted text-truncate">${esc(p.detalle || '')}</div>
-                        ${errHtml}
+                        ${p.detalle ? `<div style="font-size: 0.82rem; color: #555; margin-top: 2px;">${esc(p.detalle)}</div>` : ''}
+                        <div style="font-size: 0.72rem; color: #888; margin-top: 3px;">
+                            <i class="fas fa-clock me-1"></i>${esc(fecha)}
+                        </div>
+                        ${tieneError ? `<div class="text-danger small mt-1"><i class="fas fa-exclamation-circle me-1"></i>Error: ${esc(p.errorMsg)}</div>` : ''}
                     </div>
-                    <button type="button" class="btn btn-sm btn-outline-danger btn-descartar-pendiente flex-shrink-0" data-id="${p.id}" title="Descartar y deshacer cambio">
-                        <i class="fas fa-trash-alt"></i>
+                    <button type="button" class="btn btn-outline-danger btn-sm btn-descartar-pendiente" data-id="${p.id}" title="Descartar y deshacer este cambio pendiente">
+                        <i class="fas fa-trash"></i>
                     </button>
                 </div>`;
-        }).join('');
+        });
+        listaHtml += '</div>';
 
         const result = await Swal.fire({
-            title: `Cambios Pendientes por Sincronizar (${pendientes.length})`,
+            title: `<i class="fas fa-cloud-upload-alt text-warning me-2"></i>Cambios Pendientes (${pendientes.length})`,
             html: `
-                <div style="max-height:55vh; overflow-y:auto; padding-right:4px;">${listaHtml}</div>
-                <div class="mt-2 small text-muted text-start">
-                    <i class="fas fa-info-circle me-1"></i>
-                    Si descartas un cambio, se deshará automáticamente en la vista local.
-                </div>`,
-            width: '620px',
+                <p class="text-muted small mb-3">Los cambios se enviarán al servidor en el orden mostrado cuando presiones sincronizar.</p>
+                ${listaHtml}
+            `,
+            width: window.innerWidth < 576 ? '95%' : '680px',
             showCancelButton: true,
-            showDenyButton: true,
-            confirmButtonText: '<i class="fas fa-cloud-upload-alt me-1"></i> Sincronizar todo ahora',
-            denyButtonText: '<i class="fas fa-undo me-1"></i> Descartar todo',
-            denyButtonColor: '#dc2626',
+            confirmButtonText: '<i class="fas fa-sync-alt me-2"></i>Sincronizar Todo Ahora',
             cancelButtonText: 'Cerrar',
+            confirmButtonColor: '#2ecc71',
             didOpen: (popup) => {
                 popup.querySelectorAll('.btn-descartar-pendiente').forEach(btn => {
                     btn.addEventListener('click', async () => {
-                        const id = Number(btn.getAttribute('data-id'));
+                        const id = parseInt(btn.getAttribute('data-id'), 10);
                         if (!id) return;
-                        btn.disabled = true;
-                        await this.descartarPendientes([id]);
-                        const row = popup.querySelector(`[data-pendiente-row="${id}"]`);
-                        if (row) row.remove();
-                        if (typeof onUpdateCallback === 'function') onUpdateCallback();
-                        const restantes = await PB_DB.contarPendientes();
-                        if (restantes === 0) {
-                            Swal.close();
-                            Swal.fire({
-                                icon: 'success',
-                                title: 'Cambio descartado',
-                                text: 'Los datos locales volvieron al último estado guardado en el servidor.',
-                                timer: 1800,
-                                showConfirmButton: false
-                            });
+                        const conf = await Swal.fire({
+                            title: '¿Descartar este cambio?',
+                            text: 'Se eliminará de la cola y se deshará automáticamente en la vista local.',
+                            icon: 'warning',
+                            showCancelButton: true,
+                            confirmButtonText: 'Sí, descartar',
+                            cancelButtonText: 'Cancelar'
+                        });
+                        if (conf.isConfirmed) {
+                            await this.descartarPendientes([id]);
+                            if (typeof onUpdateCallback === 'function') onUpdateCallback();
+                            const restantes = await PB_DB.contarPendientes();
+                            if (restantes > 0) {
+                                PB_SYNC.abrirModalColaPendientes(onUpdateCallback);
+                            } else {
+                                Swal.fire({
+                                    icon: 'success',
+                                    title: 'Cambio descartado',
+                                    text: 'La información local volvió al estado del servidor.',
+                                    timer: 1600,
+                                    showConfirmButton: false
+                                });
+                            }
                         }
                     });
                 });
@@ -496,28 +504,6 @@ const PB_SYNC = {
         if (result.isConfirmed) {
             await this.sincronizarTodo();
             if (typeof onUpdateCallback === 'function') onUpdateCallback();
-        } else if (result.isDenied) {
-            const conf = await Swal.fire({
-                icon: 'warning',
-                title: '¿Descartar todos los cambios pendientes?',
-                text: 'Se desharán todos los cambios locales que aún no se han enviado al servidor.',
-                showCancelButton: true,
-                confirmButtonColor: '#dc2626',
-                confirmButtonText: 'Sí, descartar y deshacer',
-                cancelButtonText: 'Cancelar'
-            });
-            if (conf.isConfirmed) {
-                const todos = await PB_DB.obtenerPendientes();
-                await this.descartarPendientes(todos.map(t => t.id));
-                if (typeof onUpdateCallback === 'function') onUpdateCallback();
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Cambios descartados',
-                    text: 'Se restauró la información local al estado del servidor.',
-                    timer: 1800,
-                    showConfirmButton: false
-                });
-            }
         }
     }
 };

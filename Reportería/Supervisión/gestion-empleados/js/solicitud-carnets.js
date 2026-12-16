@@ -126,7 +126,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                    const resp = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'), {
                         credentials: 'omit', redirect: 'follow', cache: 'no-store'
                     });
                     const data = await resp.json();
@@ -322,7 +322,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 const key = obtenerClave(sol);
                 const checked = seleccionadasKeys.has(key);
                 const esVista = Boolean(sol.vista);
-                const nombreSeguro = sol.colaborador || 'Sin nombre';
+                const nombreSeguro = sol.colaborador || sol.nombre || 'Sin nombre';
                 const iniciales = nombreSeguro.split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase();
 
                 let colaborador = colaboradoresActivos.find(c => c.identidad === sol.identidad)

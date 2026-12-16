@@ -178,6 +178,17 @@
             });
         });
 
+        function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
+            const base = (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : '') ||
+                (window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.EMPLEADOS_GLOBAL) || '';
+            const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+                ? window.PB_PERFILES.obtenerActivo()
+                : null;
+            const pid = perfil && perfil.id ? encodeURIComponent(perfil.id) : '';
+            const sid = perfil && perfil.spreadsheetId ? '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId) : '';
+            return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + pid + sid + (extraParams || '') + '&t=' + Date.now();
+        }
+
         function escapeHtml(s) {
             if (s === null || s === undefined) return '';
             return String(s).replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
@@ -193,7 +204,7 @@
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                    const resp = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'), {
                         credentials: 'omit', redirect: 'follow', cache: 'no-store'
                     });
                     const data = await resp.json();

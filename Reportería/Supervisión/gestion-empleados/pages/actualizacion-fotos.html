@@ -160,24 +160,13 @@
         </div>
 
         <!-- Buscador con autocompletado -->
-        <div class="row g-2 align-items-end mb-3">
-            <div class="col-12 col-md-8">
-                <label class="form-label small fw-semibold mb-1">Buscar colaborador (nombre o identidad)</label>
-                <div class="autocomplete-wrap">
-                    <input type="text" id="input-buscar-col" class="form-control" placeholder="Escribe para buscar un colaborador activo..." autocomplete="off">
-                    <div id="autocomplete-list" class="autocomplete-list"></div>
-                </div>
-            </div>
-            <div class="col-12 col-md-4">
-                <div class="btn-group w-100" role="group">
-                    <button type="button" class="btn btn-outline-primary btn-sm active" id="btn-filtro-sin-foto">Sin foto (<span id="cnt-sin-foto">0</span>)</button>
-                    <button type="button" class="btn btn-outline-secondary btn-sm" id="btn-filtro-todos">Todos (<span id="cnt-todos">0</span>)</button>
-                </div>
+        <div class="mb-3">
+            <label class="form-label small fw-semibold mb-1">Buscar colaborador (nombre o identidad)</label>
+            <div class="autocomplete-wrap">
+                <input type="text" id="input-buscar-col" class="form-control" placeholder="Escribe el nombre o identidad del colaborador..." autocomplete="off">
+                <div id="autocomplete-list" class="autocomplete-list"></div>
             </div>
         </div>
-
-        <!-- Acceso rápido por chips -->
-        <div id="quick-chips-container" class="quick-chip-list mb-3"></div>
 
         <!-- Editor del colaborador seleccionado -->
         <div id="editor-colaborador" style="display: none;">
@@ -249,7 +238,6 @@
 
     <script>
         let colaboradoresActivos = [];
-        let filtroModo = 'sin-foto';
         let colSeleccionado = null;
         let nuevaFotoBase64 = '';
         let colaFotos = []; // [{ identidad, nombre, archivoBase64 }]
@@ -267,35 +255,8 @@
         }
 
         function actualizarResumenYChips() {
-            const sinFoto = colaboradoresActivos.filter(c => !c.fotoUrl);
-            document.getElementById('cnt-sin-foto').textContent = sinFoto.length;
-            document.getElementById('cnt-todos').textContent = colaboradoresActivos.length;
-            document.getElementById('badge-resumen-fotos').textContent = `${sinFoto.length} sin foto / ${colaboradoresActivos.length} activos`;
-
-            const idsEnCola = new Set(colaFotos.map(f => f.identidad));
-            const lista = filtroModo === 'sin-foto' ? sinFoto : colaboradoresActivos;
-            const cont = document.getElementById('quick-chips-container');
-
-            if (lista.length === 0) {
-                cont.innerHTML = filtroModo === 'sin-foto'
-                    ? '<div class="small text-success fw-semibold"><i class="fas fa-check-circle me-1"></i>Todos los colaboradores activos ya tienen foto registrada.</div>'
-                    : '<div class="small text-muted">No hay colaboradores activos en este perfil.</div>';
-                return;
-            }
-
-            cont.innerHTML = lista.slice(0, 80).map(c => {
-                const enCola = idsEnCola.has(c.identidad);
-                return `<button type="button" class="quick-chip ${enCola ? 'en-cola' : ''}" data-id="${escHtml(c.identidad)}">
-                    ${enCola ? '<i class="fas fa-check me-1"></i>' : ''}${escHtml(c.nombre)}
-                </button>`;
-            }).join('');
-
-            cont.querySelectorAll('.quick-chip').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    const col = colaboradoresActivos.find(x => x.identidad === btn.getAttribute('data-id'));
-                    if (col) seleccionarColaborador(col);
-                });
-            });
+            const badge = document.getElementById('badge-resumen-fotos');
+            if (badge) badge.textContent = colaboradoresActivos.length + ' activos';
         }
 
         function seleccionarColaborador(col) {
@@ -518,19 +479,6 @@
 
             document.addEventListener('click', (e) => {
                 if (!e.target.closest('.autocomplete-wrap')) listaAuto.style.display = 'none';
-            });
-
-            document.getElementById('btn-filtro-sin-foto').addEventListener('click', function () {
-                filtroModo = 'sin-foto';
-                this.classList.add('active');
-                document.getElementById('btn-filtro-todos').classList.remove('active');
-                actualizarResumenYChips();
-            });
-            document.getElementById('btn-filtro-todos').addEventListener('click', function () {
-                filtroModo = 'todos';
-                this.classList.add('active');
-                document.getElementById('btn-filtro-sin-foto').classList.remove('active');
-                actualizarResumenYChips();
             });
 
             document.getElementById('btn-limpiar-sel').addEventListener('click', () => {

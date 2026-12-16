@@ -70,7 +70,9 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(PERMISOS_GESTION_URL + '?accion=listar_permisos&t=' + Date.now(), {
+                    const _pAct = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') ? window.PB_PERFILES.obtenerActivo() : null;
+                    const _pUrl = (typeof obtenerUrlServidorGlobal === 'function' ? obtenerUrlServidorGlobal() : PERMISOS_GESTION_URL) + '?accion=obtener_permisos&perfilId=' + encodeURIComponent((_pAct && _pAct.id) || '') + '&spreadsheetId=' + encodeURIComponent((_pAct && _pAct.spreadsheetId) || '') + '&t=' + Date.now();
+                    const resp = await fetch(_pUrl, {
                         credentials: 'omit', redirect: 'follow', cache: 'no-store'
                     });
                     const data = await resp.json();

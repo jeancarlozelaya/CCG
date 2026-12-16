@@ -1214,11 +1214,57 @@
             }
         }
 
+        function parseHoraReporteSegundos(horaStr) {
+            if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.parseHoraASegundos === 'function') {
+                return window.SUPERVISION_FB.parseHoraASegundos(horaStr);
+            }
+            if (!horaStr) return -1;
+            const raw = String(horaStr).trim().toLowerCase();
+            const m = raw.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?/i);
+            if (!m) return -1;
+            let hh = parseInt(m[1], 10);
+            const mm = parseInt(m[2], 10);
+            const ss = m[3] ? parseInt(m[3], 10) : 0;
+            const ampm = m[4] ? m[4].replace(/[\s.]/g, '') : '';
+            if (ampm === 'pm' && hh < 12) hh += 12;
+            if (ampm === 'am' && hh === 12) hh = 0;
+            if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return -1;
+            return hh * 3600 + mm * 60 + ss;
+        }
+
+        function formatearHoraCortaTabla(horaStr) {
+            if (!horaStr) return '';
+            const seg = parseHoraReporteSegundos(horaStr);
+            if (seg < 0) return String(horaStr).trim().slice(0, 8);
+            const hh = Math.floor(seg / 3600);
+            const mm = Math.floor((seg % 3600) / 60);
+            const suf = hh >= 12 ? 'p.m.' : 'a.m.';
+            const h12 = (hh % 12) || 12;
+            return `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${suf}`;
+        }
+
         function ordenarDatosPorFecha(datos, direccion = 'desc') {
             return datos.sort((a, b) => {
-                const fechaA = a.fechaIso || String(a.fecha || '').split('/').reverse().join('-');
-                const fechaB = b.fechaIso || String(b.fecha || '').split('/').reverse().join('-');
-                return direccion === 'desc' ? fechaB.localeCompare(fechaA) : fechaA.localeCompare(fechaB);
+                let cmp = 0;
+                if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.compararFechaHoraDesc === 'function') {
+                    cmp = window.SUPERVISION_FB.compararFechaHoraDesc(
+                        a.fechaIso || a.fecha, a.hora,
+                        b.fechaIso || b.fecha, b.hora,
+                        a.updatedAtMs, b.updatedAtMs,
+                        a.id || a.reporteId, b.id || b.reporteId
+                    );
+                } else {
+                    const fechaA = a.fechaIso || String(a.fecha || '').split('/').reverse().join('-');
+                    const fechaB = b.fechaIso || String(b.fecha || '').split('/').reverse().join('-');
+                    cmp = fechaB.localeCompare(fechaA);
+                    if (cmp === 0) {
+                        const sA = parseHoraReporteSegundos(a.hora);
+                        const sB = parseHoraReporteSegundos(b.hora);
+                        if (sA !== sB) cmp = sB - sA;
+                    }
+                    if (cmp === 0) cmp = (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0);
+                }
+                return direccion === 'asc' ? -cmp : cmp;
             });
         }
 
@@ -1434,6 +1480,10 @@
                 const isSelected = modoAdmin && rid && seleccionHistorialIds.has(rid);
                 let botones = '<span class="text-muted small">-</span>';
 
+                const btnEdit = modoAdmin
+                    ? `<button class="btn btn-action btn-edit" onclick="abrirEditarReporte(${origIndex})" title="Editar Proyecto / Ubicación / Sub-Ubicación"><i class="fas fa-pen"></i></button>`
+                    : '';
+
                 if (item.url && item.url.includes('http')) {
                     const btnVer = `<button class="btn btn-action btn-pdf" onclick="verPDF('${item.url}')" title="Ver Reporte"><i class="fas fa-eye"></i></button>`;
                     const btnShare = `<button class="btn btn-action btn-share" onclick="compartirPDF('${item.url}', '${(item.supervisor||'').replace(/'/g,'')}', '${item.fecha}')" title="Compartir"><i class="fas fa-share-alt"></i></button>`;
@@ -1442,11 +1492,12 @@
                         ? `<button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>`
                         : '';
 
-                    botones = `<div class="d-flex justify-content-center">${btnVer}${btnShare}${btnDownload}${btnDelete}</div>`;
+                    botones = `<div class="d-flex justify-content-center flex-nowrap">${btnVer}${btnShare}${btnDownload}${btnEdit}${btnDelete}</div>`;
                 } else {
                     if (modoAdmin) {
-                        botones = `<div class="d-flex justify-content-center align-items-center gap-1">
-                            <button class="btn btn-action btn-share" onclick="abrirImportarDesdeSheets()" title="PDF sin enlazar en Firebase · Clic para sincronizar faltantes desde Sheets"><i class="fas fa-sync-alt"></i></button>
+                        botones = `<div class="d-flex justify-content-center align-items-center flex-nowrap">
+                            <button class="btn btn-action btn-share" onclick="abrirImportarDesdeSheets()" title="PDF sin enlazar · Clic para sincronizar faltantes"><i class="fas fa-sync-alt"></i></button>
+                            ${btnEdit}
                             <button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>
                         </div>`;
                     } else {
@@ -1488,7 +1539,10 @@
                 if (isSelected) tr.classList.add('row-selected-batch');
                 tr.innerHTML = `
                     ${tdSelect}
-                    <td class="fw-bold num-tabular">${escapeHtml(item.fecha)}</td>
+                    <td class="fw-bold num-tabular">
+                        <div>${escapeHtml(item.fecha)}</div>
+                        ${item.hora ? `<div class="text-muted fw-normal" style="font-size:0.74rem;"><i class="far fa-clock me-1"></i>${escapeHtml(formatearHoraCortaTabla(item.hora))}</div>` : ''}
+                    </td>
                     <td>${renderSupAdminHtml(supervisor, { size: 'xs', badge: true })}</td>
                     <td>${ubicacionCompuesta}</td>
                     <td>${subUbicacion}</td>
@@ -1500,6 +1554,264 @@
             });
 
             actualizarBarraLoteHistorial();
+        }
+
+        // =========================================================
+        // EDITAR PROYECTO / UBICACIÓN / SUB-UBICACIÓN (SOLO ADMIN)
+        // =========================================================
+        function obtenerCatalogosEdicionReporte() {
+            const cat = window.SUPERVISION_CATALOGOS || {};
+            const cfgProy = (cat.CONFIG_PROYECTOS && cat.CONFIG_PROYECTOS.proyectos) || {};
+            const cfgSub = cat.CONFIG_SUB_UBICACIONES || {};
+            const proyectosMap = {};
+            Object.keys(cfgProy).forEach(p => {
+                proyectosMap[p] = Array.isArray(cfgProy[p]) ? [...cfgProy[p]] : [];
+            });
+            (listaProyectosDisponibles || []).forEach(p => {
+                if (p && !proyectosMap[p]) proyectosMap[p] = [];
+            });
+            (rawReportesAnioFB || []).forEach(r => {
+                const p = String(r && r.proyecto || '').trim();
+                const u = String(r && r.ubicacion || '').trim();
+                if (p) {
+                    if (!proyectosMap[p]) proyectosMap[p] = [];
+                    if (u && !proyectosMap[p].includes(u)) proyectosMap[p].push(u);
+                }
+            });
+            Object.keys(proyectosMap).forEach(p => {
+                proyectosMap[p] = Array.from(new Set(proyectosMap[p].filter(Boolean))).sort((a, b) => a.localeCompare(b, 'es'));
+            });
+            return { proyectosMap, cfgSub };
+        }
+
+        async function abrirEditarReporte(index) {
+            if (!modoAdmin) return;
+            const item = datosTablaGlobal[index];
+            if (!item) return;
+
+            const reporteId = item.id || item.reporteId;
+            if (!reporteId) {
+                Swal.fire('Error', 'No se encontró el identificador del reporte.', 'error');
+                return;
+            }
+
+            const { proyectosMap, cfgSub } = obtenerCatalogosEdicionReporte();
+            const proyectosLista = Object.keys(proyectosMap).sort((a, b) => a.localeCompare(b, 'es'));
+            const proyActual = String(item.proyecto || '').trim();
+            if (proyActual && !proyectosLista.includes(proyActual)) {
+                proyectosLista.unshift(proyActual);
+                proyectosMap[proyActual] = item.ubicacion ? [String(item.ubicacion).trim()] : [];
+            }
+            const ubActual = String(item.ubicacion || '').trim();
+            const subActual = String(item.subUbicacion || '').trim();
+
+            const htmlModal = `
+                <div class="text-start">
+                    <div class="alert alert-light border small py-2 px-3 mb-3">
+                        <strong>Fecha:</strong> ${escapeHtml(item.fecha || '-')}${item.hora ? ' · ' + escapeHtml(formatearHoraCortaTabla(item.hora)) : ''}<br>
+                        <strong>Supervisor:</strong> ${escapeHtml(item.supervisor || '-')}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small mb-1" for="editRepProyecto">Proyecto *</label>
+                        <select id="editRepProyecto" class="form-select">
+                            <option value="">Seleccione un proyecto...</option>
+                            ${proyectosLista.map(p => `<option value="${escapeHtml(p)}" ${p === proyActual ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold small mb-1" for="editRepUbicacion">Ubicación</label>
+                        <select id="editRepUbicacion" class="form-select"></select>
+                        <input type="text" id="editRepUbicacionManual" class="form-control mt-2" placeholder="Escribe la ubicación manualmente..." style="display:none;">
+                    </div>
+                    <div class="mb-1">
+                        <label class="form-label fw-semibold small mb-1" for="editRepSubUbicacion">Sub-Ubicación</label>
+                        <select id="editRepSubUbicacion" class="form-select"></select>
+                        <input type="text" id="editRepSubUbicacionManual" class="form-control mt-2" placeholder="Escribe la sub-ubicación manualmente..." style="display:none;">
+                    </div>
+                    <div class="form-text mt-2">
+                        <i class="fas fa-info-circle me-1"></i>Los cambios también actualizarán los hallazgos vinculados y el registro del servidor.
+                    </div>
+                </div>
+            `;
+
+            const resModal = await swalConInput({
+                title: 'Editar Supervisión',
+                html: htmlModal,
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-save me-1"></i>Guardar Cambios',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#e67e22',
+                didOpen: () => {
+                    const selProy = document.getElementById('editRepProyecto');
+                    const selUb = document.getElementById('editRepUbicacion');
+                    const inpUb = document.getElementById('editRepUbicacionManual');
+                    const selSub = document.getElementById('editRepSubUbicacion');
+                    const inpSub = document.getElementById('editRepSubUbicacionManual');
+
+                    const poblarSubUbicaciones = (proy, ub, preselectSub) => {
+                        const mapaProy = cfgSub[proy] || {};
+                        let listaSub = Array.isArray(mapaProy[ub]) ? [...mapaProy[ub]] : [];
+                        if (preselectSub && !listaSub.includes(preselectSub)) {
+                            // mantener visible si existía previamente
+                        }
+                        selSub.innerHTML = '';
+                        const optVacia = document.createElement('option');
+                        optVacia.value = '';
+                        optVacia.textContent = listaSub.length ? 'Sin sub-ubicación' : 'Sin sub-ubicaciones en catálogo';
+                        selSub.appendChild(optVacia);
+
+                        listaSub.forEach(s => {
+                            const o = document.createElement('option');
+                            o.value = s;
+                            o.textContent = s;
+                            selSub.appendChild(o);
+                        });
+                        const optManual = document.createElement('option');
+                        optManual.value = '__MANUAL__';
+                        optManual.textContent = 'Otra (escribir manualmente)...';
+                        selSub.appendChild(optManual);
+
+                        if (preselectSub) {
+                            if (listaSub.includes(preselectSub)) {
+                                selSub.value = preselectSub;
+                                inpSub.style.display = 'none';
+                                inpSub.value = '';
+                            } else {
+                                selSub.value = '__MANUAL__';
+                                inpSub.style.display = 'block';
+                                inpSub.value = preselectSub;
+                            }
+                        } else {
+                            selSub.value = '';
+                            inpSub.style.display = 'none';
+                            inpSub.value = '';
+                        }
+                    };
+
+                    const poblarUbicaciones = (proy, preselectUb, preselectSub) => {
+                        const listaUb = Array.isArray(proyectosMap[proy]) ? [...proyectosMap[proy]] : [];
+                        selUb.innerHTML = '';
+                        const optVacia = document.createElement('option');
+                        optVacia.value = '';
+                        optVacia.textContent = listaUb.length ? 'Seleccione una ubicación...' : 'Sin ubicaciones en catálogo';
+                        selUb.appendChild(optVacia);
+
+                        listaUb.forEach(u => {
+                            const o = document.createElement('option');
+                            o.value = u;
+                            o.textContent = u;
+                            selUb.appendChild(o);
+                        });
+                        const optManual = document.createElement('option');
+                        optManual.value = '__MANUAL__';
+                        optManual.textContent = 'Otra (escribir manualmente)...';
+                        selUb.appendChild(optManual);
+
+                        if (preselectUb) {
+                            if (listaUb.includes(preselectUb)) {
+                                selUb.value = preselectUb;
+                                inpUb.style.display = 'none';
+                                inpUb.value = '';
+                            } else {
+                                selUb.value = '__MANUAL__';
+                                inpUb.style.display = 'block';
+                                inpUb.value = preselectUb;
+                            }
+                        } else {
+                            selUb.value = '';
+                            inpUb.style.display = 'none';
+                            inpUb.value = '';
+                        }
+                        const ubEfectiva = selUb.value === '__MANUAL__' ? inpUb.value.trim() : selUb.value;
+                        poblarSubUbicaciones(proy, ubEfectiva, preselectSub);
+                    };
+
+                    selProy.addEventListener('change', () => {
+                        poblarUbicaciones(selProy.value, '', '');
+                    });
+                    selUb.addEventListener('change', () => {
+                        const esManual = selUb.value === '__MANUAL__';
+                        inpUb.style.display = esManual ? 'block' : 'none';
+                        if (!esManual) inpUb.value = '';
+                        poblarSubUbicaciones(selProy.value, esManual ? inpUb.value.trim() : selUb.value, '');
+                    });
+                    selSub.addEventListener('change', () => {
+                        const esManual = selSub.value === '__MANUAL__';
+                        inpSub.style.display = esManual ? 'block' : 'none';
+                        if (!esManual) inpSub.value = '';
+                    });
+
+                    poblarUbicaciones(selProy.value, ubActual, subActual);
+                },
+                preConfirm: () => {
+                    const proy = (document.getElementById('editRepProyecto')?.value || '').trim();
+                    const selUbVal = document.getElementById('editRepUbicacion')?.value || '';
+                    const ub = (selUbVal === '__MANUAL__'
+                        ? (document.getElementById('editRepUbicacionManual')?.value || '')
+                        : selUbVal).trim();
+                    const selSubVal = document.getElementById('editRepSubUbicacion')?.value || '';
+                    const sub = (selSubVal === '__MANUAL__'
+                        ? (document.getElementById('editRepSubUbicacionManual')?.value || '')
+                        : selSubVal).trim();
+                    if (!proy) {
+                        Swal.showValidationMessage('Debes seleccionar un proyecto.');
+                        return false;
+                    }
+                    return { proyecto: proy, ubicacion: ub, subUbicacion: sub };
+                }
+            });
+
+            if (!resModal.isConfirmed || !resModal.value) return;
+
+            mostrarCarga('Guardando cambios...', 'Actualizando supervisión, hallazgos vinculados y servidor');
+            try {
+                const { proyecto, ubicacion, subUbicacion } = resModal.value;
+                const resp = await window.SUPERVISION_FB.actualizarDestinoReporteAdmin(reporteId, {
+                    proyecto,
+                    ubicacion,
+                    subUbicacion
+                });
+
+                // Actualizar estado local en memoria para reflejar el cambio al instante
+                rawReportesAnioFB.forEach(r => {
+                    if (String(r.id || r.reporteId || '') === String(reporteId)) {
+                        r.proyecto = proyecto;
+                        r.ubicacion = ubicacion;
+                        r.subUbicacion = subUbicacion;
+                        r.updatedAtMs = Date.now();
+                    }
+                });
+                const clavesRep = new Set([String(reporteId), String(item.reporteId || '')].filter(Boolean));
+                rawHallazgosTodosFB.forEach(h => {
+                    if (h && clavesRep.has(String(h.reporteId || ''))) {
+                        h.proyecto = proyecto;
+                        h.ubicacion = ubicacion;
+                        h.subUbicacion = subUbicacion;
+                        h.updatedAtMs = Date.now();
+                    }
+                });
+
+                reconstruirDatasetDashboardDesdeSnapshots();
+                ocultarCarga();
+
+                const detalleH = resp.hallazgosActualizados > 0
+                    ? ` También se actualizaron ${resp.hallazgosActualizados} hallazgo(s) vinculado(s).`
+                    : '';
+                const detalleSync = resp.sheetsSync && resp.sheetsSync.synced
+                    ? ' Sincronizado con el servidor de respaldo.'
+                    : '';
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Supervisión actualizada',
+                    text: `${proyecto}${ubicacion ? ' · ' + ubicacion : ''}${subUbicacion ? ' · ' + subUbicacion : ''}.${detalleH}${detalleSync}`,
+                    timer: 2600,
+                    showConfirmButton: false
+                });
+            } catch (err) {
+                ocultarCarga();
+                console.error(err);
+                Swal.fire('Error', 'No se pudo actualizar la supervisión: ' + (err.message || err), 'error');
+            }
         }
 
         // =========================================================
@@ -5071,7 +5383,7 @@
                         <div class="mapa-report-title">${escapeHtml(rep.proyecto || 'Sin proyecto')}${rep.ubicacion ? ' · ' + escapeHtml(rep.ubicacion) : ''}</div>
                         <div class="mapa-report-sub d-flex align-items-center justify-content-between gap-2 flex-wrap mt-1">
                             <span>${supAvatarHtml}</span>
-                            <span class="num-tabular">${escapeHtml(rep.fecha || '')}${rep.hora ? ' ' + escapeHtml(String(rep.hora).slice(0, 5)) : ''}</span>
+                            <span class="num-tabular">${escapeHtml(rep.fecha || '')}${rep.hora ? ' · ' + escapeHtml(formatearHoraCortaTabla(rep.hora)) : ''}</span>
                         </div>
                         <div class="mapa-report-meta">${gpsChip}${geoChip}${durChip}${scoreChip}</div>
                     </div>

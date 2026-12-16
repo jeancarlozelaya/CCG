@@ -2986,8 +2986,65 @@ window.SUPERVISION_FB = (function () {
         };
     }
 
+    function normalizarFechaIsoSortable(fechaIso, fechaFallback = '') {
+        const s1 = String(fechaIso || '').trim();
+        if (/^\d{4}-\d{2}-\d{2}/.test(s1)) return s1.slice(0, 10);
+        const s2 = String(fechaFallback || s1 || '').trim();
+        const dm = s2.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+        if (dm) return `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+        const ym = s2.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+        if (ym) return `${ym[1]}-${ym[2].padStart(2, '0')}-${ym[3].padStart(2, '0')}`;
+        return '';
+    }
+
+    function parseHoraASegundos(horaStr) {
+        if (!horaStr) return -1;
+        const raw = String(horaStr).trim().toLowerCase();
+        if (!raw) return -1;
+        const m = raw.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(a\.?\s*m\.?|p\.?\s*m\.?)?/i);
+        if (!m) return -1;
+        let hh = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10);
+        const ss = m[3] ? parseInt(m[3], 10) : 0;
+        if (!Number.isFinite(hh) || !Number.isFinite(mm) || !Number.isFinite(ss)) return -1;
+        const ampm = m[4] ? m[4].replace(/[\s.]/g, '') : '';
+        if (ampm === 'pm' && hh < 12) hh += 12;
+        if (ampm === 'am' && hh === 12) hh = 0;
+        if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return -1;
+        return hh * 3600 + mm * 60 + ss;
+    }
+
+    function compararFechaHoraDesc(aFechaIso, aHora, bFechaIso, bHora, aFallbackMs = 0, bFallbackMs = 0, aId = '', bId = '') {
+        const fA = normalizarFechaIsoSortable(aFechaIso);
+        const fB = normalizarFechaIsoSortable(bFechaIso);
+        if (fA !== fB) return fB.localeCompare(fA);
+        const sA = parseHoraASegundos(aHora);
+        const sB = parseHoraASegundos(bHora);
+        if (sA >= 0 && sB >= 0 && sA !== sB) return sB - sA;
+        const mA = Number(aFallbackMs) || 0;
+        const mB = Number(bFallbackMs) || 0;
+        if (mA !== mB) return mB - mA;
+        if (sA !== sB) return sB - sA;
+        return String(bId || '').localeCompare(String(aId || ''));
+    }
+
+    function ordenarReportesDesc(lista) {
+        lista.sort((a, b) => compararFechaHoraDesc(
+            a.fechaIso || a.fecha, a.hora,
+            b.fechaIso || b.fecha, b.hora,
+            a.updatedAtMs, b.updatedAtMs,
+            a.id || a.reporteId, b.id || b.reporteId
+        ));
+        return lista;
+    }
+
     function ordenarHallazgosDesc(lista) {
-        lista.sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')) || String(b.idHallazgo).localeCompare(String(a.idHallazgo)));
+        lista.sort((a, b) => compararFechaHoraDesc(
+            a.fechaCreacionIso || a.fechaCreacion, a.hora,
+            b.fechaCreacionIso || b.fechaCreacion, b.hora,
+            a.updatedAtMs, b.updatedAtMs,
+            a.idHallazgo || a.id, b.idHallazgo || b.id
+        ));
         return lista;
     }
 
@@ -3938,7 +3995,11 @@ window.SUPERVISION_FB = (function () {
                     eliminadoPor: h.eliminadoPor || ''
                 };
             });
-            items.sort((a, b) => String(b.fechaEliminacion || b.fechaCreacion || '').localeCompare(String(a.fechaEliminacion || a.fechaCreacion || '')));
+            items.sort((a, b) => compararFechaHoraDesc(
+                a.fechaEliminacion || a.fechaCreacion, a.horaEliminacion,
+                b.fechaEliminacion || b.fechaCreacion, b.horaEliminacion,
+                0, 0, a.idHallazgo || a.id, b.idHallazgo || b.id
+            ));
             return items;
         } catch (err) {
             handleFirestoreError(err, OperationType.LIST, path);
@@ -4038,6 +4099,180 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    function extraerMetaReporteSheets_(docData, docId) {
+        const d = docData || {};
+        const fechaIso = normalizarFechaIsoSortable(d.fechaIso, d.fecha);
+        let anio = Number(d.anio) || 0;
+        let mes = Number(d.mes) || 0;
+        if ((!anio || !mes) && fechaIso) {
+            const ps = fechaIso.split('-');
+            if (!anio) anio = parseInt(ps[0], 10) || 0;
+            if (!mes) mes = parseInt(ps[1], 10) || 0;
+        }
+        return {
+            id: String(docId || d.id || ''),
+            reporteId: String(d.reporteId || docId || d.id || ''),
+            proyecto: String(d.proyecto || ''),
+            ubicacion: String(d.ubicacion || ''),
+            subUbicacion: String(d.subUbicacion || ''),
+            fecha: String(d.fecha || ''),
+            fechaIso: fechaIso,
+            hora: String(d.hora || ''),
+            mes: mes,
+            anio: anio,
+            supervisor: String(d.supervisor || ''),
+            url: String(d.url || '')
+        };
+    }
+
+    async function sincronizarCambioReporteEnSheets_(action, payload = {}) {
+        try {
+            const endpoint = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
+            if (!endpoint) return { ok: false, synced: false, error: 'Endpoint de servidor no configurado' };
+            const user = auth && auth.currentUser ? auth.currentUser : await waitForAuthReady();
+            if (!user) return { ok: false, synced: false, error: 'Sin sesión activa' };
+            const firebaseIdToken = await user.getIdToken();
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 25000) : null;
+            try {
+                const resp = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify({ action, firebaseIdToken, ...payload }),
+                    redirect: 'follow',
+                    signal: ctrl ? ctrl.signal : undefined
+                });
+                if (timer) clearTimeout(timer);
+                const text = await resp.text();
+                let data = null;
+                try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
+                const ok = Boolean(resp.ok && data && (data.status === 'success' || data.ok === true));
+                return { ok, synced: ok, data, error: ok ? '' : (data?.message || data?.error || ('HTTP ' + resp.status)) };
+            } catch (err) {
+                if (timer) clearTimeout(timer);
+                return { ok: false, synced: false, error: err && err.message ? err.message : String(err) };
+            }
+        } catch (err) {
+            return { ok: false, synced: false, error: err && err.message ? err.message : String(err) };
+        }
+    }
+
+    async function obtenerDocReporteParaSheets_(reporteId) {
+        const cached = await obtenerDocEnCacheLocal('sup_reportes', reporteId).catch(() => null);
+        if (cached && (cached.proyecto || cached.fecha || cached.url)) {
+            return cached;
+        }
+        const snap = await sdk.getDoc(sdk.doc(db, 'sup_reportes', reporteId)).catch(() => null);
+        return (snap && snap.exists()) ? snap.data() : (cached || null);
+    }
+
+    async function actualizarDestinoReporteAdmin(reporteId, { proyecto, ubicacion = '', subUbicacion = '' } = {}) {
+        await ensureInit();
+        const rid = String(reporteId || '').trim();
+        if (!rid) throw new Error('ID de reporte inválido.');
+        const proyNuevo = truncar(String(proyecto || '').trim(), 120);
+        const ubNueva = truncar(String(ubicacion || '').trim(), 150);
+        const subNueva = truncar(String(subUbicacion || '').trim(), 150);
+        if (!proyNuevo) throw new Error('Debes indicar el proyecto del reporte.');
+
+        const path = `sup_reportes/${rid}`;
+        try {
+            const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_reportes', rid));
+            if (!snapPrev.exists()) throw new Error('No se encontró el reporte en la base de datos.');
+            const prevData = snapPrev.data() || {};
+            const metaPrev = extraerMetaReporteSheets_(prevData, rid);
+
+            await sdk.updateDoc(sdk.doc(db, 'sup_reportes', rid), {
+                proyecto: proyNuevo,
+                ubicacion: ubNueva,
+                subUbicacion: subNueva,
+                updatedAt: sdk.serverTimestamp()
+            });
+
+            await parchearCamposCache('sup_reportes', rid, {
+                proyecto: proyNuevo,
+                ubicacion: ubNueva,
+                subUbicacion: subNueva,
+                updatedAtMs: Date.now()
+            });
+
+            // Propagar cambio a los hallazgos vinculados a este reporte
+            const clavesRep = Array.from(new Set([rid, String(prevData.reporteId || '').trim()].filter(Boolean)));
+            const hallazgosEncontrados = new Map();
+            for (const clave of clavesRep) {
+                const qH = sdk.query(sdk.collection(db, 'sup_hallazgos'), sdk.where('reporteId', '==', clave), sdk.limit(200));
+                const hSnap = await sdk.getDocs(qH).catch(() => null);
+                if (hSnap) {
+                    hSnap.docs.forEach(hd => hallazgosEncontrados.set(hd.id, hd.data() || {}));
+                }
+            }
+
+            let hallazgosActualizados = 0;
+            const notifEntradas = [];
+            if (metaPrev.supervisor) {
+                notifEntradas.push({ supervisor: metaPrev.supervisor, col: 'sup_reportes', docId: rid, eliminado: false });
+            }
+
+            for (const [hid, hData] of hallazgosEncontrados.entries()) {
+                try {
+                    const patchH = {
+                        proyecto: proyNuevo,
+                        ubicacion: ubNueva,
+                        subUbicacion: subNueva,
+                        updatedAt: sdk.serverTimestamp()
+                    };
+                    await sdk.updateDoc(sdk.doc(db, 'sup_hallazgos', hid), patchH);
+                    await parchearCamposCache('sup_hallazgos', hid, {
+                        proyecto: proyNuevo,
+                        ubicacion: ubNueva,
+                        subUbicacion: subNueva,
+                        updatedAtMs: Date.now()
+                    });
+                    hallazgosActualizados++;
+                    if (hData.supervisor) {
+                        notifEntradas.push({ supervisor: hData.supervisor, col: 'sup_hallazgos', docId: hid, eliminado: false });
+                    }
+                } catch (hErr) {
+                    console.warn('No se pudo actualizar hallazgo vinculado', hid, hErr);
+                }
+            }
+
+            if (notifEntradas.length) {
+                await notificarCambiosSupervisor(notifEntradas);
+            }
+
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('editarReporteSheets', {
+                reporteId: metaPrev.reporteId,
+                docId: rid,
+                proyectoAnterior: metaPrev.proyecto,
+                proyectoNuevo: proyNuevo,
+                ubicacionAnterior: metaPrev.ubicacion,
+                ubicacionNueva: ubNueva,
+                subUbicacionAnterior: metaPrev.subUbicacion,
+                subUbicacionNueva: subNueva,
+                fecha: metaPrev.fecha,
+                fechaIso: metaPrev.fechaIso,
+                hora: metaPrev.hora,
+                mes: metaPrev.mes,
+                anio: metaPrev.anio,
+                supervisor: metaPrev.supervisor,
+                url: metaPrev.url
+            });
+
+            return {
+                id: rid,
+                reporteId: metaPrev.reporteId,
+                proyecto: proyNuevo,
+                ubicacion: ubNueva,
+                subUbicacion: subNueva,
+                hallazgosActualizados,
+                sheetsSync
+            };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
     async function moverReporteAPapelera(reporteId, eliminadoPor = 'ADMINISTRADOR') {
         await ensureInit();
         const path = `sup_reportes/${reporteId}`;
@@ -4045,14 +4280,10 @@ window.SUPERVISION_FB = (function () {
         const fechaElim = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
         const horaElim = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
         try {
-            let targetSup = '';
-            const prevCached = await obtenerDocEnCacheLocal('sup_reportes', reporteId);
-            if (prevCached && prevCached.supervisor) {
-                targetSup = prevCached.supervisor;
-            } else {
-                const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_reportes', reporteId)).catch(() => null);
-                if (snapPrev && snapPrev.exists()) targetSup = String(snapPrev.data()?.supervisor || '');
-            }
+            const prevData = await obtenerDocReporteParaSheets_(reporteId);
+            const metaPrev = extraerMetaReporteSheets_(prevData, reporteId);
+            const targetSup = metaPrev.supervisor || '';
+
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 eliminado: true,
                 fechaEliminacion: fechaElim,
@@ -4064,7 +4295,13 @@ window.SUPERVISION_FB = (function () {
             if (targetSup) {
                 await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: true }]);
             }
-            return { id: reporteId };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('moverReportePapeleraSheets', {
+                ...metaPrev,
+                eliminadoPor: truncar(eliminadoPor, 100),
+                fechaEliminacion: fechaElim,
+                horaEliminacion: horaElim
+            });
+            return { id: reporteId, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -4083,6 +4320,7 @@ window.SUPERVISION_FB = (function () {
                     reporteId: r.reporteId || d.id,
                     proyecto: r.proyecto || '',
                     fechaReporte: r.fecha || '',
+                    horaReporte: r.hora || '',
                     supervisor: r.supervisor || '',
                     ubicacion: r.ubicacion || '',
                     subUbicacion: r.subUbicacion || '',
@@ -4092,7 +4330,11 @@ window.SUPERVISION_FB = (function () {
                     eliminadoPor: r.eliminadoPor || ''
                 };
             });
-            items.sort((a, b) => String(b.fechaEliminacion || '').localeCompare(String(a.fechaEliminacion || '')));
+            items.sort((a, b) => compararFechaHoraDesc(
+                a.fechaEliminacion || a.fechaReporte, a.horaEliminacion || a.horaReporte,
+                b.fechaEliminacion || b.fechaReporte, b.horaEliminacion || b.horaReporte,
+                0, 0, a.id, b.id
+            ));
             return items;
         } catch (err) {
             handleFirestoreError(err, OperationType.LIST, path);
@@ -4104,7 +4346,9 @@ window.SUPERVISION_FB = (function () {
         const path = `sup_reportes/${reporteId}`;
         try {
             const snapPrev = await sdk.getDoc(sdk.doc(db, 'sup_reportes', reporteId)).catch(() => null);
-            const targetSup = snapPrev && snapPrev.exists() ? String(snapPrev.data()?.supervisor || '') : '';
+            const prevData = snapPrev && snapPrev.exists() ? (snapPrev.data() || {}) : null;
+            const metaPrev = extraerMetaReporteSheets_(prevData, reporteId);
+            const targetSup = metaPrev.supervisor || '';
             await sdk.updateDoc(sdk.doc(db, 'sup_reportes', reporteId), {
                 eliminado: false,
                 fechaEliminacion: '',
@@ -4116,7 +4360,8 @@ window.SUPERVISION_FB = (function () {
             if (targetSup) {
                 await notificarCambiosSupervisor([{ supervisor: targetSup, col: 'sup_reportes', docId: reporteId, eliminado: false }]);
             }
-            return { id: reporteId };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('restaurarReportePapeleraSheets', metaPrev);
+            return { id: reporteId, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -4126,9 +4371,12 @@ window.SUPERVISION_FB = (function () {
         await ensureInit();
         const path = `sup_reportes/${reporteId}`;
         try {
+            const prevData = await obtenerDocReporteParaSheets_(reporteId);
+            const metaPrev = extraerMetaReporteSheets_(prevData, reporteId);
             await sdk.deleteDoc(sdk.doc(db, 'sup_reportes', reporteId));
             await parchearEliminarCache('sup_reportes', [reporteId]);
-            return { id: reporteId };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('eliminarReporteDefinitivoSheets', metaPrev);
+            return { id: reporteId, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, path);
         }
@@ -4145,10 +4393,13 @@ window.SUPERVISION_FB = (function () {
         const actor = truncar(eliminadoPor, 100);
         try {
             const cambiosNotif = [];
+            const metasSheets = [];
             for (const rid of ids) {
-                const prev = await obtenerDocEnCacheLocal('sup_reportes', rid);
-                if (prev && prev.supervisor) {
-                    cambiosNotif.push({ supervisor: prev.supervisor, col: 'sup_reportes', docId: rid, eliminado: true });
+                const prev = await obtenerDocReporteParaSheets_(rid);
+                const meta = extraerMetaReporteSheets_(prev, rid);
+                metasSheets.push(meta);
+                if (meta.supervisor) {
+                    cambiosNotif.push({ supervisor: meta.supervisor, col: 'sup_reportes', docId: rid, eliminado: true });
                 }
             }
             const CHUNK = 400;
@@ -4167,7 +4418,13 @@ window.SUPERVISION_FB = (function () {
             }
             await parchearEliminarCache('sup_reportes', ids);
             if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
-            return { count: ids.length };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('moverReportePapeleraSheets', {
+                items: metasSheets,
+                eliminadoPor: actor,
+                fechaEliminacion: fechaElim,
+                horaEliminacion: horaElim
+            });
+            return { count: ids.length, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -4180,11 +4437,17 @@ window.SUPERVISION_FB = (function () {
         const path = 'sup_reportes';
         try {
             const cambiosNotif = [];
-            if (ids.length <= 50) {
-                const snaps = await Promise.all(ids.map(rid => sdk.getDoc(sdk.doc(db, 'sup_reportes', rid)).catch(() => null)));
+            const metasSheets = [];
+            for (let i = 0; i < ids.length; i += 30) {
+                const slice = ids.slice(i, i + 30);
+                const snaps = await Promise.all(slice.map(rid => sdk.getDoc(sdk.doc(db, 'sup_reportes', rid)).catch(() => null)));
                 snaps.forEach((s, idx) => {
-                    if (s && s.exists() && s.data()?.supervisor) {
-                        cambiosNotif.push({ supervisor: s.data().supervisor, col: 'sup_reportes', docId: ids[idx], eliminado: false });
+                    const rid = slice[idx];
+                    const data = s && s.exists() ? (s.data() || {}) : null;
+                    const meta = extraerMetaReporteSheets_(data, rid);
+                    metasSheets.push(meta);
+                    if (meta.supervisor) {
+                        cambiosNotif.push({ supervisor: meta.supervisor, col: 'sup_reportes', docId: rid, eliminado: false });
                     }
                 });
             }
@@ -4204,7 +4467,10 @@ window.SUPERVISION_FB = (function () {
             }
             await marcarDeltaPendiente('sup_reportes');
             if (cambiosNotif.length) await notificarCambiosSupervisor(cambiosNotif);
-            return { count: ids.length };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('restaurarReportePapeleraSheets', {
+                items: metasSheets
+            });
+            return { count: ids.length, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.UPDATE, path);
         }
@@ -4216,6 +4482,14 @@ window.SUPERVISION_FB = (function () {
         if (!ids.length) return { count: 0 };
         const path = 'sup_reportes';
         try {
+            const metasSheets = [];
+            for (let i = 0; i < ids.length; i += 30) {
+                const slice = ids.slice(i, i + 30);
+                const docs = await Promise.all(slice.map(rid => obtenerDocReporteParaSheets_(rid).catch(() => null)));
+                docs.forEach((data, idx) => {
+                    metasSheets.push(extraerMetaReporteSheets_(data, slice[idx]));
+                });
+            }
             const CHUNK = 400;
             for (let i = 0; i < ids.length; i += CHUNK) {
                 const batch = sdk.writeBatch(db);
@@ -4225,7 +4499,10 @@ window.SUPERVISION_FB = (function () {
                 await batch.commit();
             }
             await parchearEliminarCache('sup_reportes', ids);
-            return { count: ids.length };
+            const sheetsSync = await sincronizarCambioReporteEnSheets_('eliminarReporteDefinitivoSheets', {
+                items: metasSheets
+            });
+            return { count: ids.length, sheetsSync };
         } catch (err) {
             handleFirestoreError(err, OperationType.DELETE, path);
         }
@@ -6061,10 +6338,11 @@ window.SUPERVISION_FB = (function () {
             sdk.getDocs(sdk.query(sdk.collection(db, 'sup_hallazgos'), ...halFilters, sdk.limit(600)))
         ]);
 
-        const reportes = repSnap.docs
-            .map(mapDocReporte)
-            .filter(r => !r.eliminado)
-            .sort((a, b) => String(b.fechaIso || '').localeCompare(String(a.fechaIso || '')) || String(b.hora || '').localeCompare(String(a.hora || '')));
+        const reportes = ordenarReportesDesc(
+            repSnap.docs
+                .map(mapDocReporte)
+                .filter(r => !r.eliminado)
+        );
 
         const hallazgos = halSnap.docs
             .map((d) => {
@@ -6096,8 +6374,8 @@ window.SUPERVISION_FB = (function () {
                     eliminado: Boolean(x.eliminado)
                 };
             })
-            .filter(h => !h.eliminado)
-            .sort((a, b) => String(b.fechaCreacionIso || '').localeCompare(String(a.fechaCreacionIso || '')));
+            .filter(h => !h.eliminado);
+        ordenarHallazgosDesc(hallazgos);
 
         const savedAt = Date.now();
         await guardarBucket({ key: cacheKey, reportes, hallazgos, savedAt });
@@ -6167,6 +6445,9 @@ window.SUPERVISION_FB = (function () {
         restaurarHallazgosDePapeleraLote,
         eliminarHallazgoDefinitivo,
         eliminarHallazgosDefinitivoLote,
+        actualizarDestinoReporteAdmin,
+        parseHoraASegundos,
+        compararFechaHoraDesc,
         moverReporteAPapelera,
         moverReportesAPapeleraLote,
         obtenerPapeleraGeneral,

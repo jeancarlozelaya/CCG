@@ -736,7 +736,7 @@ async function cargarAgendaMes({ forzarRefresco = false, silencioso = false, rec
 
     const myAgendaSeq = ++solicitudAgendaSeq;
     if (uidSuscrito !== sesionActual.uid) {
-        cerradosCargadosProg = (sesionActual.role !== 'admin');
+        cerradosCargadosProg = true;
     }
 
     const cachedSnap = (!forzarRefresco && !recargarCache && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
@@ -757,10 +757,11 @@ async function cargarAgendaMes({ forzarRefresco = false, silencioso = false, rec
     }
 
     try {
+        cerradosCargadosProg = true;
         const [listaProg, listaRep, listaHal] = await Promise.all([
             window.SUPERVISION_FB.consultarProgramacionesMes(anioSolicitado, mesSolicitado, sesionActual, { forzarRed: forzarRefresco }),
             window.SUPERVISION_FB.consultarReportesMes(anioSolicitado, mesSolicitado, sesionActual, { forzarRed: forzarRefresco }),
-            window.SUPERVISION_FB.consultarHallazgos(sesionActual, { incluirCerrados: cerradosCargadosProg, forzarRed: forzarRefresco })
+            window.SUPERVISION_FB.consultarHallazgos(sesionActual, { incluirCerrados: true, forzarRed: forzarRefresco })
         ]);
 
         if (myAgendaSeq !== solicitudAgendaSeq) return;

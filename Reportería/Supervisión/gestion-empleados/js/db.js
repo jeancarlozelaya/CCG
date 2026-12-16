@@ -377,6 +377,9 @@ const PB_DB = {
                         motivo: a.motivo || a.tipo || '',
                         diasIncapacidad: Number(a.diasIncapacidad) || 1,
                         observaciones: a.observaciones || a.razon || '',
+                        cubiertaPorComodin: Boolean(a.cubiertaPorComodin),
+                        comodinIdentidad: a.cubiertaPorComodin ? (a.comodinIdentidad || '') : '',
+                        comodinNombre: a.cubiertaPorComodin ? (a.comodinNombre || '') : '',
                         ...autorMeta
                     };
                     cache.ausencias.push(reg);

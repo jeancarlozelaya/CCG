@@ -74,7 +74,7 @@
         let mesCargadoFB = null;
         let uidSuscritoFB = null;
         let anioCompletoCargadoDash = null;
-        let cerradosCargadosDash = false;
+        let cerradosCargadosDash = true;
         let cargandoCerradosDash = false;
         let primerSnapshotDashRecibido = false;
         let suscripcionDashSeq = 0;
@@ -110,7 +110,7 @@
             mesCargadoFB = null;
             uidSuscritoFB = null;
             anioCompletoCargadoDash = null;
-            cerradosCargadosDash = false;
+            cerradosCargadosDash = true;
             cargandoCerradosDash = false;
             primerSnapshotDashRecibido = false;
             rawReportesAnioFB = [];
@@ -366,6 +366,12 @@
             }
         });
 
+        const SUPER_ADMIN_EMAIL_SUP = 'jeancarlozelaya@gmail.com';
+        function esJeancarloSuperAdmin() {
+            const email = String((sesionActual && sesionActual.email) || '').trim().toLowerCase();
+            return Boolean(modoAdmin && email === SUPER_ADMIN_EMAIL_SUP);
+        }
+
         function aplicarEstadoPerfilUI() {
             const $btnPapelera = document.getElementById('btnVerPapelera');
             const $btnImportar = document.getElementById('btnImportarSheets');
@@ -375,10 +381,11 @@
             const $thSel = document.getElementById('thHistorialSelect');
             const $thHalSel = document.getElementById('thHallazgosSelect');
             const $tabBtnMapa = document.getElementById('tabBtnMapa');
+            const puedeSyncSheets = esJeancarloSuperAdmin();
 
             if (modoAdmin) {
                 if ($indicadorAdmin) $indicadorAdmin.classList.add('active');
-                if ($btnImportar) $btnImportar.style.display = 'flex';
+                if ($btnImportar) $btnImportar.style.display = puedeSyncSheets ? 'flex' : 'none';
                 if ($btnPapelera) $btnPapelera.style.display = 'flex';
                 if ($wrapSup) $wrapSup.style.display = '';
                 if ($thSel) $thSel.style.display = '';
@@ -656,7 +663,7 @@
             const cambioAnio = anioSuscritoFB !== anioNum;
 
             if (cambioUsuario) {
-                cerradosCargadosDash = (sesionActual.role !== 'admin');
+                cerradosCargadosDash = true;
                 anioCompletoCargadoDash = null;
             } else if (cambioAnio) {
                 anioCompletoCargadoDash = null;
@@ -666,7 +673,7 @@
                 setRefreshSpin(true);
             }
 
-            const snapKey = `dash_m_${sesionActual.uid || 'anon'}_${anioNum}_${mesNum}`;
+            const snapKey = `dash_m2_${sesionActual.uid || 'anon'}_${anioNum}_${mesNum}`;
             const cachedSnap = (!forzarRed && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
                 ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
                 : null;
@@ -694,7 +701,7 @@
                         anioCompletoCargadoDash = anioNum;
                     }
                 }
-                const incluirCerradosAhora = cerradosCargadosDash || tabDashboardActual === 'ejecutivo';
+                const incluirCerradosAhora = true;
                 const reportesPromise = (anioCompletoCargadoDash === anioNum)
                     ? window.SUPERVISION_FB.consultarReportesAnio(anioNum, sesionActual, { forzarRed })
                     : window.SUPERVISION_FB.consultarReportesMes(anioNum, mesNum, sesionActual, { forzarRed });
@@ -716,7 +723,7 @@
                 rawReportesAnioFB = Array.isArray(listaReportes) ? listaReportes : [];
                 rawProgramacionesAnioFB = Array.isArray(listaProgs) ? listaProgs : [];
                 rawHallazgosTodosFB = Array.isArray(listaHals) ? listaHals : [];
-                if (incluirCerradosAhora) cerradosCargadosDash = true;
+                cerradosCargadosDash = true;
 
                 anioSuscritoFB = anioNum;
                 mesCargadoFB = mesNum;
@@ -728,7 +735,8 @@
                         reportes: rawReportesAnioFB,
                         hallazgos: rawHallazgosTodosFB,
                         programaciones: rawProgramacionesAnioFB,
-                        anioCompleto: anioCompletoCargadoDash
+                        anioCompleto: anioCompletoCargadoDash,
+                        incluyeCerrados: true
                     });
                 }
 
@@ -1480,7 +1488,8 @@
                 const isSelected = modoAdmin && rid && seleccionHistorialIds.has(rid);
                 let botones = '<span class="text-muted small">-</span>';
 
-                const btnEdit = modoAdmin
+                const esSuperAdmin = esJeancarloSuperAdmin();
+                const btnEdit = esSuperAdmin
                     ? `<button class="btn btn-action btn-edit" onclick="abrirEditarReporte(${origIndex})" title="Editar Proyecto / Ubicación / Sub-Ubicación"><i class="fas fa-pen"></i></button>`
                     : '';
 
@@ -1495,8 +1504,11 @@
                     botones = `<div class="d-flex justify-content-center flex-nowrap">${btnVer}${btnShare}${btnDownload}${btnEdit}${btnDelete}</div>`;
                 } else {
                     if (modoAdmin) {
+                        const btnSyncFaltante = esSuperAdmin
+                            ? `<button class="btn btn-action btn-share" onclick="abrirImportarDesdeSheets()" title="PDF sin enlazar · Clic para sincronizar faltantes"><i class="fas fa-sync-alt"></i></button>`
+                            : '';
                         botones = `<div class="d-flex justify-content-center align-items-center flex-nowrap">
-                            <button class="btn btn-action btn-share" onclick="abrirImportarDesdeSheets()" title="PDF sin enlazar · Clic para sincronizar faltantes"><i class="fas fa-sync-alt"></i></button>
+                            ${btnSyncFaltante}
                             ${btnEdit}
                             <button class="btn btn-action btn-delete" onclick="confirmarEliminar(${origIndex})" title="Eliminar"><i class="fas fa-trash-alt"></i></button>
                         </div>`;
@@ -1585,7 +1597,7 @@
         }
 
         async function abrirEditarReporte(index) {
-            if (!modoAdmin) return;
+            if (!esJeancarloSuperAdmin()) return;
             const item = datosTablaGlobal[index];
             if (!item) return;
 
@@ -2613,7 +2625,7 @@
         // IMPORTAR HISTÓRICO DESDE GOOGLE SHEETS (SOLO ADMIN)
         // =========================================================
         async function abrirImportarDesdeSheets() {
-            if (!modoAdmin || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.importarHistoricoDesdeSheets !== 'function') {
+            if (!esJeancarloSuperAdmin() || !window.SUPERVISION_FB || typeof window.SUPERVISION_FB.importarHistoricoDesdeSheets !== 'function') {
                 return;
             }
             const mesActual = parseInt(document.getElementById('filtroMes').value, 10) || (new Date().getMonth() + 1);
@@ -2653,48 +2665,23 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="mb-1 mt-3">
-                            <label class="form-label small fw-semibold mb-1" for="impPwd">Contraseña de administrador del Script</label>
-                            <div class="input-group input-group-sm">
-                                <input type="password" id="impPwd" class="form-control" placeholder="Contraseña del script de Google">
-                                <button type="button" class="btn btn-outline-secondary" id="impTogglePwd" tabindex="-1" title="Mostrar/ocultar">
-                                    <i class="fas fa-eye"></i>
-                                </button>
-                            </div>
-                        </div>
                     </div>
                 `,
                 showCancelButton: true,
                 confirmButtonText: 'Sincronizar ahora',
                 cancelButtonText: 'Cancelar',
                 confirmButtonColor: '#2C73D2',
-                didOpen: () => {
-                    const btn = document.getElementById('impTogglePwd');
-                    const inp = document.getElementById('impPwd');
-                    if (btn && inp) {
-                        btn.addEventListener('click', () => {
-                            const show = inp.type === 'password';
-                            inp.type = show ? 'text' : 'password';
-                            btn.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
-                        });
-                    }
-                },
                 preConfirm: () => {
                     const mesRaw = document.getElementById('impMes').value;
                     const mes = mesRaw === 'TODOS' ? 'TODOS' : parseInt(mesRaw, 10);
                     const anio = parseInt(document.getElementById('impAnio').value, 10);
                     const repararFaltantes = !!document.getElementById('impRepararFaltantes')?.checked;
                     const importarNuevos = !!document.getElementById('impImportarNuevos')?.checked;
-                    const adminPassword = String(document.getElementById('impPwd').value || '').trim();
                     if (!repararFaltantes && !importarNuevos) {
                         Swal.showValidationMessage('Selecciona al menos una opción de sincronización.');
                         return false;
                     }
-                    if (!adminPassword) {
-                        Swal.showValidationMessage('Ingresa la contraseña de administrador del Script de Google.');
-                        return false;
-                    }
-                    return { mes, anio, repararFaltantes, importarNuevos, adminPassword };
+                    return { mes, anio, repararFaltantes, importarNuevos };
                 }
             });
             if (!isConfirmed || !formValues) return;
@@ -4585,22 +4572,48 @@
             });
         }
 
-        function alternarExpandirMapa() {
+        function onKeydownMapaFullscreen(ev) {
+            if (ev.key === 'Escape') {
+                const split = document.getElementById('mapaSplitRow');
+                if (split && split.classList.contains('is-fullscreen-map')) {
+                    alternarExpandirMapa(false);
+                }
+            }
+        }
+
+        function alternarExpandirMapa(forzarEstado) {
+            const split = document.getElementById('mapaSplitRow');
             const wrap = document.getElementById('mapaStageWrap');
             const icon = document.getElementById('iconMapaExpandir');
             const btn = document.getElementById('btnMapaExpandir');
             if (!wrap) return;
-            const expanded = wrap.classList.toggle('is-expanded');
+
+            const actualmenteExpandido = split ? split.classList.contains('is-fullscreen-map') : wrap.classList.contains('is-expanded');
+            const expanded = (typeof forzarEstado === 'boolean') ? forzarEstado : !actualmenteExpandido;
+
+            if (split) {
+                split.classList.toggle('is-fullscreen-map', expanded);
+            }
+            wrap.classList.toggle('is-expanded', expanded);
+            document.body.classList.toggle('mapa-fullscreen-open', expanded);
+
+            if (expanded) {
+                document.addEventListener('keydown', onKeydownMapaFullscreen);
+            } else {
+                document.removeEventListener('keydown', onKeydownMapaFullscreen);
+            }
+
             if (icon) {
                 icon.className = expanded ? 'fas fa-compress' : 'fas fa-expand';
             }
             if (btn) {
-                const txt = expanded ? 'Restaurar tamaño del mapa' : 'Ampliar vista del mapa';
+                const txt = expanded ? 'Salir de pantalla completa (Esc)' : 'Ampliar vista del mapa';
                 btn.title = txt;
                 btn.setAttribute('aria-label', txt);
             }
             if (mapaLeaflet) {
-                setTimeout(() => mapaLeaflet.invalidateSize({ animate: false }), 180);
+                setTimeout(() => mapaLeaflet.invalidateSize({ animate: false }), 80);
+                setTimeout(() => mapaLeaflet.invalidateSize({ animate: false }), 260);
             }
         }
 

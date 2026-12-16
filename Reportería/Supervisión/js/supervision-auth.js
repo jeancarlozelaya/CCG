@@ -202,8 +202,10 @@ window.SUPERVISION_AUTH = (function () {
                 isSuperAdmin: hasExplicitSuper
                     ? Boolean(data.isSuperAdmin)
                     : Boolean(prev && prev.uid === data.uid && prev.isSuperAdmin),
+                isCapitalHumano: data.role === 'capital_humano' || Boolean(data.isCapitalHumano),
                 supervisor: data.supervisor,
                 displayName: data.displayName || data.supervisor,
+                puesto: data.puesto || '',
                 email: data.email || '',
                 photoUrl: hasExplicitPhoto
                     ? String(data.photoUrl || '')
@@ -526,6 +528,27 @@ window.SUPERVISION_AUTH = (function () {
 
     async function eliminarClienteAdminAPI(payload) {
         return await window.SUPERVISION_FB.eliminarClienteAdmin(payload);
+    }
+
+    async function listarCapitalHumanoAdminAPI() {
+        if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.listarCapitalHumanoAdmin !== 'function') return [];
+        return await window.SUPERVISION_FB.listarCapitalHumanoAdmin();
+    }
+
+    async function agregarCapitalHumanoAdminAPI(payload) {
+        return await window.SUPERVISION_FB.agregarCapitalHumanoAdmin(payload);
+    }
+
+    async function actualizarCapitalHumanoAdminAPI(payload) {
+        return await window.SUPERVISION_FB.actualizarCapitalHumanoAdmin(payload);
+    }
+
+    async function cambiarEstadoCapitalHumanoAdminAPI(payload) {
+        return await window.SUPERVISION_FB.cambiarEstadoCapitalHumanoAdmin(payload);
+    }
+
+    async function eliminarCapitalHumanoAdminAPI(payload) {
+        return await window.SUPERVISION_FB.eliminarCapitalHumanoAdmin(payload);
     }
 
     function obtenerInicialesSup(nombre) {
@@ -1996,6 +2019,360 @@ window.SUPERVISION_AUTH = (function () {
         return huboCambios;
     }
 
+    async function abrirModalGestionCapitalHumano() {
+        const sesion = getSession();
+        if (!sesion || sesion.role !== 'admin') return false;
+
+        let listaCuentas = [];
+        let huboCambios = false;
+        let confirmarDeleteEmail = '';
+        let confirmarDeleteTimer = null;
+        let editingEmail = '';
+
+        await Swal.fire({
+            title: '',
+            width: '720px',
+            customClass: { popup: 'pb-swal-sheet' },
+            html: `
+                <div class="pb-modal-header">
+                    <div class="pb-modal-head-left">
+                        <span class="pb-modal-head-icon"><i class="fas fa-user-tie"></i></span>
+                        <div>
+                            <h3 class="pb-modal-head-title">Capital Humano</h3>
+                            <p class="pb-modal-head-sub">Cuentas con acceso de consulta a Gestión de Empleados en todos los proyectos</p>
+                        </div>
+                    </div>
+                    <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+
+                <div class="pb-modal-body">
+                    <div class="pb-sup-section-card">
+                        <div class="pb-sup-kicker">Agregar usuario de Capital Humano</div>
+                        <div class="pb-sup-grid-2">
+                            <input id="pbNewChNombre" class="pb-sup-input" type="text" maxlength="80" placeholder="Nombre completo *">
+                            <input id="pbNewChPuesto" class="pb-sup-input" type="text" maxlength="100" placeholder="Cargo o departamento (opcional)">
+                        </div>
+                        <div class="pb-sup-grid-2" style="margin-top:8px;">
+                            <input id="pbNewChEmail" class="pb-sup-input" type="email" maxlength="120" placeholder="Correo electrónico *">
+                            <div class="pb-sup-pwd-box">
+                                <input id="pbNewChPass" class="pb-sup-input" type="password" maxlength="64" placeholder="Contraseña inicial (mín. 6 car.) *">
+                                <button type="button" id="pbToggleNewChPass" class="pb-sup-eye-btn" aria-label="Mostrar contraseña">
+                                    <i class="fas fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
+                        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+                            <button type="button" id="pbBtnAddCh" class="pb-sup-btn-primary">
+                                <i class="fas fa-user-plus"></i>
+                                <span>Agregar usuario</span>
+                            </button>
+                        </div>
+                        <div class="pb-sup-hint">
+                            Los usuarios de Capital Humano ingresan directamente al módulo de Gestión de Empleados para consultar todos los proyectos sin acceso a Supervisión ni acciones de edición.
+                        </div>
+                    </div>
+
+                    <div id="pbGestChMsg" class="pb-sup-alert" role="status"></div>
+
+                    <div class="pb-sup-list-head">
+                        <span class="pb-sup-kicker" style="margin:0;">Usuarios de Capital Humano configurados</span>
+                        <span id="pbGestChCount" class="pb-sup-list-count">Cargando...</span>
+                    </div>
+
+                    <div id="pbGestChLista" class="pb-sup-list">
+                        <div class="pb-sup-state-msg">
+                            <i class="fas fa-spinner fa-spin" style="margin-right:6px;"></i>Cargando cuentas...
+                        </div>
+                    </div>
+                </div>
+            `,
+            showConfirmButton: false,
+            showCancelButton: false,
+            showCloseButton: false,
+            didOpen: () => {
+                const popup = Swal.getPopup();
+                popup?.querySelector('[data-pb-close]')?.addEventListener('click', () => Swal.close());
+
+                const inpNombre = document.getElementById('pbNewChNombre');
+                const inpPuesto = document.getElementById('pbNewChPuesto');
+                const inpEmail = document.getElementById('pbNewChEmail');
+                const inpPass = document.getElementById('pbNewChPass');
+                const btnTogglePass = document.getElementById('pbToggleNewChPass');
+                const btnAdd = document.getElementById('pbBtnAddCh');
+                const msgEl = document.getElementById('pbGestChMsg');
+                const listaEl = document.getElementById('pbGestChLista');
+                const countEl = document.getElementById('pbGestChCount');
+
+                btnTogglePass?.addEventListener('click', () => {
+                    if (!inpPass) return;
+                    const show = inpPass.type === 'password';
+                    inpPass.type = show ? 'text' : 'password';
+                    btnTogglePass.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+                });
+
+                function mostrarMsg(txt, tipo = 'ok') {
+                    if (!msgEl) return;
+                    msgEl.textContent = txt;
+                    msgEl.classList.remove('is-ok', 'is-err');
+                    msgEl.classList.add(tipo === 'err' ? 'is-err' : 'is-ok');
+                    msgEl.style.display = 'block';
+                }
+                function limpiarMsg() {
+                    if (!msgEl) return;
+                    msgEl.style.display = 'none';
+                    msgEl.textContent = '';
+                    msgEl.classList.remove('is-ok', 'is-err');
+                }
+
+                function renderLista() {
+                    if (!listaEl) return;
+                    const activos = listaCuentas.filter(c => c.estado !== 'Deshabilitado').length;
+                    if (countEl) countEl.textContent = `${activos} activo${activos === 1 ? '' : 's'} de ${listaCuentas.length}`;
+
+                    if (!listaCuentas.length) {
+                        listaEl.innerHTML = `<div class="pb-sup-state-msg">Aún no hay cuentas de Capital Humano registradas.</div>`;
+                        return;
+                    }
+
+                    listaEl.innerHTML = listaCuentas.map((c) => {
+                        const activo = c.estado !== 'Deshabilitado';
+                        const iniciales = escapeHtml(obtenerInicialesSup(c.nombre || c.email));
+                        const emailEsc = escapeHtml(c.email);
+                        const nombreEsc = escapeHtml(c.nombre);
+                        const puestoEsc = escapeHtml(c.puesto || '');
+                        const confirmando = confirmarDeleteEmail === c.email;
+                        const estaEditando = editingEmail === c.email;
+
+                        const editorHtml = estaEditando ? `
+                            <div class="pb-sup-editor" data-ch-editor="${emailEsc}">
+                                <div class="pb-sup-grid-2">
+                                    <div class="pb-sup-editor-field">
+                                        <label>Nombre completo</label>
+                                        <input type="text" class="pb-sup-input" data-ch-field="nombre" value="${nombreEsc}" maxlength="80">
+                                    </div>
+                                    <div class="pb-sup-editor-field">
+                                        <label>Cargo o departamento</label>
+                                        <input type="text" class="pb-sup-input" data-ch-field="puesto" value="${puestoEsc}" maxlength="100" placeholder="Opcional">
+                                    </div>
+                                </div>
+                                <div class="pb-sup-grid-2" style="margin-top:8px;">
+                                    <div class="pb-sup-editor-field">
+                                        <label>Correo electrónico</label>
+                                        <input type="email" class="pb-sup-input" data-ch-field="email" value="${emailEsc}" maxlength="120">
+                                    </div>
+                                    <div class="pb-sup-editor-field">
+                                        <label>Contraseña inicial (opcional si cambia correo)</label>
+                                        <input type="password" class="pb-sup-input" data-ch-field="password" maxlength="64" placeholder="Dejar vacío para mantener">
+                                    </div>
+                                </div>
+                                <div class="pb-sup-editor-actions">
+                                    <button type="button" class="pb-sup-btn-ghost" data-ch-action="cancel-edit" data-email="${emailEsc}">Cancelar</button>
+                                    <button type="button" class="pb-sup-btn-save" data-ch-action="save-edit" data-email="${emailEsc}">
+                                        <i class="fas fa-check"></i> Guardar cambios
+                                    </button>
+                                </div>
+                            </div>
+                        ` : '';
+
+                        return `
+                            <div class="pb-sup-row ${activo ? '' : 'is-disabled'}">
+                                <div class="pb-sup-row-main">
+                                    <div class="pb-sup-row-left">
+                                        <div class="pb-sup-avatar">${iniciales}</div>
+                                        <div class="pb-sup-meta">
+                                            <div class="pb-sup-name-line">
+                                                <span class="pb-sup-name">${nombreEsc}</span>
+                                                <span class="pb-sup-status ${activo ? 'is-active' : 'is-off'}">${activo ? 'Activo' : 'Deshabilitado'}</span>
+                                            </div>
+                                            ${puestoEsc ? `<div class="pb-sup-email" style="font-weight:600;">${puestoEsc}</div>` : ''}
+                                            <div class="pb-sup-email">${emailEsc}</div>
+                                        </div>
+                                    </div>
+                                    <div class="pb-sup-actions">
+                                        <button type="button" class="pb-sup-action-btn" data-ch-action="edit" data-email="${emailEsc}" title="Editar">
+                                            <i class="fas fa-pen"></i><span>Editar</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-action-btn" data-ch-action="toggle" data-email="${emailEsc}" data-estado="${activo ? 'Deshabilitado' : 'Activo'}" title="${activo ? 'Deshabilitar' : 'Activar'}">
+                                            <i class="fas ${activo ? 'fa-ban' : 'fa-check-circle'}"></i><span>${activo ? 'Deshabilitar' : 'Activar'}</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-action-btn is-danger ${confirmando ? 'is-confirming' : ''}" data-ch-action="delete" data-email="${emailEsc}" data-nombre="${nombreEsc}" title="Eliminar acceso">
+                                            <i class="fas fa-trash-alt"></i><span>${confirmando ? 'Confirmar' : 'Eliminar'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                ${editorHtml}
+                            </div>
+                        `;
+                    }).join('');
+                }
+
+                async function cargarListaInicial() {
+                    try {
+                        listaCuentas = await listarCapitalHumanoAdminAPI();
+                        renderLista();
+                    } catch (err) {
+                        if (listaEl) listaEl.innerHTML = `<div class="pb-sup-state-msg is-err">${escapeHtml(err?.message || 'No se pudo cargar la lista.')}</div>`;
+                    }
+                }
+
+                btnAdd?.addEventListener('click', async () => {
+                    limpiarMsg();
+                    const nombre = (inpNombre?.value || '').trim();
+                    const puesto = (inpPuesto?.value || '').trim();
+                    const email = (inpEmail?.value || '').trim().toLowerCase();
+                    const passwordInicial = inpPass?.value || '';
+
+                    if (nombre.length < 2) {
+                        mostrarMsg('Ingresa el nombre completo (mínimo 2 caracteres).', 'err');
+                        inpNombre?.focus();
+                        return;
+                    }
+                    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                        mostrarMsg('Ingresa un correo electrónico válido.', 'err');
+                        inpEmail?.focus();
+                        return;
+                    }
+                    if (passwordInicial.length < 6) {
+                        mostrarMsg('Define una contraseña inicial de al menos 6 caracteres.', 'err');
+                        inpPass?.focus();
+                        return;
+                    }
+
+                    btnAdd.disabled = true;
+                    btnAdd.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Creando...</span>';
+                    try {
+                        const res = await agregarCapitalHumanoAdminAPI({ nombre, puesto, email, passwordInicial });
+                        listaCuentas = res.cuentas || [];
+                        huboCambios = true;
+                        if (inpNombre) inpNombre.value = '';
+                        if (inpPuesto) inpPuesto.value = '';
+                        if (inpEmail) inpEmail.value = '';
+                        if (inpPass) inpPass.value = '';
+                        renderLista();
+                        mostrarMsg(`Usuario "${nombre}" agregado a Capital Humano. Ya puede ingresar con su correo y contraseña.`, 'ok');
+                    } catch (err) {
+                        mostrarMsg(err?.message || 'No se pudo agregar el usuario.', 'err');
+                    } finally {
+                        btnAdd.disabled = false;
+                        btnAdd.innerHTML = '<i class="fas fa-user-plus"></i><span>Agregar usuario</span>';
+                    }
+                });
+
+                listaEl?.addEventListener('click', async (ev) => {
+                    const btn = ev.target.closest('button[data-ch-action]');
+                    if (!btn) return;
+                    const action = btn.getAttribute('data-ch-action');
+                    const email = btn.getAttribute('data-email') || '';
+                    const nombre = btn.getAttribute('data-nombre') || '';
+                    limpiarMsg();
+
+                    if (action === 'edit') {
+                        editingEmail = (editingEmail === email) ? '' : email;
+                        renderLista();
+                        return;
+                    }
+                    if (action === 'cancel-edit') {
+                        editingEmail = '';
+                        renderLista();
+                        return;
+                    }
+                    if (action === 'save-edit') {
+                        const editor = listaEl.querySelector(`.pb-sup-editor[data-ch-editor="${CSS.escape(email)}"]`);
+                        if (!editor) return;
+                        const nombreNuevo = (editor.querySelector('[data-ch-field="nombre"]')?.value || '').trim();
+                        const puestoNuevo = (editor.querySelector('[data-ch-field="puesto"]')?.value || '').trim();
+                        const emailNuevo = (editor.querySelector('[data-ch-field="email"]')?.value || '').trim().toLowerCase();
+                        const passNuevo = editor.querySelector('[data-ch-field="password"]')?.value || '';
+                        const actual = listaCuentas.find(c => c.email === email);
+
+                        if (nombreNuevo.length < 2) { mostrarMsg('Ingresa un nombre válido.', 'err'); return; }
+                        if (!emailNuevo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNuevo)) { mostrarMsg('Ingresa un correo electrónico válido.', 'err'); return; }
+                        if (passNuevo && passNuevo.length < 6) { mostrarMsg('La contraseña debe tener al menos 6 caracteres.', 'err'); return; }
+
+                        btn.disabled = true;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+                        try {
+                            const res = await actualizarCapitalHumanoAdminAPI({
+                                emailActual: email,
+                                emailNuevo,
+                                nombre: nombreNuevo,
+                                puesto: puestoNuevo,
+                                passwordInicial: passNuevo,
+                                estado: actual ? actual.estado : 'Activo'
+                            });
+                            listaCuentas = res.cuentas || [];
+                            huboCambios = true;
+                            editingEmail = '';
+                            renderLista();
+                            mostrarMsg(`Datos actualizados para "${nombreNuevo}".`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudieron guardar los cambios.', 'err');
+                            btn.disabled = false;
+                            btn.innerHTML = '<i class="fas fa-check"></i> Guardar cambios';
+                        }
+                        return;
+                    }
+                    if (action === 'toggle') {
+                        const nuevoEstado = btn.getAttribute('data-estado') || 'Activo';
+                        btn.disabled = true;
+                        try {
+                            const res = await cambiarEstadoCapitalHumanoAdminAPI({ email, estado: nuevoEstado });
+                            listaCuentas = res.cuentas || [];
+                            huboCambios = true;
+                            renderLista();
+                            mostrarMsg(
+                                nuevoEstado === 'Deshabilitado'
+                                    ? `Acceso deshabilitado para ${email}.`
+                                    : `Acceso habilitado nuevamente para ${email}.`,
+                                'ok'
+                            );
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo cambiar el estado.', 'err');
+                            btn.disabled = false;
+                        }
+                        return;
+                    }
+                    if (action === 'delete') {
+                        if (confirmarDeleteEmail !== email) {
+                            confirmarDeleteEmail = email;
+                            if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+                            confirmarDeleteTimer = setTimeout(() => {
+                                confirmarDeleteEmail = '';
+                                if (document.body.contains(listaEl)) renderLista();
+                            }, 4500);
+                            renderLista();
+                            mostrarMsg(`Haz clic nuevamente en "Confirmar" para eliminar el acceso de ${nombre || email}.`, 'err');
+                            return;
+                        }
+                        if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+                        btn.disabled = true;
+                        try {
+                            const res = await eliminarCapitalHumanoAdminAPI({ email });
+                            listaCuentas = res.cuentas || [];
+                            huboCambios = true;
+                            confirmarDeleteEmail = '';
+                            if (editingEmail === email) editingEmail = '';
+                            renderLista();
+                            mostrarMsg(`Usuario "${nombre || email}" eliminado de Capital Humano.`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo eliminar el usuario.', 'err');
+                            btn.disabled = false;
+                        }
+                    }
+                });
+
+                cargarListaInicial();
+            },
+            willClose: () => {
+                if (confirmarDeleteTimer) clearTimeout(confirmarDeleteTimer);
+            }
+        });
+
+        return huboCambios;
+    }
+
     // ==================== FOTOS DE PERFIL DE SUPERVISORES (VISTA ADMIN Y PROPIA) ====================
     function normalizarUrlFotoPerfil(url) {
         const u = String(url || '').trim();
@@ -2198,6 +2575,11 @@ window.SUPERVISION_AUTH = (function () {
         actualizarClienteAdminAPI,
         cambiarEstadoClienteAdminAPI,
         eliminarClienteAdminAPI,
+        listarCapitalHumanoAdminAPI,
+        agregarCapitalHumanoAdminAPI,
+        actualizarCapitalHumanoAdminAPI,
+        cambiarEstadoCapitalHumanoAdminAPI,
+        eliminarCapitalHumanoAdminAPI,
         getCachedAgenda,
         setCachedAgenda,
         clearAgendaCache,
@@ -2208,6 +2590,7 @@ window.SUPERVISION_AUTH = (function () {
         abrirModalCambiarPassword,
         abrirModalGestionSupervisores,
         abrirModalGestionClientes,
+        abrirModalGestionCapitalHumano,
         normalizarUrlFotoPerfil,
         obtenerUrlFotoAltaResolucion,
         abrirVistaPreviaFotoPerfil,

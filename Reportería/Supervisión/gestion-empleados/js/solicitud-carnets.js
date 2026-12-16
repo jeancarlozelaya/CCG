@@ -437,7 +437,8 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     ? `<span class="carnet-badge-vista"><i class="fas fa-check-double me-1"></i>Vista</span>`
                     : `<span class="carnet-badge-nueva"><i class="fas fa-bell me-1"></i>Nueva</span>`;
 
-                const botonMarcar = esVista
+                const puedeEditar = (typeof isAdminMode !== 'function' || isAdminMode());
+                const botonMarcar = (esVista || !puedeEditar)
                     ? ''
                     : `<button type="button" class="btn btn-outline-success btn-sm btn-marcar-vista" data-key="${keyAttr}">
                            <i class="fas fa-check me-1"></i>Marcar como vista
@@ -616,6 +617,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         }
 
         async function marcarTodasComoVistas() {
+            if (typeof isAdminMode === 'function' && !isAdminMode()) return;
             const noVistas = listaSolicitudes.filter(s => !s.vista);
             if (noVistas.length === 0) return;
 
@@ -729,7 +731,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             }
 
             const noVistasExportadas = seleccionadas.filter(s => !s.vista);
-            if (noVistasExportadas.length > 0) {
+            if (noVistasExportadas.length > 0 && (typeof isAdminMode !== 'function' || isAdminMode())) {
                 const conf = await Swal.fire({
                     icon: 'success',
                     title: 'Archivo Generado',

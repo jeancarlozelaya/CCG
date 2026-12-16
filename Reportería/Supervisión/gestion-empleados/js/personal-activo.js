@@ -371,6 +371,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                 <span class="badge bg-${badgeColor} me-1" style="font-size: 0.7rem;">${a.motivo}</span>
                                 <span style="font-weight: 600; color: #2c3e50; font-size: 0.85rem;">${formatearFecha(a.fecha)}${fechaFin}</span>
                                 <span class="badge bg-secondary ms-1" style="font-size: 0.65rem;">${a.diasIncapacidad || 1} día(s)</span>
+                                ${a.cubiertaPorComodin ? `<span class="badge bg-success ms-1" style="font-size: 0.65rem;"><i class="fas fa-user-shield me-1"></i>Cubierta${a.comodinNombre ? ': ' + escaparHtml(a.comodinNombre) : ''}</span>` : ''}
                                 ${a.observaciones ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #7f8c8d;"><i class="fas fa-comment me-1"></i>${a.observaciones}</div>` : ''}
                             </div>
                         </div>`;

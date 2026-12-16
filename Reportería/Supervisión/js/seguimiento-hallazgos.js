@@ -537,7 +537,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
     if (esModoSesion() && window.SUPERVISION_FB && typeof window.SUPERVISION_FB.consultarHallazgos === 'function') {
         const mismoUsuario = uidCargadoHal === sesionSupervision.uid;
         if (!mismoUsuario) {
-            cerradosCargadosHal = (sesionSupervision.role !== 'admin');
+            cerradosCargadosHal = true;
         }
         if (primerSnapshotHalRecibido && mismoUsuario && !mostrarToast) {
             const visibles = getHallazgosScopeProyecto();
@@ -547,7 +547,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         }
 
         const seqFb = ++cargaHallazgosSeq;
-        const snapKey = `hal_u_${sesionSupervision.uid || 'anon'}`;
+        const snapKey = `hal_u2_${sesionSupervision.uid || 'anon'}`;
         const cachedSnap = (!mostrarToast && window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getPageSnapshotCache === 'function')
             ? window.SUPERVISION_AUTH.getPageSnapshotCache(snapKey)
             : null;
@@ -565,7 +565,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
         }
 
         try {
-            const incluirCerrados = cerradosCargadosHal || filtroEstado === 'Cerrado';
+            const incluirCerrados = true;
             const lista = await window.SUPERVISION_FB.consultarHallazgos(sesionSupervision, {
                 incluirCerrados,
                 forzarRed: mostrarToast
@@ -573,7 +573,7 @@ async function cargarHallazgosProyecto(mostrarToast = false) {
             if (seqFb !== cargaHallazgosSeq) return;
 
             datosHallazgos = Array.isArray(lista) ? lista : [];
-            if (incluirCerrados) cerradosCargadosHal = true;
+            cerradosCargadosHal = true;
             uidCargadoHal = sesionSupervision.uid;
             primerSnapshotHalRecibido = true;
             hideLoading();

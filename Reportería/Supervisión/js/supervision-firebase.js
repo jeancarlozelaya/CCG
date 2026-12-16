@@ -780,10 +780,60 @@ window.SUPERVISION_FB = (function () {
         }
     }
 
+    async function obtenerAccesoCapitalHumanoPorEmail(email) {
+        await ensureInit();
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio)) return null;
+        try {
+            const snap = await sdk.getDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailLimpio));
+            return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        } catch (err) {
+            return null;
+        }
+    }
+
+    async function vincularUidEnCapitalHumano(email, uid) {
+        const emailLimpio = normalizarEmail(email);
+        if (!esEmailValido(emailLimpio) || !uid) return;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailLimpio), {
+                linkedUid: uid,
+                updatedAt: sdk.serverTimestamp()
+            });
+        } catch (e) {}
+    }
+
+    function construirSesionCapitalHumano(user, accesoCH) {
+        const nombreFinal = truncar((accesoCH && accesoCH.nombre) || (user && user.displayName) || 'Capital Humano', 100);
+        return {
+            uid: user.uid,
+            role: 'capital_humano',
+            isCapitalHumano: true,
+            isSuperAdmin: false,
+            supervisor: nombreFinal,
+            displayName: nombreFinal,
+            puesto: truncar((accesoCH && accesoCH.puesto) || '', 120),
+            email: normalizarEmail((user && user.email) || (accesoCH && accesoCH.email) || ''),
+            photoUrl: truncar((user && user.photoURL) || '', 500),
+            token: `fb:${user.uid}`
+        };
+    }
+
     async function validarYResolverSupervisorAutorizado(user) {
         const emailLimpio = normalizarEmail(user && user.email);
         const acceso = await obtenerAccesoPorEmail(emailLimpio);
         if (!acceso) {
+            const accesoCH = await obtenerAccesoCapitalHumanoPorEmail(emailLimpio);
+            if (accesoCH) {
+                if (accesoCH.estado === 'Deshabilitado') {
+                    await sdk.signOut(auth);
+                    throw new Error('Tu cuenta de Capital Humano está deshabilitada. Contacta al administrador.');
+                }
+                if (String(accesoCH.linkedUid || '') !== String(user.uid || '')) {
+                    await vincularUidEnCapitalHumano(emailLimpio, user.uid);
+                }
+                return construirSesionCapitalHumano(user, accesoCH);
+            }
             const accesoCliente = await obtenerAccesoClientePorEmail(emailLimpio);
             await sdk.signOut(auth);
             if (accesoCliente) {
@@ -1122,17 +1172,29 @@ window.SUPERVISION_FB = (function () {
             return await asegurarPerfilAdmin(user);
         }
 
-        // Verificar contra la lista estricta /sup_accesos/{email}; si NO está autorizado, eliminar cuenta Auth al instante
+        // Verificar contra /sup_accesos/{email} o /sup_capital_humano_accesos/{email}; si NO está autorizado, eliminar cuenta Auth al instante
         const acceso = await obtenerAccesoPorEmail(emailLimpio);
-        if (!acceso || acceso.estado === 'Deshabilitado') {
+        if (!acceso) {
+            const accesoCH = await obtenerAccesoCapitalHumanoPorEmail(emailLimpio);
+            if (accesoCH && accesoCH.estado === 'Activo') {
+                try { await sdk.updateProfile(user, { displayName: accesoCH.nombre }); } catch (e) {}
+                await vincularUidEnCapitalHumano(emailLimpio, user.uid);
+                return construirSesionCapitalHumano(user, accesoCH);
+            }
             try { await user.delete(); } catch (e) {
                 try { await sdk.signOut(auth); } catch (e2) {}
             }
             throw new Error(
-                acceso && acceso.estado === 'Deshabilitado'
-                    ? 'Tu cuenta está deshabilitada. Contacta al administrador.'
+                accesoCH && accesoCH.estado === 'Deshabilitado'
+                    ? 'Tu cuenta de Capital Humano está deshabilitada. Contacta al administrador.'
                     : 'Acceso restringido: este correo no está autorizado en el sistema. Solicita al administrador que lo agregue primero.'
             );
+        }
+        if (acceso.estado === 'Deshabilitado') {
+            try { await user.delete(); } catch (e) {
+                try { await sdk.signOut(auth); } catch (e2) {}
+            }
+            throw new Error('Tu cuenta está deshabilitada. Contacta al administrador.');
         }
 
         try { await sdk.updateProfile(user, { displayName: acceso.nombre }); } catch (e) {}
@@ -1239,7 +1301,18 @@ window.SUPERVISION_FB = (function () {
             return await asegurarPerfilAdmin(user);
         }
         const acceso = await obtenerAccesoPorEmail(user.email);
-        if (!acceso || acceso.estado === 'Deshabilitado') {
+        if (!acceso) {
+            const accesoCH = await obtenerAccesoCapitalHumanoPorEmail(user.email);
+            if (accesoCH && accesoCH.estado === 'Activo') {
+                if (String(accesoCH.linkedUid || '') !== String(user.uid || '')) {
+                    vincularUidEnCapitalHumano(user.email, user.uid).catch(() => {});
+                }
+                return construirSesionCapitalHumano(user, accesoCH);
+            }
+            try { await sdk.signOut(auth); } catch (e) {}
+            return null;
+        }
+        if (acceso.estado === 'Deshabilitado') {
             try { await sdk.signOut(auth); } catch (e) {}
             return null;
         }
@@ -3236,7 +3309,7 @@ window.SUPERVISION_FB = (function () {
             .map(r => ({ ...r }));
     }
 
-    async function consultarHallazgos(sesion, { incluirCerrados = false, forzarRed = false } = {}) {
+    async function consultarHallazgos(sesion, { incluirCerrados = true, forzarRed = false } = {}) {
         const user = await waitForAuthReady();
         if (!user || !sesion) return [];
         const path = 'sup_hallazgos';
@@ -4528,7 +4601,7 @@ window.SUPERVISION_FB = (function () {
             // Reutiliza la misma caché persistente IndexedDB + Delta Sync que Agenda y Hallazgos (0 lecturas duplicadas)
             const [programaciones, hallazgos] = await Promise.all([
                 consultarProgramacionesMes(hoy.getFullYear(), hoy.getMonth() + 1, sesionNorm, { forzarRed }),
-                consultarHallazgos(sesionNorm, { incluirCerrados: false, forzarRed })
+                consultarHallazgos(sesionNorm, { incluirCerrados: true, forzarRed })
             ]);
             return {
                 programaciones: Array.isArray(programaciones) ? programaciones : [],
@@ -4635,7 +4708,6 @@ window.SUPERVISION_FB = (function () {
     // =========================================================================
 
     async function importarHistoricoDesdeSheets({
-        adminPassword,
         mes,
         anio,
         repararFaltantes = true,
@@ -4646,23 +4718,15 @@ window.SUPERVISION_FB = (function () {
         const url = window.PIBRISA_ENDPOINTS && window.PIBRISA_ENDPOINTS.SUPERVISION_DATOS;
         if (!url) throw new Error('Endpoint de Apps Script no configurado.');
 
-        const notify = (msg) => { if (typeof onProgress === 'function') onProgress(msg); };
-        notify('Validando acceso en Google Sheets...');
-
-        // 1. Obtener token temporal de admin en Apps Script
-        const authResp = await fetch(url, {
-            method: 'POST',
-            body: JSON.stringify({
-                action: 'validarSesionSupervisor',
-                supervisor: 'ADMINISTRADOR',
-                esAdmin: true,
-                password: adminPassword
-            })
-        }).then(r => r.json());
-        if (authResp.status !== 'success' || !authResp.data?.valida || !authResp.data?.token) {
-            throw new Error(authResp.data?.message || authResp.message || 'Contraseña de administrador de Sheets incorrecta.');
+        const user = await waitForAuthReady();
+        const emailActual = String((user && user.email) || '').trim().toLowerCase();
+        if (!user || emailActual !== 'jeancarlozelaya@gmail.com') {
+            throw new Error('Esta función está reservada exclusivamente para la cuenta principal.');
         }
-        const sheetsToken = authResp.data.token;
+
+        const notify = (msg) => { if (typeof onProgress === 'function') onProgress(msg); };
+        notify('Validando sesión de administrador...');
+        const firebaseIdToken = await user.getIdToken(true);
 
         const anioNum = parseInt(anio, 10) || new Date().getFullYear();
         const mesesAImportar = (String(mes).toUpperCase() === 'TODOS')
@@ -4713,7 +4777,7 @@ window.SUPERVISION_FB = (function () {
                         action: 'obtenerDatosPorSesion',
                         mes: String(mNum).padStart(2, '0'),
                         anio: String(anioNum),
-                        sessionToken: sheetsToken
+                        firebaseIdToken
                     })
                 }).then(r => r.json())
             ];
@@ -4725,12 +4789,15 @@ window.SUPERVISION_FB = (function () {
                             action: 'obtenerAgendaSupervisor',
                             mes: mNum,
                             anio: anioNum,
-                            sessionToken: sheetsToken
+                            firebaseIdToken
                         })
                     }).then(r => r.json())
                 );
             }
             const [datosResp, agendaResp] = await Promise.all(peticiones);
+            if (datosResp && datosResp.status === 'error') {
+                throw new Error(datosResp.message || 'No se pudo leer los datos desde Google Sheets.');
+            }
 
             const reportes = (datosResp.status === 'success' && Array.isArray(datosResp.data?.listaReportes)) ? datosResp.data.listaReportes : [];
             const hallazgos = (!hallazgosYaRecolectados && datosResp.status === 'success' && Array.isArray(datosResp.data?.hallazgosLista))
@@ -6284,15 +6351,218 @@ window.SUPERVISION_FB = (function () {
         // devolver un indicador para que el Portal de Clientes muestre el acceso sin destruir su sesión interna.
         const esAdmin = await verificarEsAdmin(user);
         const accesoSup = esAdmin ? null : await obtenerAccesoPorEmail(emailLimpio);
-        if (esAdmin || (accesoSup && accesoSup.estado === 'Activo')) {
+        const accesoCH = (esAdmin || accesoSup) ? null : await obtenerAccesoCapitalHumanoPorEmail(emailLimpio);
+        if (esAdmin || (accesoSup && accesoSup.estado === 'Activo') || (accesoCH && accesoCH.estado === 'Activo')) {
             return {
                 role: 'interno',
                 email: emailLimpio,
-                nombre: user.displayName || (accesoSup && accesoSup.nombre) || 'Usuario interno'
+                nombre: user.displayName || (accesoSup && accesoSup.nombre) || (accesoCH && accesoCH.nombre) || 'Usuario interno'
             };
         }
         try { await sdk.signOut(auth); } catch (e) {}
         return null;
+    }
+
+    // =========================================================================
+    // CAPITAL HUMANO (GESTIÓN ADMIN — ACCESO DE CONSULTA EN GESTIÓN DE EMPLEADOS)
+    // =========================================================================
+    let _adminCapitalHumanoCache = null;
+    let _adminCapitalHumanoCacheAt = 0;
+
+    function mapDocCapitalHumanoAcceso(d) {
+        const x = typeof d.data === 'function' ? (d.data() || {}) : (d || {});
+        return {
+            id: d.id || x.email || '',
+            email: normalizarEmail(x.email || d.id || ''),
+            nombre: truncar(x.nombre || '', 100),
+            puesto: truncar(x.puesto || '', 120),
+            estado: x.estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
+            linkedUid: truncar(x.linkedUid || '', 128),
+            updatedAtMs: extraerUpdatedAtMs(x.updatedAt) || extraerUpdatedAtMs(x.createdAt) || 0
+        };
+    }
+
+    async function listarCapitalHumanoAdmin(forzarRed = true) {
+        await ensureInit();
+        if (!forzarRed && Array.isArray(_adminCapitalHumanoCache) && (Date.now() - _adminCapitalHumanoCacheAt) < 60000) {
+            return [..._adminCapitalHumanoCache];
+        }
+        const path = 'sup_capital_humano_accesos';
+        try {
+            const snap = await sdk.getDocs(sdk.query(sdk.collection(db, path), sdk.limit(300)));
+            const lista = snap.docs
+                .map(mapDocCapitalHumanoAcceso)
+                .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
+            _adminCapitalHumanoCache = lista;
+            _adminCapitalHumanoCacheAt = Date.now();
+            return lista;
+        } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, path);
+        }
+    }
+
+    async function agregarCapitalHumanoAdmin({
+        nombre = '',
+        puesto = '',
+        email = '',
+        passwordInicial = ''
+    } = {}) {
+        await ensureInit();
+        const nombreLimpio = truncar(nombre, 100);
+        const puestoLimpio = truncar(puesto, 120);
+        const emailNorm = normalizarEmail(email);
+        const pass = String(passwordInicial || '');
+
+        if (nombreLimpio.length < 2) throw new Error('Ingresa el nombre completo (mínimo 2 caracteres).');
+        if (!esEmailValido(emailNorm)) throw new Error('Ingresa un correo electrónico válido.');
+        if (pass.length < 6) throw new Error('Define una contraseña inicial de al menos 6 caracteres.');
+        if (esEmailAdminBootstrap(emailNorm)) {
+            throw new Error('Ese correo pertenece a un administrador interno.');
+        }
+
+        const path = `sup_capital_humano_accesos/${emailNorm}`;
+        try {
+            const [existCH, existSup, existCli] = await Promise.all([
+                sdk.getDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailNorm)),
+                sdk.getDoc(sdk.doc(db, 'sup_accesos', emailNorm)),
+                sdk.getDoc(sdk.doc(db, 'sup_clientes_accesos', emailNorm))
+            ]);
+            if (existCH.exists()) throw new Error('Ese correo ya está registrado en Capital Humano.');
+            if (existSup.exists()) throw new Error('Ese correo ya está registrado como supervisor.');
+            if (existCli.exists()) throw new Error('Ese correo ya está registrado en el Portal de Clientes.');
+
+            const provisionRes = await provisionarCuentaSupervisorAdmin({
+                email: emailNorm,
+                password: pass,
+                nombre: nombreLimpio
+            });
+
+            await sdk.setDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailNorm), {
+                email: emailNorm,
+                nombre: nombreLimpio,
+                puesto: puestoLimpio,
+                estado: 'Activo',
+                linkedUid: (provisionRes && provisionRes.uid) || '',
+                createdAt: sdk.serverTimestamp(),
+                updatedAt: sdk.serverTimestamp()
+            });
+
+            const lista = await listarCapitalHumanoAdmin(true);
+            return { cuentas: lista, provision: provisionRes };
+        } catch (err) {
+            if (/correo|contraseña|nombre|registrado|administrador|supervisor|clientes/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.CREATE, path);
+        }
+    }
+
+    async function actualizarCapitalHumanoAdmin({
+        emailActual = '',
+        emailNuevo = '',
+        nombre = '',
+        puesto = '',
+        passwordInicial = '',
+        estado = 'Activo'
+    } = {}) {
+        await ensureInit();
+        const viejoNorm = normalizarEmail(emailActual);
+        const nuevoNorm = normalizarEmail(emailNuevo || emailActual);
+        const nombreLimpio = truncar(nombre, 100);
+        const puestoLimpio = truncar(puesto, 120);
+        const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const pass = String(passwordInicial || '');
+
+        if (!esEmailValido(viejoNorm) || !esEmailValido(nuevoNorm)) {
+            throw new Error('Ingresa un correo electrónico válido.');
+        }
+        if (nombreLimpio.length < 2) throw new Error('Ingresa un nombre válido (mínimo 2 caracteres).');
+        if (pass && pass.length < 6) throw new Error('La contraseña inicial debe tener al menos 6 caracteres.');
+
+        const path = `sup_capital_humano_accesos/${nuevoNorm}`;
+        try {
+            if (nuevoNorm !== viejoNorm) {
+                const [existCH, existSup, existCli] = await Promise.all([
+                    sdk.getDoc(sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm)),
+                    sdk.getDoc(sdk.doc(db, 'sup_accesos', nuevoNorm)),
+                    sdk.getDoc(sdk.doc(db, 'sup_clientes_accesos', nuevoNorm))
+                ]);
+                if (existCH.exists()) throw new Error('El nuevo correo ya está asignado a otra cuenta de Capital Humano.');
+                if (existSup.exists()) throw new Error('El nuevo correo ya pertenece a un supervisor.');
+                if (existCli.exists()) throw new Error('El nuevo correo ya pertenece al Portal de Clientes.');
+            }
+
+            let provisionRes = null;
+            if (pass) {
+                provisionRes = await provisionarCuentaSupervisorAdmin({
+                    email: nuevoNorm,
+                    password: pass,
+                    nombre: nombreLimpio
+                });
+            }
+
+            const batch = sdk.writeBatch(db);
+            if (nuevoNorm !== viejoNorm) {
+                batch.delete(sdk.doc(db, 'sup_capital_humano_accesos', viejoNorm));
+                batch.set(sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm), {
+                    email: nuevoNorm,
+                    nombre: nombreLimpio,
+                    puesto: puestoLimpio,
+                    estado: estadoNorm,
+                    linkedUid: (provisionRes && provisionRes.uid) || '',
+                    createdAt: sdk.serverTimestamp(),
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else {
+                const ref = sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm);
+                const snap = await sdk.getDoc(ref);
+                const linkedUidPrev = snap.exists() ? String(snap.data()?.linkedUid || '') : '';
+                batch.update(ref, {
+                    nombre: nombreLimpio,
+                    puesto: puestoLimpio,
+                    estado: estadoNorm,
+                    linkedUid: (provisionRes && provisionRes.uid) || linkedUidPrev,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
+            await batch.commit();
+
+            const lista = await listarCapitalHumanoAdmin(true);
+            return { cuentas: lista, provision: provisionRes };
+        } catch (err) {
+            if (/correo|contraseña|nombre|asignado|pertenece/i.test(String(err.message || ''))) throw err;
+            handleFirestoreError(err, OperationType.WRITE, path);
+        }
+    }
+
+    async function cambiarEstadoCapitalHumanoAdmin({ email = '', estado = 'Activo' } = {}) {
+        await ensureInit();
+        const emailNorm = normalizarEmail(email);
+        if (!esEmailValido(emailNorm)) throw new Error('Correo inválido.');
+        const estadoNorm = estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo';
+        const path = `sup_capital_humano_accesos/${emailNorm}`;
+        try {
+            await sdk.updateDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailNorm), {
+                estado: estadoNorm,
+                updatedAt: sdk.serverTimestamp()
+            });
+            const lista = await listarCapitalHumanoAdmin(true);
+            return { cuentas: lista };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.UPDATE, path);
+        }
+    }
+
+    async function eliminarCapitalHumanoAdmin({ email = '' } = {}) {
+        await ensureInit();
+        const emailNorm = normalizarEmail(email);
+        if (!esEmailValido(emailNorm)) throw new Error('Correo inválido.');
+        const path = `sup_capital_humano_accesos/${emailNorm}`;
+        try {
+            await sdk.deleteDoc(sdk.doc(db, 'sup_capital_humano_accesos', emailNorm));
+            const lista = await listarCapitalHumanoAdmin(true);
+            return { cuentas: lista };
+        } catch (err) {
+            handleFirestoreError(err, OperationType.DELETE, path);
+        }
     }
 
     const CLIENT_PORTAL_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -6416,6 +6686,11 @@ window.SUPERVISION_FB = (function () {
         actualizarClienteAdmin,
         cambiarEstadoClienteAdmin,
         eliminarClienteAdmin,
+        listarCapitalHumanoAdmin,
+        agregarCapitalHumanoAdmin,
+        actualizarCapitalHumanoAdmin,
+        cambiarEstadoCapitalHumanoAdmin,
+        eliminarCapitalHumanoAdmin,
         iniciarSesionClienteCorreo,
         resolverSesionClienteActualFirebase,
         consultarDatosPortalCliente,

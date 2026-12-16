@@ -743,12 +743,41 @@
 
         function aplicarPermisosRolUI() {
             const esAdmin = window.PB_PERFILES && window.PB_PERFILES.esAdmin();
+            const esCH = window.PB_PERFILES && typeof window.PB_PERFILES.esCapitalHumano === 'function' && window.PB_PERFILES.esCapitalHumano();
             const adminActions = document.getElementById('pb-perfil-admin-actions');
             const navAudit = document.getElementById('nav-historial-cambios');
             const btnCrearPrimero = document.getElementById('btn-crear-primer-perfil');
-            if (adminActions) adminActions.style.display = esAdmin ? 'flex' : 'none';
+            if (adminActions) adminActions.style.display = (esAdmin && !esCH) ? 'flex' : 'none';
             if (navAudit) navAudit.style.display = esAdmin ? '' : 'none';
-            if (btnCrearPrimero) btnCrearPrimero.style.display = esAdmin ? 'inline-flex' : 'none';
+            if (btnCrearPrimero) btnCrearPrimero.style.display = (esAdmin && !esCH) ? 'inline-flex' : 'none';
+
+            document.body.classList.toggle('pb-ch-view', Boolean(esCH));
+            // Para Capital Humano ocultar únicamente páginas exclusivamente de registro/carga masiva
+            const urlsRegistro = [
+                'registrar-colaborador.html',
+                'actualizacion-fotos.html',
+                'registrar-ausencia.html',
+                'registrar-disciplina.html',
+                'registrar-incidente.html'
+            ];
+            document.querySelectorAll('#myTab .open-iframe[data-url]').forEach(el => {
+                const u = el.getAttribute('data-url') || '';
+                const esPaginaEscritura = urlsRegistro.some(r => u.endsWith(r));
+                const li = el.closest('li');
+                if (li && esPaginaEscritura) {
+                    li.style.display = esCH ? 'none' : '';
+                }
+            });
+        }
+
+        function ocultarBootLoader() {
+            const loader = document.getElementById('ge-boot-loader');
+            if (!loader || loader.dataset.hidden === '1') return;
+            loader.dataset.hidden = '1';
+            loader.classList.add('ge-boot-hidden');
+            setTimeout(() => {
+                try { loader.style.display = 'none'; } catch (e) {}
+            }, 260);
         }
 
         function renderizarSelectorPerfiles() {
@@ -779,7 +808,9 @@
 
             select.disabled = false;
             select.innerHTML = visibles.map(p => {
-                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
+                const baseEt = window.PB_PERFILES.formatearEtiqueta(p);
+                const sufCom = (p.esComodines && !/comodin/i.test(baseEt)) ? ' (Comodines)' : '';
+                const et = escapeHtml(baseEt + sufCom);
                 const sel = (activo && activo.id === p.id) ? ' selected' : '';
                 return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
             }).join('');
@@ -867,23 +898,31 @@
                 }).join('')
                 : '<div class="small text-muted p-2">No se encontraron supervisores registrados. Puedes agregar correos manualmente abajo.</div>';
 
+            const esComodinesInit = Boolean(esEdicion && perfilEditar.esComodines);
             const res = await Swal.fire({
-                title: esEdicion ? 'Editar Perfil de Proyecto' : 'Crear Nuevo Perfil',
+                title: esEdicion ? 'Editar Perfil' : 'Crear Nuevo Perfil',
                 width: '620px',
                 html: `
                     <div class="text-start">
+                        <div class="form-check form-switch mb-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(44,115,210,0.05);">
+                            <input class="form-check-input" type="checkbox" role="switch" id="swal-perf-comodines" ${esComodinesInit ? 'checked' : ''}>
+                            <label class="form-check-label fw-bold small" for="swal-perf-comodines">
+                                <i class="fas fa-user-shield text-primary me-1"></i>Perfil de Comodines (personal de respaldo sin proyecto)
+                            </label>
+                            <div class="form-text mt-0" style="font-size:0.74rem;">Los comodines podrán seleccionarse para cubrir ausencias de cualquier proyecto.</div>
+                        </div>
                         <div class="row g-2 mb-2">
                             <div class="col-md-6">
-                                <label class="form-label fw-bold small mb-1">Proyecto *</label>
+                                <label class="form-label fw-bold small mb-1" id="lbl-perf-proyecto">${esComodinesInit ? 'Nombre del Perfil *' : 'Proyecto *'}</label>
                                 <input type="text" id="swal-perf-proyecto" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.proyecto : '')}" placeholder="Ej: Edificio Corporativo">
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-md-6" id="wrap-perf-ubicacion" style="${esComodinesInit ? 'display:none;' : ''}">
                                 <label class="form-label fw-bold small mb-1">Ubicación (opcional)</label>
                                 <input type="text" id="swal-perf-ubicacion" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.ubicacion : '')}" placeholder="Ej: Torre Norte">
                             </div>
                         </div>
                         <div class="row g-2 mb-3">
-                            <div class="col-md-6">
+                            <div class="col-md-6" id="wrap-perf-meta" style="${esComodinesInit ? 'display:none;' : ''}">
                                 <label class="form-label fw-bold small mb-1">Meta de Empleados Diarios *</label>
                                 <input type="number" id="swal-perf-meta" class="form-control form-control-sm" min="1" max="5000" value="${escapeHtml(esEdicion ? perfilEditar.metaEmpleadosDiarios : 15)}">
                             </div>
@@ -919,17 +958,33 @@
                     const btnNone = popup.querySelector('#btn-sup-sel-ninguno');
                     if (btnAll) btnAll.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = true; }));
                     if (btnNone) btnNone.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = false; }));
+                    const chkCom = popup.querySelector('#swal-perf-comodines');
+                    const inpProy = popup.querySelector('#swal-perf-proyecto');
+                    const lblProy = popup.querySelector('#lbl-perf-proyecto');
+                    const wrapUbic = popup.querySelector('#wrap-perf-ubicacion');
+                    const wrapMeta = popup.querySelector('#wrap-perf-meta');
+                    if (chkCom) {
+                        chkCom.addEventListener('change', () => {
+                            const on = chkCom.checked;
+                            if (wrapUbic) wrapUbic.style.display = on ? 'none' : '';
+                            if (wrapMeta) wrapMeta.style.display = on ? 'none' : '';
+                            if (lblProy) lblProy.textContent = on ? 'Nombre del Perfil *' : 'Proyecto *';
+                            if (on && inpProy && !inpProy.value.trim()) inpProy.value = 'Comodines';
+                        });
+                    }
                 },
                 preConfirm: () => {
-                    const proyecto = (document.getElementById('swal-perf-proyecto').value || '').trim();
-                    const ubicacion = (document.getElementById('swal-perf-ubicacion').value || '').trim();
-                    const meta = parseInt(document.getElementById('swal-perf-meta').value, 10);
+                    const esComodines = Boolean(document.getElementById('swal-perf-comodines') && document.getElementById('swal-perf-comodines').checked);
+                    const proyecto = (document.getElementById('swal-perf-proyecto').value || '').trim() || (esComodines ? 'Comodines' : '');
+                    const ubicacion = esComodines ? '' : (document.getElementById('swal-perf-ubicacion').value || '').trim();
+                    const metaRaw = parseInt(document.getElementById('swal-perf-meta').value, 10);
+                    const meta = esComodines ? Math.max(1, metaRaw || 1) : metaRaw;
                     const fechaInc = (document.getElementById('swal-perf-fecha-inc').value || '').trim();
                     if (!proyecto) {
                         Swal.showValidationMessage('Escribe el nombre del proyecto.');
                         return false;
                     }
-                    if (!meta || meta < 1) {
+                    if (!esComodines && (!meta || meta < 1)) {
                         Swal.showValidationMessage('La meta diaria debe ser mayor o igual a 1.');
                         return false;
                     }
@@ -942,7 +997,8 @@
                         ubicacion,
                         metaEmpleadosDiarios: meta,
                         fechaInicioIncidentes: fechaInc || hoy,
-                        usuariosPermitidos
+                        usuariosPermitidos,
+                        esComodines
                     };
                 }
             });
@@ -987,12 +1043,16 @@
                 const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
                 const cantSup = (p.usuariosPermitidos || []).length;
                 const esAct = activo && activo.id === p.id;
+                const badgeCom = p.esComodines ? '<span class="badge bg-info text-dark ms-1">Comodines</span>' : '';
+                const metaTexto = p.esComodines
+                    ? `Personal de respaldo · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores: <b>${cantSup}</b>`
+                    : `Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>`;
                 return `
                     <div class="pb-perfil-list-item ${esAct ? 'activo' : ''}">
                         <div style="min-width:0; flex:1;">
-                            <div class="fw-bold small text-truncate">${et} ${esAct ? '<span class="badge bg-primary ms-1">Activo</span>' : ''}</div>
+                            <div class="fw-bold small text-truncate">${et} ${badgeCom} ${esAct ? '<span class="badge bg-primary ms-1">Activo</span>' : ''}</div>
                             <div class="pb-perfil-list-meta">
-                                Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>
+                                ${metaTexto}
                             </div>
                         </div>
                         <div class="d-flex gap-1 flex-shrink-0">
@@ -1445,59 +1505,86 @@ window.addEventListener('message', async (event) => {
         }
 
         async function initializeApp() {
-            actualizarEstadoConexion();
-            actualizarOffsetStickyTabs();
+            const safetyTimer = setTimeout(ocultarBootLoader, 4500);
+            try {
+                actualizarEstadoConexion();
+                actualizarOffsetStickyTabs();
 
-            // Verificar sesión de Supervisión
-            const ses = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
-                ? window.SUPERVISION_AUTH.getSession()
-                : null;
+                // Verificar sesión de Supervisión / Capital Humano
+                let ses = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
+                    ? window.SUPERVISION_AUTH.getSession()
+                    : null;
 
-            const authGate = document.getElementById('ge-auth-gate');
-            const appShell = document.getElementById('ge-app-shell');
-
-            if (!ses) {
-                if (authGate) authGate.style.display = 'flex';
-                if (appShell) appShell.style.display = 'none';
-                const btnLogin = document.getElementById('btn-ge-iniciar-sesion');
-                if (btnLogin) {
-                    btnLogin.addEventListener('click', async () => {
-                        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
-                            const ok = await window.SUPERVISION_AUTH.abrirModalLogin();
-                            if (ok) window.location.reload();
+                if (!ses && window.SUPERVISION_FIREBASE && typeof window.SUPERVISION_FIREBASE.esperarAuthListo === 'function') {
+                    try {
+                        await window.SUPERVISION_FIREBASE.esperarAuthListo(2000);
+                        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function') {
+                            ses = window.SUPERVISION_AUTH.getSession();
                         }
-                    });
+                    } catch (e) {}
                 }
-                return;
-            }
 
-            if (authGate) authGate.style.display = 'none';
-            if (appShell) appShell.style.display = 'block';
+                const authGate = document.getElementById('ge-auth-gate');
+                const appShell = document.getElementById('ge-app-shell');
 
-            configurarEventos();
-            aplicarPermisosRolUI();
-
-            // Mostrar perfiles en caché de inmediato y refrescar desde el servidor
-            renderizarSelectorPerfiles();
-            if (navigator.onLine) {
-                try {
-                    await window.PB_PERFILES.sincronizarDesdeServidor();
-                    renderizarSelectorPerfiles();
-                } catch (e) {
-                    console.warn('No se pudieron actualizar perfiles desde el servidor:', e);
+                if (!ses) {
+                    if (authGate) authGate.style.display = 'flex';
+                    if (appShell) appShell.style.display = 'none';
+                    const btnLogin = document.getElementById('btn-ge-iniciar-sesion');
+                    if (btnLogin) {
+                        btnLogin.addEventListener('click', async () => {
+                            if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalLogin === 'function') {
+                                const ok = await window.SUPERVISION_AUTH.abrirModalLogin();
+                                if (ok) window.location.reload();
+                            }
+                        });
+                    }
+                    ocultarBootLoader();
+                    return;
                 }
-            }
 
-            const activo = window.PB_PERFILES.obtenerActivo();
-            if (activo) {
-                await activarPerfilYRecargar(false);
-                // Mensajería ya se actualiza junto con descargarDesdeServidor para evitar saturar la red móvil
-            }
+                if (authGate) authGate.style.display = 'none';
+                if (appShell) appShell.style.display = 'block';
 
-            setInterval(async () => {
-                if (!navigator.onLine || !window.PB_PERFILES.obtenerActivo()) return;
-                await refrescarPermisosSilencioso();
-                await refrescarBuzonSilencioso();
-                await refrescarCarnetsSilencioso();
-            }, 300000);
+                configurarEventos();
+                aplicarPermisosRolUI();
+
+                // Mostrar perfiles en caché y refrescar desde el servidor antes de quitar el loader inicial
+                renderizarSelectorPerfiles();
+                if (navigator.onLine) {
+                    try {
+                        await window.PB_PERFILES.sincronizarDesdeServidor();
+                        renderizarSelectorPerfiles();
+                    } catch (e) {
+                        console.warn('No se pudieron actualizar perfiles desde el servidor:', e);
+                    }
+                }
+
+                const activo = window.PB_PERFILES.obtenerActivo();
+                if (activo) {
+                    await activarPerfilYRecargar(false);
+                    actualizarOffsetStickyTabs();
+                    const ifr = document.getElementById('iframeSubpagina');
+                    if (ifr && ifr.src && !ifr.src.endsWith('about:blank')) {
+                        await new Promise(resolve => {
+                            let done = false;
+                            const finish = () => { if (!done) { done = true; resolve(); } };
+                            ifr.addEventListener('load', () => setTimeout(finish, 180), { once: true });
+                            setTimeout(finish, 900);
+                        });
+                    }
+                }
+
+                ocultarBootLoader();
+
+                setInterval(async () => {
+                    if (!navigator.onLine || !window.PB_PERFILES.obtenerActivo()) return;
+                    await refrescarPermisosSilencioso();
+                    await refrescarBuzonSilencioso();
+                    await refrescarCarnetsSilencioso();
+                }, 300000);
+            } finally {
+                clearTimeout(safetyTimer);
+                ocultarBootLoader();
+            }
         }

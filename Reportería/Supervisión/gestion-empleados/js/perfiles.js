@@ -40,14 +40,16 @@
                 if (foto && auth && typeof auth.normalizarUrlFotoPerfil === 'function') {
                     foto = auth.normalizarUrlFotoPerfil(foto);
                 }
+                const rolNorm = normalizarTexto(ses.role || 'supervisor').toLowerCase();
                 return {
                     uid: ses.uid || '',
                     nombre,
                     displayName: normalizarTexto(ses.displayName || nombre),
                     email: normalizarTexto(ses.email || '').toLowerCase(),
                     foto,
-                    role: ses.role || 'supervisor',
-                    esAdmin: ses.role === 'admin'
+                    role: rolNorm,
+                    esAdmin: rolNorm === 'admin',
+                    esCapitalHumano: rolNorm === 'capital_humano' || Boolean(ses.isCapitalHumano)
                 };
             }
         } catch (e) {}
@@ -58,12 +60,17 @@
             email: '',
             foto: '',
             role: 'supervisor',
-            esAdmin: false
+            esAdmin: false,
+            esCapitalHumano: false
         };
     }
 
     function esAdmin() {
         return Boolean(obtenerUsuarioActual().esAdmin);
+    }
+
+    function esCapitalHumano() {
+        return Boolean(obtenerUsuarioActual().esCapitalHumano);
     }
 
     function obtenerScriptUrl() {
@@ -112,19 +119,38 @@
         if (!p || typeof p !== 'object') return null;
         const id = normalizarTexto(p.id || p.perfilId);
         if (!id) return null;
+        const proyecto = normalizarTexto(p.proyecto);
+        const esCom = Boolean(
+            p.esComodines === true ||
+            String(p.esComodines || '').trim().toLowerCase() === 'true' ||
+            String(p.esComodines || '').trim().toLowerCase() === 'si' ||
+            normalizarClave(proyecto) === 'comodines'
+        );
         return {
             id,
-            proyecto: normalizarTexto(p.proyecto),
-            ubicacion: normalizarTexto(p.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(p.metaEmpleadosDiarios || p.meta, 10) || 15),
+            proyecto,
+            ubicacion: esCom ? '' : normalizarTexto(p.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(p.metaEmpleadosDiarios || p.meta, 10) || (esCom ? 1 : 15)),
             fechaInicioIncidentes: normalizarTexto(p.fechaInicioIncidentes || ''),
             spreadsheetId: normalizarTexto(p.spreadsheetId || ''),
             fotosFolderId: normalizarTexto(p.fotosFolderId || ''),
             creadoEn: normalizarTexto(p.creadoEn || ''),
             actualizadoEn: normalizarTexto(p.actualizadoEn || ''),
             estado: normalizarTexto(p.estado || 'Activo'),
-            usuariosPermitidos: normalizarUsuariosPermitidos(p.usuariosPermitidos)
+            usuariosPermitidos: normalizarUsuariosPermitidos(p.usuariosPermitidos),
+            esComodines: esCom
         };
+    }
+
+    function esPerfilComodines(perfil) {
+        const p = perfil || obtenerActivo();
+        if (!p) return false;
+        return Boolean(p.esComodines || normalizarClave(p.proyecto) === 'comodines');
+    }
+
+    function obtenerPerfilComodines() {
+        const todos = leerPerfilesLocal();
+        return todos.find(p => esPerfilComodines(p)) || null;
     }
 
     function leerPerfilesLocal() {
@@ -149,7 +175,7 @@
 
     function usuarioPuedeVerPerfil(perfil, usuario) {
         const u = usuario || obtenerUsuarioActual();
-        if (u.esAdmin) return true;
+        if (u.esAdmin || u.esCapitalHumano) return true;
         if (!perfil) return false;
         const permitidos = normalizarUsuariosPermitidos(perfil.usuariosPermitidos);
         if (permitidos.length === 0) return false;
@@ -166,7 +192,7 @@
     function listarVisibles() {
         const todos = leerPerfilesLocal();
         const u = obtenerUsuarioActual();
-        if (u.esAdmin) return todos;
+        if (u.esAdmin || u.esCapitalHumano) return todos;
         return todos.filter(p => usuarioPuedeVerPerfil(p, u));
     }
 
@@ -298,12 +324,14 @@
 
     async function crearEnServidor(datos) {
         if (!esAdmin()) throw new Error('Solo los administradores pueden crear perfiles.');
+        const esCom = Boolean(datos.esComodines);
         const res = await enviarAccionPerfil('crear_perfil', {
-            proyecto: normalizarTexto(datos.proyecto),
-            ubicacion: normalizarTexto(datos.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
+            proyecto: normalizarTexto(datos.proyecto || (esCom ? 'Comodines' : '')),
+            ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
-            usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos)
+            usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
+            esComodines: esCom ? 'true' : 'false'
         });
         await sincronizarDesdeServidor();
         if (res.perfil && res.perfil.id) {
@@ -314,13 +342,15 @@
 
     async function editarEnServidor(datos) {
         if (!esAdmin()) throw new Error('Solo los administradores pueden editar perfiles.');
+        const esCom = Boolean(datos.esComodines);
         const res = await enviarAccionPerfil('editar_perfil', {
             id: normalizarTexto(datos.id),
             proyecto: normalizarTexto(datos.proyecto),
-            ubicacion: normalizarTexto(datos.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
+            ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
-            usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos)
+            usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
+            esComodines: esCom ? 'true' : 'false'
         });
         await sincronizarDesdeServidor();
         return res.perfil || null;
@@ -331,6 +361,97 @@
         await enviarAccionPerfil('eliminar_perfil', { id: normalizarTexto(id) });
         await sincronizarDesdeServidor();
         return true;
+    }
+
+    const STORAGE_COMODINES_CACHE_KEY = 'pb_sup_ge_comodines_activos_v1';
+
+    async function leerActivosDePerfilIndexedDB(perfilId) {
+        try {
+            if (typeof indexedDB === 'undefined' || !perfilId) return [];
+            const dbName = obtenerNombreDB(perfilId);
+            return await new Promise((resolve) => {
+                const req = indexedDB.open(dbName, 1);
+                req.onupgradeneeded = (ev) => {
+                    const db = ev.target.result;
+                    if (!db.objectStoreNames.contains('datos_cache')) {
+                        db.createObjectStore('datos_cache', { keyPath: 'clave' });
+                    }
+                    if (!db.objectStoreNames.contains('cola_pendientes')) {
+                        db.createObjectStore('cola_pendientes', { keyPath: 'id', autoIncrement: true });
+                    }
+                };
+                req.onerror = () => resolve([]);
+                req.onsuccess = (ev) => {
+                    const db = ev.target.result;
+                    try {
+                        if (!db.objectStoreNames.contains('datos_cache')) {
+                            db.close();
+                            return resolve([]);
+                        }
+                        const tx = db.transaction(['datos_cache'], 'readonly');
+                        const getReq = tx.objectStore('datos_cache').get('principal');
+                        getReq.onsuccess = () => {
+                            const lista = (getReq.result && getReq.result.datos && Array.isArray(getReq.result.datos.activos))
+                                ? getReq.result.datos.activos
+                                : [];
+                            try { db.close(); } catch (e) {}
+                            resolve(lista);
+                        };
+                        getReq.onerror = () => { try { db.close(); } catch (e) {} resolve([]); };
+                    } catch (e) {
+                        try { db.close(); } catch (e2) {}
+                        resolve([]);
+                    }
+                };
+            });
+        } catch (e) {
+            return [];
+        }
+    }
+
+    async function obtenerActivosComodines(forzarRed = false) {
+        const perfilCom = obtenerPerfilComodines();
+        if (!perfilCom) return [];
+
+        let lista = await leerActivosDePerfilIndexedDB(perfilCom.id);
+        if (!lista || lista.length === 0) {
+            try {
+                const raw = localStorage.getItem(STORAGE_COMODINES_CACHE_KEY);
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (parsed && parsed.perfilId === perfilCom.id && Array.isArray(parsed.activos)) {
+                    lista = parsed.activos;
+                }
+            } catch (e) {}
+        }
+
+        const debeRefrescar = navigator.onLine && (forzarRed || !lista || lista.length === 0);
+        if (debeRefrescar) {
+            try {
+                const baseUrl = obtenerScriptUrl();
+                if (baseUrl) {
+                    const qs = `?accion=obtener_datos&perfilId=${encodeURIComponent(perfilCom.id)}&spreadsheetId=${encodeURIComponent(perfilCom.spreadsheetId || '')}&_t=${Date.now()}`;
+                    const resp = await fetchMovilSeguro(baseUrl + qs, { method: 'GET' }, 1);
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        if (data && Array.isArray(data.activos)) {
+                            lista = data.activos;
+                            try {
+                                localStorage.setItem(STORAGE_COMODINES_CACHE_KEY, JSON.stringify({
+                                    perfilId: perfilCom.id,
+                                    updatedAt: Date.now(),
+                                    activos: lista.map(c => ({ identidad: c.identidad || '', nombre: c.nombre || '' }))
+                                }));
+                            } catch (e) {}
+                        }
+                    }
+                }
+            } catch (e) {}
+        }
+
+        return (Array.isArray(lista) ? lista : [])
+            .filter(c => c && (c.nombre || c.identidad))
+            .map(c => ({ identidad: normalizarTexto(c.identidad), nombre: normalizarTexto(c.nombre) }))
+            .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
     }
 
     async function obtenerListaSupervisores() {
@@ -396,6 +517,10 @@
         obtenerScriptUrl,
         obtenerUsuarioActual,
         esAdmin,
+        esCapitalHumano,
+        esPerfilComodines,
+        obtenerPerfilComodines,
+        obtenerActivosComodines,
         usuarioPuedeVerPerfil,
         normalizarUsuariosPermitidos,
         listarTodos,

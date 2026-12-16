@@ -222,9 +222,9 @@
             const hoy = new Date();
             hoy.setHours(0, 0, 0, 0);
             const hoyStr = getHoyStr();
-            const ausenciasHoy = ausencias.filter(a => hoyStr >= a.fecha && hoyStr <= (a.fechaFin || a.fecha)).length;
-            $('#ausencias-hoy').text(ausenciasHoy);
-            $('#presentes-hoy').text(Math.max(0, totalActivos - ausenciasHoy));
+            const ausenciasHoySinCubrir = ausencias.filter(a => !a.cubiertaPorComodin && hoyStr >= a.fecha && hoyStr <= (a.fechaFin || a.fecha)).length;
+            $('#ausencias-hoy').text(ausenciasHoySinCubrir);
+            $('#presentes-hoy').text(Math.max(0, totalActivos - ausenciasHoySinCubrir));
 
             const inicioMes = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
             const rotacionMes = calcularRotacionUnificada(activos, egresos, inicioMes, hoy);
@@ -361,12 +361,16 @@
                     else if (a.motivo === 'Falta Injustificada') badgeColor = 'danger';
                     else if (a.motivo === 'Permiso') badgeColor = 'info';
 
+                    const comodinTag = a.cubiertaPorComodin
+                        ? `<span class="badge bg-success ms-1" style="font-size: 0.65rem;"><i class="fas fa-user-shield me-1"></i>Cubierta: ${escaparHtml(a.comodinNombre || 'Comodín')}</span>`
+                        : '';
                     html += `
                         <div style="background: ${index % 2 === 0 ? '#f8f9fa' : 'white'}; border-radius: 8px; padding: 10px 12px; margin-bottom: 5px; border-left: 4px solid var(--bs-${badgeColor});">
                             <div>
                                 <span class="badge bg-${badgeColor} me-1" style="font-size: 0.7rem;">${a.motivo}</span>
                                 <span style="font-weight: 600; color: #2c3e50; font-size: 0.85rem;">${formatearFecha(a.fecha)}${fechaFin}</span>
                                 <span class="badge bg-secondary ms-1" style="font-size: 0.65rem;">${a.diasIncapacidad || 1} día(s)</span>
+                                ${comodinTag}
                                 ${a.observaciones ? `<div style="margin-top: 4px; font-size: 0.8rem; color: #7f8c8d;"><i class="fas fa-comment me-1"></i>${a.observaciones}</div>` : ''}
                             </div>
                         </div>`;

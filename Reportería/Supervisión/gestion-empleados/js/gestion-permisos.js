@@ -241,12 +241,12 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                 ${badgePendSync}
                                 ${botonPDF}
                             </div>
-                            <div class="permiso-acciones">
+                            ${(typeof isAdminMode !== 'function' || isAdminMode()) ? `<div class="permiso-acciones">
                                 <span class="permiso-acciones-label">Cambiar estado a:</span>
                                 <button class="btn btn-pendiente btn-sm" onclick="actualizarEstadoPermiso('${codigoEscapado}', 'Pendiente')"><i class="fas fa-clock me-1"></i>Pendiente</button>
                                 <button class="btn btn-aprobado btn-sm" onclick="actualizarEstadoPermiso('${codigoEscapado}', 'Aprobado')"><i class="fas fa-check me-1"></i>Aprobado</button>
                                 <button class="btn btn-rechazado btn-sm" onclick="actualizarEstadoPermiso('${codigoEscapado}', 'Rechazado')"><i class="fas fa-times me-1"></i>Rechazado</button>
-                            </div>
+                            </div>` : ''}
                         </div>
                         <div class="card-body-modern">
                             <div style="display: flex; gap: 18px; align-items: flex-start;">

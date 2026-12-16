@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.6.10">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.6.10">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.6.12">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.6.12">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.6.10"></script>
-    <script src="js/supervision-firebase.js?v=3.6.10"></script>
-    <script src="js/supervision-auth.js?v=3.6.10"></script>
+    <script src="js/supervision-catalogos.js?v=3.6.12"></script>
+    <script src="js/supervision-firebase.js?v=3.6.12"></script>
+    <script src="js/supervision-auth.js?v=3.6.12"></script>
 </head>
 
 <body>
@@ -153,7 +153,7 @@
             <div>
                 <div class="sup-section-label">Módulos</div>
                 <div class="sup-modules-grid">
-                    <a class="sup-module-card" href="Reporte de Supervisión.html">
+                    <a class="sup-module-card sup-only-module" href="Reporte de Supervisión.html">
                         <span class="sup-module-icon">
                             <i class="fa-solid fa-clipboard-check"></i>
                         </span>
@@ -164,7 +164,7 @@
                         <i class="fas fa-chevron-right sup-module-arrow"></i>
                     </a>
 
-                    <a class="sup-module-card" href="Seguimiento de Hallazgos.html">
+                    <a class="sup-module-card sup-only-module" href="Seguimiento de Hallazgos.html">
                         <span class="sup-module-icon tone-amber">
                             <i class="fa-solid fa-list-check"></i>
                         </span>
@@ -175,7 +175,7 @@
                         <i class="fas fa-chevron-right sup-module-arrow"></i>
                     </a>
 
-                    <a class="sup-module-card" href="Programación de Supervisiones.html">
+                    <a class="sup-module-card sup-only-module" href="Programación de Supervisiones.html">
                         <span class="sup-module-icon tone-teal">
                             <i class="fa-solid fa-calendar-check"></i>
                         </span>
@@ -186,7 +186,7 @@
                         <i class="fas fa-chevron-right sup-module-arrow"></i>
                     </a>
 
-                    <a class="sup-module-card" href="Datos de Supervisiones.html">
+                    <a class="sup-module-card sup-only-module" href="Datos de Supervisiones.html">
                         <span class="sup-module-icon tone-indigo">
                             <i class="fa-solid fa-chart-line"></i>
                         </span>
@@ -358,6 +358,15 @@
                                 <span class="cuenta-row-copy">
                                     <div class="cuenta-row-title">Gestionar clientes (Portal)</div>
                                     <div class="cuenta-row-sub">Accesos por proyecto / ubicación con cualquier correo</div>
+                                </span>
+                                <i class="fas fa-chevron-right cuenta-row-chevron"></i>
+                            </button>
+
+                            <button type="button" class="cuenta-row-btn" onclick="accionGestionCapitalHumano()">
+                                <span class="cuenta-row-icon"><i class="fas fa-user-tie"></i></span>
+                                <span class="cuenta-row-copy">
+                                    <div class="cuenta-row-title">Gestionar Capital Humano</div>
+                                    <div class="cuenta-row-sub">Cuentas con consulta en Gestión de Empleados por proyecto</div>
                                 </span>
                                 <i class="fas fa-chevron-right cuenta-row-chevron"></i>
                             </button>
@@ -753,7 +762,10 @@
         }
 
         const esAdmin = sesion.role === 'admin';
-        const nombreMostrar = esAdmin ? (sesion.displayName || 'Administrador') : (sesion.supervisor || 'Supervisor');
+        const esCH = sesion.role === 'capital_humano';
+        const nombreMostrar = esAdmin
+            ? (sesion.displayName || 'Administrador')
+            : (sesion.supervisor || (esCH ? 'Capital Humano' : 'Supervisor'));
 
         const avatarEl = document.getElementById('cuentaModalAvatar');
         const nombreEl = document.getElementById('cuentaModalNombre');
@@ -761,15 +773,19 @@
         const emailEl = document.getElementById('cuentaModalEmail');
         const tabBtnAdmin = document.getElementById('cuentaTabBtnAdmin');
         const tabBtnFirebase = document.getElementById('cuentaTabBtnFirebase');
+        const btnCam = document.querySelector('.cuenta-avatar-cam');
+        const photoActions = document.querySelector('.cuenta-photo-actions');
 
         if (avatarEl) {
             pintarAvatarElemento(avatarEl, nombreMostrar, sesion.photoUrl || '');
             avatarEl.classList.toggle('is-admin', esAdmin);
         }
+        if (btnCam) btnCam.style.display = esCH ? 'none' : '';
+        if (photoActions) photoActions.style.display = esCH ? 'none' : '';
         actualizarBotonesFotoModal(sesion.photoUrl || '', _subiendoFotoPerfil);
         aplicarTemaSupervision(document.documentElement.classList.contains('modo-oscuro'), false);
         if (nombreEl) nombreEl.textContent = nombreMostrar;
-        if (rolEl) rolEl.textContent = esAdmin ? 'Administrador' : 'Supervisor';
+        if (rolEl) rolEl.textContent = esAdmin ? 'Administrador' : (esCH ? 'Capital Humano' : 'Supervisor');
         if (emailEl) {
             emailEl.textContent = sesion.email || '';
             emailEl.style.display = sesion.email ? 'block' : 'none';
@@ -948,6 +964,13 @@
         cerrarModalCuenta();
         if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalGestionClientes === 'function') {
             await window.SUPERVISION_AUTH.abrirModalGestionClientes();
+        }
+    }
+
+    async function accionGestionCapitalHumano() {
+        cerrarModalCuenta();
+        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.abrirModalGestionCapitalHumano === 'function') {
+            await window.SUPERVISION_AUTH.abrirModalGestionCapitalHumano();
         }
     }
 
@@ -1206,26 +1229,34 @@
 
         if (sesion) {
             const esAdmin = sesion.role === 'admin';
-            const nombreCompleto = esAdmin ? (sesion.displayName || 'Administrador') : (sesion.supervisor || 'Supervisor');
+            const esCH = sesion.role === 'capital_humano';
+            const nombreCompleto = esAdmin
+                ? (sesion.displayName || 'Administrador')
+                : (sesion.supervisor || (esCH ? 'Capital Humano' : 'Supervisor'));
             const primerNombre = nombreCompleto.split(' ')[0] || nombreCompleto;
 
             if (gate) gate.style.display = 'none';
             if (contenido) contenido.style.display = 'flex';
+            document.querySelectorAll('.sup-only-module').forEach((el) => {
+                el.style.display = esCH ? 'none' : 'flex';
+            });
             if (itemEditor) itemEditor.style.display = esAdmin ? 'flex' : 'none';
-            if (itemEmpleados) itemEmpleados.style.display = esAdmin ? 'flex' : 'none';
+            if (itemEmpleados) itemEmpleados.style.display = (esAdmin || esCH) ? 'flex' : 'none';
 
             if (greetTitle) greetTitle.textContent = `Hola, ${primerNombre}`;
             if (greetSub) {
                 greetSub.textContent = esAdmin
                     ? 'Panel de administración y control operativo en tiempo real'
-                    : 'Tus visitas programadas, reportes y hallazgos en tiempo real';
+                    : (esCH
+                        ? 'Consulta de personal, asistencia, permisos y bienestar por proyecto'
+                        : 'Tus visitas programadas, reportes y hallazgos en tiempo real');
             }
 
             if (btn && lbl) {
                 btn.style.display = 'inline-flex';
                 btn.classList.toggle('is-admin', esAdmin);
                 lbl.textContent = primerNombre;
-                if (roleLbl) roleLbl.textContent = esAdmin ? 'Administrador' : 'Supervisor';
+                if (roleLbl) roleLbl.textContent = esAdmin ? 'Administrador' : (esCH ? 'Capital Humano' : 'Supervisor');
                 if (avatarEl) pintarAvatarElemento(avatarEl, nombreCompleto, sesion.photoUrl || '');
                 btn.title = `Cuenta y seguridad · ${nombreCompleto}`;
             }
@@ -1236,12 +1267,17 @@
                 }).catch(() => {});
             }
 
-            iniciarResumenRapidoMenu(sesion, forzarResumen);
+            if (esCH) {
+                detenerResumenRapidoMenu(true);
+            } else {
+                iniciarResumenRapidoMenu(sesion, forzarResumen);
+            }
         } else {
             cerrarModalCuenta();
             detenerResumenRapidoMenu(true);
             if (contenido) contenido.style.display = 'none';
             if (itemEditor) itemEditor.style.display = 'none';
+            if (itemEmpleados) itemEmpleados.style.display = 'none';
             if (gate) gate.style.display = 'flex';
             if (btn) btn.style.display = 'none';
         }

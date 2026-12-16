@@ -49,10 +49,36 @@ Object.defineProperty(window, 'META_ASISTENCIA', {
     configurable: true
 });
 
-// Todos los usuarios autenticados tienen acceso operativo completo en sus proyectos asignados;
-// solo la creación/edición/eliminación de perfiles y el historial global de auditoría se reservan para administradores.
+function esCapitalHumanoPerfil() {
+    try {
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.esCapitalHumano === 'function') {
+            return window.PB_PERFILES.esCapitalHumano();
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.esCapitalHumano === 'function') {
+            return window.parent.PB_PERFILES.esCapitalHumano();
+        }
+    } catch (e) {}
+    return false;
+}
+
+function esPerfilActivoComodines() {
+    try {
+        const pf = obtenerPerfilActivoSeguro();
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.esPerfilComodines === 'function') {
+            return window.PB_PERFILES.esPerfilComodines(pf);
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.esPerfilComodines === 'function') {
+            return window.parent.PB_PERFILES.esPerfilComodines(pf);
+        }
+        return Boolean(pf && pf.esComodines);
+    } catch (e) {}
+    return false;
+}
+
+// Todos los usuarios operativos (admin/supervisor) tienen edición en sus proyectos;
+// Capital Humano visualiza todos los proyectos sin controles de modificación.
 function isAdminMode() {
-    return true;
+    return !esCapitalHumanoPerfil();
 }
 
 function esAdministradorPerfil() {
@@ -511,6 +537,7 @@ function calcularDatosAsistenciaDia(activos, egresos, ausencias, fechaStr) {
 
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
+        if (a.cubiertaPorComodin) return;
         const fin = a.fechaFin || a.fecha;
         if (fechaStr >= a.fecha && fechaStr <= fin && identidadesActivas.has(a.identidad)) {
             ausentesUnicos.add(a.identidad);
@@ -551,6 +578,7 @@ function calcularRectificacionDiaAsistencia(regActual, activos, egresos, ingreso
 
     const ausentesUnicos = new Set();
     (ausencias || []).forEach(a => {
+        if (a.cubiertaPorComodin) return;
         const fin = a.fechaFin || a.fecha;
         if (a.identidad && fechaStr >= a.fecha && fechaStr <= fin && !egresadosAntesSet.has(a.identidad)) {
             ausentesUnicos.add(a.identidad);

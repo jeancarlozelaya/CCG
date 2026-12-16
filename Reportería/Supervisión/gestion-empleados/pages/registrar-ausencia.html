@@ -41,6 +41,8 @@
     <script>
         let datos = { activos: [], ausencias: [] };
         let nombresActivos = [];
+        let comodinesActivos = [];
+        let esPerfilComodinesActual = false;
 
         $(document).ready(async function() {
             aplicarEstadoAdmin();
@@ -58,6 +60,29 @@
             $(document).on('click', '.btn-quitar-item-ausencia', function() {
                 if (!isAdminMode()) return;
                 $(this).closest('.formulario-item').remove();
+            });
+
+            $(document).on('change', '.chk-cubierta-comodin', function() {
+                const item = $(this).closest('.formulario-item');
+                const on = $(this).is(':checked');
+                item.find('.wrap-select-comodin').toggle(on);
+                const sel = item.find('.select-comodin-cobertura');
+                const inpManual = item.find('.input-comodin-manual');
+                if (!on) {
+                    sel.removeClass('is-invalid is-valid').val('');
+                    inpManual.removeClass('is-invalid is-valid').val('').hide();
+                }
+            });
+
+            $(document).on('change', '.select-comodin-cobertura', function() {
+                const item = $(this).closest('.formulario-item');
+                const val = $(this).val();
+                const inpManual = item.find('.input-comodin-manual');
+                if (val === '__manual__') {
+                    inpManual.show().focus();
+                } else {
+                    inpManual.hide().val('').removeClass('is-invalid is-valid');
+                }
             });
 
             $(document).on('input', '.colaborador-ausencia', function() {
@@ -98,14 +123,65 @@
             $('#alerta-solo-admin').toggle(!admin);
         }
 
+        function escHtml(s) {
+            return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        function construirOpcionesComodines() {
+            let html = '<option value="">Seleccionar comodín...</option>';
+            comodinesActivos.forEach(c => {
+                const label = c.identidad ? `${c.nombre} (${c.identidad})` : c.nombre;
+                html += `<option value="${escHtml(c.identidad || c.nombre)}" data-nombre="${escHtml(c.nombre)}" data-identidad="${escHtml(c.identidad)}">${escHtml(label)}</option>`;
+            });
+            html += '<option value="__manual__">Otro comodín (escribir nombre)...</option>';
+            return html;
+        }
+
         async function cargarDatosLocales() {
             datos = await PB_DB.obtenerDatosPrincipales();
             nombresActivos = (datos.activos || []).map(c => c.nombre);
+            esPerfilComodinesActual = (typeof esPerfilActivoComodines === 'function') ? esPerfilActivoComodines() : false;
+            if (!esPerfilComodinesActual) {
+                try {
+                    const perfilesApi = window.PB_PERFILES || (window.parent && window.parent.PB_PERFILES);
+                    if (perfilesApi && typeof perfilesApi.obtenerActivosComodines === 'function') {
+                        comodinesActivos = await perfilesApi.obtenerActivosComodines(false);
+                    }
+                } catch (e) {
+                    comodinesActivos = [];
+                }
+                const optsHtml = construirOpcionesComodines();
+                $('.select-comodin-cobertura').each(function() {
+                    const prev = $(this).val();
+                    $(this).html(optsHtml);
+                    if (prev) $(this).val(prev);
+                });
+            }
         }
 
         function agregarFormularioAusencia() {
             const esPrimero = $('#contenedor-formularios-ausencia .formulario-item').length === 0;
             const btnQuitar = esPrimero ? '' : '<button type="button" class="btn btn-danger btn-quitar-item btn-quitar-item-ausencia" title="Quitar registro"><i class="fas fa-times"></i></button>';
+            const uid = 'com_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+            const bloqueComodinHtml = esPerfilComodinesActual ? '' : `
+                    <div class="row align-items-end pt-1">
+                        <div class="col-md-5 mb-2">
+                            <div class="form-check form-switch">
+                                <input class="form-check-input chk-cubierta-comodin" type="checkbox" role="switch" id="${uid}">
+                                <label class="form-check-label fw-semibold small" for="${uid}">
+                                    <i class="fas fa-user-shield text-success me-1"></i>¿Ausencia cubierta por un comodín?
+                                </label>
+                            </div>
+                            <div class="form-text mt-0" style="font-size: 0.74rem;">Si la cubre un comodín, la ausencia queda registrada sin bajar la asistencia del proyecto.</div>
+                        </div>
+                        <div class="col-md-7 mb-2 wrap-select-comodin" style="display: none;">
+                            <label class="form-label small fw-semibold mb-1">Comodín que cubre la ausencia *</label>
+                            <select class="form-select form-select-sm select-comodin-cobertura">
+                                ${construirOpcionesComodines()}
+                            </select>
+                            <input type="text" class="form-control form-control-sm mt-2 input-comodin-manual" placeholder="Escriba el nombre completo del comodín..." style="display: none;">
+                        </div>
+                    </div>`;
 
             $('#contenedor-formularios-ausencia').append(`
                 <div class="formulario-item">
@@ -142,12 +218,12 @@
                             <textarea class="form-control observaciones-ausencia" rows="1"></textarea>
                         </div>
                     </div>
+                    ${bloqueComodinHtml}
                 </div>`);
         }
 
         async function registrarAusenciaOffline() {
             if (!isAdminMode()) {
-                Swal.fire('Acceso restringido', 'Active el Modo Administrador para registrar ausencias.', 'warning');
                 return;
             }
 
@@ -169,6 +245,33 @@
                 const colaborador = item.find('.colaborador-ausencia').val().trim();
                 const motivo = item.find('.motivo-ausencia').val();
                 const observaciones = item.find('.observaciones-ausencia').val().trim();
+
+                let cubiertaPorComodin = false;
+                let comodinIdentidad = '';
+                let comodinNombre = '';
+                if (!esPerfilComodinesActual && item.find('.chk-cubierta-comodin').is(':checked')) {
+                    cubiertaPorComodin = true;
+                    const $sel = item.find('.select-comodin-cobertura');
+                    const valSel = $sel.val();
+                    if (!valSel) {
+                        $sel.addClass('is-invalid');
+                        Swal.fire('Comodín requerido', `Selecciona el comodín que cubre la ausencia #${index + 1}.`, 'warning');
+                        itemValido = false;
+                    } else if (valSel === '__manual__') {
+                        const nomManual = (item.find('.input-comodin-manual').val() || '').trim();
+                        if (!nomManual) {
+                            item.find('.input-comodin-manual').addClass('is-invalid');
+                            Swal.fire('Comodín requerido', `Escribe el nombre del comodín en la ausencia #${index + 1}.`, 'warning');
+                            itemValido = false;
+                        } else {
+                            comodinNombre = nomManual;
+                        }
+                    } else {
+                        const opt = $sel.find('option:selected');
+                        comodinIdentidad = opt.attr('data-identidad') || '';
+                        comodinNombre = opt.attr('data-nombre') || opt.text();
+                    }
+                }
 
                 if (itemValido) {
                     const colInfo = datos.activos.find(c => c.nombre.toLowerCase() === colaborador.toLowerCase());
@@ -203,7 +306,10 @@
                                 fechaNacimiento: colInfo.fechaNacimiento || '',
                                 sexo: colInfo.sexo || '',
                                 motivo,
-                                observaciones
+                                observaciones,
+                                cubiertaPorComodin,
+                                comodinIdentidad,
+                                comodinNombre
                             });
                         }
                     }
@@ -227,7 +333,7 @@
 
             await PB_DB.agregarPendiente({
                 titulo: `Registrar ${lista.length} Ausencia(s)`,
-                detalle: lista.map(a => `${a.colaborador} (${a.motivo}, ${a.diasIncapacidad}d)`).join(', '),
+                detalle: lista.map(a => `${a.colaborador} (${a.motivo}, ${a.diasIncapacidad}d${a.cubiertaPorComodin ? ', cubierta por ' + (a.comodinNombre || 'comodín') : ''})`).join(', '),
                 destino: 'principal',
                 accion: 'registrar_ausencias_masivo',
                 payload: { datos: JSON.stringify(payloadParaEnviar) }
@@ -247,6 +353,9 @@
                     motivo: a.motivo,
                     diasIncapacidad: a.diasIncapacidad,
                     observaciones: a.observaciones,
+                    cubiertaPorComodin: Boolean(a.cubiertaPorComodin),
+                    comodinIdentidad: a.cubiertaPorComodin ? (a.comodinIdentidad || '') : '',
+                    comodinNombre: a.cubiertaPorComodin ? (a.comodinNombre || '') : '',
                     modificadoPor: autor.nombre || '',
                     modificadoPorFoto: autor.foto || '',
                     modificadoEn: ahoraIso,

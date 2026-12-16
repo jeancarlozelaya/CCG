@@ -148,6 +148,7 @@
             $('#btn-descargar-pdf-asistencia').on('click', descargarPDFAsistencia);
 
             $(document).on('click', '.btn-delete-asistencia', function() {
+                if (!isAdminMode()) return;
                 eliminarAsistenciaOffline($(this).data('fecha'));
             });
 
@@ -156,6 +157,7 @@
 
         async function cargarYRenderizar(inicializarFiltros = false) {
             datos = await PB_DB.obtenerDatosPrincipales();
+            $('.col-acciones-asistencia').toggle(isAdminMode());
             if (inicializarFiltros) popularFiltrosAsistencia();
             const mes = parseInt($('#filtro-mes-asistencia').val(), 10);
             const ano = parseInt($('#filtro-ano-asistencia').val(), 10);
@@ -184,9 +186,10 @@
                 return f.getMonth() === mes && f.getFullYear() === ano;
             }).sort((a, b) => b.fecha.localeCompare(a.fecha));
 
+            const puedeEditar = isAdminMode();
             const tabla = $('#tabla-asistencia').empty();
             if (lista.length === 0) {
-                tabla.append('<tr><td colspan="8" class="text-center">No hay registros de asistencia para este mes.</td></tr>');
+                tabla.append(`<tr><td colspan="${puedeEditar ? 8 : 7}" class="text-center">No hay registros de asistencia para este mes.</td></tr>`);
             } else {
                 lista.forEach(reg => {
                     const presentes = Number(reg.presentes || 0);
@@ -197,7 +200,10 @@
                     if (pctNum < 90) badgeColor = 'danger';
                     const faltan = Math.max(0, META_ASISTENCIA - presentes);
                     const metaInfo = faltan > 0 ? ` (faltan ${faltan})` : '';
-                    const pendBadge = reg._pendienteSync ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
+                    const pendBadge = (puedeEditar && reg._pendienteSync) ? ' <span class="badge-offline-pending">Pendiente</span>' : '';
+                    const tdAccion = puedeEditar
+                        ? `<td><button class="btn btn-danger btn-sm btn-action btn-delete-asistencia" data-fecha="${reg.fecha}" title="Eliminar día"><i class="fas fa-trash"></i></button></td>`
+                        : '';
 
                     tabla.append(`
                         <tr>
@@ -208,11 +214,7 @@
                             <td>${reg.ingresos || 0}</td>
                             <td>${presentes}</td>
                             <td><span class="badge bg-${badgeColor}">${pct}%${metaInfo}</span></td>
-                            <td>
-                                <button class="btn btn-danger btn-sm btn-action btn-delete-asistencia" data-fecha="${reg.fecha}" title="Eliminar día">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </td>
+                            ${tdAccion}
                         </tr>`);
                 });
             }

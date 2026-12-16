@@ -215,6 +215,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSupCapitalHumanoAcceso(data) {
+      return data.keys().hasAll([
+          'email', 'nombre', 'puesto', 'estado', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'email', 'nombre', 'puesto', 'estado', 'linkedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEmailId(data.email) &&
+        isValidString(data.nombre, 2, 100) &&
+        isValidString(data.puesto, 0, 120) &&
+        data.estado in ['Activo', 'Deshabilitado'] &&
+        (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidSupConfig(data) {
       return data.keys().hasAll(['version', 'updatedAt']) &&
         data.keys().hasOnly(['version', 'updatedAt']) &&
@@ -861,6 +877,36 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidEmailId(email) && isValidSupClienteAcceso(incoming()) &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isSignedIn() &&
+            request.auth.token.email is string &&
+            authEmailLower() == email &&
+            existing().estado == 'Activo' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
+            incoming().linkedUid == request.auth.uid
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidEmailId(email);
+    }
+
+    // 12. Capital Humano Allowlist (Admin Full Control, Own-Doc Read & UID Link Only, Isolated from Supervision Data)
+    match /sup_capital_humano_accesos/{email} {
+      allow get: if isValidEmailId(email) && (
+        isAdmin() ||
+        (isSignedIn() && request.auth.token.email is string && authEmailLower() == email)
+      );
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isAdmin() && isValidEmailId(email) &&
+        isValidSupCapitalHumanoAcceso(incoming()) &&
+        incoming().email == email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidEmailId(email) && isValidSupCapitalHumanoAcceso(incoming()) &&
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&

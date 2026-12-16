@@ -28,16 +28,16 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             $(document).on('click', '.btn-historial-egresado', function(e) {
                 e.stopPropagation();
-                mostrarDetalleColaboradorCompleto($(this).data('identidad'), true);
+                mostrarDetalleColaboradorCompleto($(this).attr('data-identidad'), true);
             });
             $(document).on('click', '.btn-contacto-egresado', function(e) {
                 e.stopPropagation();
-                mostrarContactosEgresado($(this).data('identidad'));
+                mostrarContactosEgresado($(this).attr('data-identidad'));
             });
             $(document).on('click', '.btn-reingreso', function(e) {
                 e.stopPropagation();
                 if (!isAdminMode()) return;
-                reingresarColaborador($(this).data('identidad'));
+                reingresarColaborador($(this).attr('data-identidad'));
             });
 
             if (syncChannel) {
@@ -629,7 +629,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'pb-swal-photo-popup animated fadeInDown',
+                    popup: 'animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -850,7 +850,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'pb-swal-photo-popup animated fadeInDown',
+                    popup: 'animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {

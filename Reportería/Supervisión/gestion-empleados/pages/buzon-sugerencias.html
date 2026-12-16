@@ -161,8 +161,9 @@
             });
 
             $(document).on('click', '.sugerencia-avatar-click', function() {
-                const identidad = $(this).data('identidad');
-                abrirHistorialColaborador(identidad);
+                const identidad = $(this).attr('data-identidad') || '';
+                const nombre = $(this).attr('data-nombre') || '';
+                abrirHistorialColaborador(identidad, nombre);
             });
 
             if (syncChannel) {
@@ -196,6 +197,46 @@
 
         function escapeHtmlBr(s) {
             return escapeHtml(s).replace(/\n/g, '<br>');
+        }
+
+        function normalizarIdStr(v) {
+            return String(v || '').replace(/\D/g, '');
+        }
+
+        function normalizarNombreStr(v) {
+            return String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+        }
+
+        function coincideId(a, b) {
+            const na = normalizarIdStr(a);
+            const nb = normalizarIdStr(b);
+            if (na && nb) return na === nb;
+            const sa = String(a || '').trim().toLowerCase();
+            const sb = String(b || '').trim().toLowerCase();
+            return Boolean(sa && sb && sa === sb);
+        }
+
+        function buscarColaboradorBuzon(identidad, nombre) {
+            const matchEn = (lista) => {
+                if (!Array.isArray(lista)) return null;
+                if (identidad) {
+                    const porId = lista.find(c => coincideId(c.identidad, identidad));
+                    if (porId) return porId;
+                }
+                if (nombre && normalizarNombreStr(nombre) !== 'anonimo') {
+                    const nomNorm = normalizarNombreStr(nombre);
+                    if (nomNorm) {
+                        const porNom = lista.find(c => normalizarNombreStr(c.nombre) === nomNorm);
+                        if (porNom) return porNom;
+                    }
+                }
+                return null;
+            };
+            const act = matchEn(colaboradoresActivos);
+            if (act) return { colaborador: act, esEgresado: false };
+            const egr = matchEn(colaboradoresEgresos);
+            if (egr) return { colaborador: egr, esEgresado: true };
+            return null;
         }
 
         async function cargarPermisosCache() {
@@ -359,10 +400,8 @@
                 const iniciales = nombreSeguro.split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase();
                 let colorFondo = '#3498db';
 
-                let colaborador = colaboradoresActivos.find(c => c.identidad === sug.identidad);
-                if (!colaborador) {
-                    colaborador = colaboradoresEgresos.find(c => c.identidad === sug.identidad);
-                }
+                const encCol = buscarColaboradorBuzon(sug.identidad, nombreSeguro);
+                const colaborador = encCol ? encCol.colaborador : null;
                 if (colaborador && colaborador.fotoUrl) {
                     fotoUrl = colaborador.fotoUrl;
                 }
@@ -373,12 +412,13 @@
 
                 const fechaFormateada = formatearFecha(sug.fecha);
                 const horaFormateada = formatearHoraDesdeFecha(sug.fecha);
-                const identidadAttr = escapeHtml(sug.identidad || '');
+                const identidadAttr = escapeHtml((colaborador && colaborador.identidad) || sug.identidad || '');
+                const nombreAttr = escapeHtml(nombreSeguro);
                 const esVista = Boolean(sug.vista);
 
                 const fotoHtml = fotoUrl
-                    ? `<img loading="lazy" decoding="async" src="${escapeHtml(fotoUrl)}" class="sugerencia-avatar sugerencia-avatar-click" data-identidad="${identidadAttr}" alt="${escapeHtml(nombreSeguro)}" onerror="this.outerHTML='<div class=\\'sugerencia-avatar-placeholder sugerencia-avatar-click\\' data-identidad=\\'${identidadAttr}\\' style=\\'background:${colorFondo};\\'>${escapeHtml(iniciales)}</div>'">`
-                    : `<div class="sugerencia-avatar-placeholder sugerencia-avatar-click" data-identidad="${identidadAttr}" style="background: ${colorFondo};">${escapeHtml(iniciales)}</div>`;
+                    ? `<img loading="lazy" decoding="async" src="${escapeHtml(fotoUrl)}" class="sugerencia-avatar sugerencia-avatar-click" data-identidad="${identidadAttr}" data-nombre="${nombreAttr}" alt="${nombreAttr}" title="Ver historial del colaborador" onerror="this.outerHTML='<div class=\\'sugerencia-avatar-placeholder sugerencia-avatar-click\\' data-identidad=\\'${identidadAttr}\\' data-nombre=\\'${nombreAttr}\\' title=\\'Ver historial del colaborador\\' style=\\'background:${colorFondo};\\'>${escapeHtml(iniciales)}</div>'">`
+                    : `<div class="sugerencia-avatar-placeholder sugerencia-avatar-click" data-identidad="${identidadAttr}" data-nombre="${nombreAttr}" title="Ver historial del colaborador" style="background: ${colorFondo};">${escapeHtml(iniciales)}</div>`;
 
                 const estadoBadge = esVista
                     ? `<span class="sugerencia-badge-vista"><i class="fas fa-check-double me-1"></i>Vista</span>`
@@ -517,38 +557,36 @@
             });
         }
 
-        function abrirHistorialColaborador(identidad) {
-            if (!identidad) {
-                Swal.fire('Error', 'No se pudo identificar al colaborador.', 'error');
+        function abrirHistorialColaborador(identidad, nombre = '') {
+            if (!identidad && (!nombre || normalizarNombreStr(nombre) === 'anonimo')) {
+                Swal.fire('Sugerencia anónima', 'Esta sugerencia fue enviada de forma anónima.', 'info');
                 return;
             }
-            let colaborador = colaboradoresActivos.find(c => c.identidad === identidad);
-            let esEgresado = false;
-            if (!colaborador) {
-                colaborador = colaboradoresEgresos.find(c => c.identidad === identidad);
-                esEgresado = true;
-            }
-            if (!colaborador) {
-                Swal.fire('Error', 'No se encontró información del colaborador.', 'error');
+            const encontrado = buscarColaboradorBuzon(identidad, nombre);
+            if (!encontrado || !encontrado.colaborador) {
+                Swal.fire('No encontrado', 'No se encontró información de este colaborador en la base local.', 'info');
                 return;
             }
-            mostrarDetalleColaboradorCompleto(identidad, esEgresado);
+            mostrarDetalleColaboradorCompleto(encontrado.colaborador, encontrado.esEgresado);
         }
 
         // ==================== MODAL HISTORIAL COMPLETO (CON PESTAÑA PERMISOS APROBADOS) ====================
-        function mostrarDetalleColaboradorCompleto(identidad, esEgresado = false) {
-            const colaborador = esEgresado
-                ? colaboradoresEgresos.find(c => c.identidad === identidad)
-                : colaboradoresActivos.find(c => c.identidad === identidad);
+        function mostrarDetalleColaboradorCompleto(identidadOColab, esEgresado = false) {
+            let colaborador = (identidadOColab && typeof identidadOColab === 'object') ? identidadOColab : null;
+            if (!colaborador) {
+                const enc = buscarColaboradorBuzon(identidadOColab, '');
+                if (enc) { colaborador = enc.colaborador; esEgresado = enc.esEgresado; }
+            }
             if (!colaborador) return;
+            const idCol = colaborador.identidad || '';
 
-            const historialAusencias = ausencias.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
+            const historialAusencias = ausencias.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
             const historialPermisos = (solicitudesPermisos || [])
-                .filter(p => p.identidad === identidad && p.estado === 'Aprobado')
+                .filter(p => coincideId(p.identidad, idCol) && p.estado === 'Aprobado')
                 .sort((a, b) => new Date(b.fechaPermiso || b.fechaSolicitud) - new Date(a.fechaPermiso || a.fechaSolicitud));
-            const historialDisciplina = disciplina.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
-            const historialEvaluaciones = evaluaciones.filter(d => d.identidad === identidad).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
-            const historialIncidentes = incidentes.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
+            const historialDisciplina = disciplina.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
+            const historialEvaluaciones = evaluaciones.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
+            const historialIncidentes = incidentes.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
 
             const estadoColor = esEgresado ? '#e74c3c' : '#2ecc71';
             const estadoIcono = esEgresado ? 'fa-user-slash' : 'fa-user-check';

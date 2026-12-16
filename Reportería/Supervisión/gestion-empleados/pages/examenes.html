@@ -538,7 +538,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             $(document).off('click', '.examen-auxiliar-card').on('click', '.examen-auxiliar-card', function(e) {
                 if ($(e.target).closest('a').length) return;
-                mostrarHistorialAuxiliar($(this).data('identidad'));
+                mostrarHistorialAuxiliar($(this).attr('data-identidad'));
             });
 
             $('#switch-auto-refresh').off('change').on('change', function() {
@@ -643,7 +643,14 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     }
                 });
                 if (!res.isConfirmed || !res.value) return;
-                Swal.fire({ title: 'Guardando tema...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                const _ovEx = document.getElementById('overlay') || (window.parent && window.parent.document && window.parent.document.getElementById('overlay'));
+                if (_ovEx) {
+                    const _h4 = _ovEx.querySelector('#loadingMessage h4');
+                    const _p = _ovEx.querySelector('#loadingMessage p');
+                    if (_h4) _h4.textContent = 'Guardando tema...';
+                    if (_p) _p.textContent = 'Actualizando configuración en el servidor.';
+                    _ovEx.style.display = 'flex';
+                }
                 try {
                     const url = (window.PB_PERFILES && window.PB_PERFILES.obtenerScriptUrl()) || obtenerUrlServidorGlobal();
                     const autor = typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
@@ -664,8 +671,10 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     const d = await r.json();
                     if (!d || d.success === false || d.error) throw new Error((d && (d.error || d.mensaje)) || 'No se pudo guardar el tema.');
                     actualizarBadgeTemaActivo({ tema: res.value.tema, activo: res.value.activo });
+                    if (_ovEx) _ovEx.style.display = 'none';
                     Swal.fire({ icon: 'success', title: 'Tema actualizado', text: res.value.activo ? 'El registro de participación ya está activo.' : 'El tema fue guardado en estado pausado.', timer: 1800, showConfirmButton: false });
                 } catch (err) {
+                    if (_ovEx) _ovEx.style.display = 'none';
                     Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo conectar con el servidor.' });
                 }
             });

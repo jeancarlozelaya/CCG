@@ -510,7 +510,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             });
 
             $('.encuesta-card').off('click').on('click', function() {
-                mostrarHistorialEncuestasColaborador($(this).data('identidad'));
+                mostrarHistorialEncuestasColaborador($(this).attr('data-identidad'));
             });
         }
 

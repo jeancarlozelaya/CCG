@@ -66,8 +66,9 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             });
 
             $(document).on('click', '.carnet-avatar-click', function() {
-                const identidad = $(this).data('identidad');
-                abrirHistorialColaborador(identidad);
+                const identidad = $(this).attr('data-identidad') || '';
+                const nombre = $(this).attr('data-nombre') || '';
+                abrirHistorialColaborador(identidad, nombre);
             });
 
             $(document).on('click', '.img-evidencia-click', function() {
@@ -118,6 +119,91 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
         function escapeHtmlBr(s) {
             return escapeHtml(s).replace(/\n/g, '<br>');
+        }
+
+        function normalizarIdStr(v) {
+            return String(v || '').replace(/\D/g, '');
+        }
+
+        function normalizarNombreStr(v) {
+            return String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+        }
+
+        function coincideId(a, b) {
+            const na = normalizarIdStr(a);
+            const nb = normalizarIdStr(b);
+            if (na && nb) return na === nb;
+            const sa = String(a || '').trim().toLowerCase();
+            const sb = String(b || '').trim().toLowerCase();
+            return Boolean(sa && sb && sa === sb);
+        }
+
+        function buscarColaboradorCarnet(identidad, nombre) {
+            const matchEn = (lista) => {
+                if (!Array.isArray(lista)) return null;
+                if (identidad) {
+                    const porId = lista.find(c => coincideId(c.identidad, identidad));
+                    if (porId) return porId;
+                }
+                if (nombre) {
+                    const nomNorm = normalizarNombreStr(nombre);
+                    if (nomNorm) {
+                        const porNom = lista.find(c => normalizarNombreStr(c.nombre) === nomNorm);
+                        if (porNom) return porNom;
+                    }
+                }
+                return null;
+            };
+            const act = matchEn(colaboradoresActivos);
+            if (act) return { colaborador: act, esEgresado: false };
+            const egr = matchEn(colaboradoresEgresos);
+            if (egr) return { colaborador: egr, esEgresado: true };
+            return null;
+        }
+
+        function calcularTiempoEnOrganizacion(fechaInicio) {
+            if (!fechaInicio) return 'Sin fecha de ingreso';
+            const fStr = String(fechaInicio).trim();
+            let d = null;
+            if (/^\d{4}-\d{2}-\d{2}/.test(fStr)) {
+                const p = fStr.slice(0, 10).split('-').map(Number);
+                d = new Date(p[0], p[1] - 1, p[2]);
+            } else if (/^\d{1,2}\/\d{1,2}\/\d{4}/.test(fStr)) {
+                const p = fStr.split('/').map(Number);
+                d = new Date(p[2], p[1] - 1, p[0]);
+            } else {
+                const parsed = new Date(fStr);
+                if (!isNaN(parsed.getTime())) d = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+            }
+            if (!d || isNaN(d.getTime())) return 'Sin fecha de ingreso';
+
+            const hoy = new Date();
+            const hoySinHora = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+            if (d > hoySinHora) return 'Próximo ingreso';
+
+            let anios = hoySinHora.getFullYear() - d.getFullYear();
+            let meses = hoySinHora.getMonth() - d.getMonth();
+            let dias = hoySinHora.getDate() - d.getDate();
+
+            if (dias < 0) {
+                meses--;
+                const ultimoDiaMesAnt = new Date(hoySinHora.getFullYear(), hoySinHora.getMonth(), 0).getDate();
+                dias += ultimoDiaMesAnt;
+            }
+            if (meses < 0) {
+                anios--;
+                meses += 12;
+            }
+
+            const partes = [];
+            if (anios > 0) partes.push(anios + (anios === 1 ? ' año' : ' años'));
+            if (meses > 0) partes.push(meses + (meses === 1 ? ' mes' : ' meses'));
+            if (anios === 0 && meses === 0) {
+                partes.push(dias <= 0 ? 'Menos de 1 día' : (dias + (dias === 1 ? ' día' : ' días')));
+            } else if (anios === 0 && dias > 0) {
+                partes.push(dias + (dias === 1 ? ' día' : ' días'));
+            }
+            return partes.join(', ');
         }
 
         async function cargarPermisosCache() {
@@ -325,18 +411,24 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 const nombreSeguro = sol.colaborador || sol.nombre || 'Sin nombre';
                 const iniciales = nombreSeguro.split(' ').map(p => p[0]).join('').substring(0, 2).toUpperCase();
 
-                let colaborador = colaboradoresActivos.find(c => c.identidad === sol.identidad)
-                    || colaboradoresEgresos.find(c => c.identidad === sol.identidad);
+                const encontrado = buscarColaboradorCarnet(sol.identidad, nombreSeguro);
+                const colaborador = encontrado ? encontrado.colaborador : null;
 
                 const fotoUrl = colaborador && colaborador.fotoUrl ? colaborador.fotoUrl : '';
                 const colores = ['#16a085', '#3498db', '#2ecc71', '#e67e22', '#9b59b6', '#2c3e50'];
                 const colorFondo = colores[nombreSeguro.length % colores.length];
 
-                const identidadAttr = escapeHtml(sol.identidad || '');
+                const identidadAttr = escapeHtml((colaborador && colaborador.identidad) || sol.identidad || '');
+                const nombreAttr = escapeHtml(nombreSeguro);
+                const tiempoCalculado = colaborador && colaborador.fechaInicio
+                    ? calcularTiempoEnOrganizacion(colaborador.fechaInicio)
+                    : 'Sin fecha de ingreso';
+                const motivoTexto = (sol.motivo || '').trim() || 'Sin especificar';
+                const observacionesTexto = (sol.observaciones || '').trim();
                 const keyAttr = escapeHtml(key);
                 const fotoHtml = fotoUrl
-                    ? `<img loading="lazy" decoding="async" src="${escapeHtml(fotoUrl)}" class="carnet-avatar carnet-avatar-click" data-identidad="${identidadAttr}" alt="${escapeHtml(nombreSeguro)}" onerror="this.outerHTML='<div class=\\'carnet-avatar-placeholder carnet-avatar-click\\' data-identidad=\\'${identidadAttr}\\' style=\\'background:${colorFondo};\\'>${escapeHtml(iniciales)}</div>'">`
-                    : `<div class="carnet-avatar-placeholder carnet-avatar-click" data-identidad="${identidadAttr}" style="background: ${colorFondo};">${escapeHtml(iniciales)}</div>`;
+                    ? `<img loading="lazy" decoding="async" src="${escapeHtml(fotoUrl)}" class="carnet-avatar carnet-avatar-click" data-identidad="${identidadAttr}" data-nombre="${nombreAttr}" alt="${nombreAttr}" title="Ver historial del colaborador" onerror="this.outerHTML='<div class=\\'carnet-avatar-placeholder carnet-avatar-click\\' data-identidad=\\'${identidadAttr}\\' data-nombre=\\'${nombreAttr}\\' title=\\'Ver historial del colaborador\\' style=\\'background:${colorFondo};\\'>${escapeHtml(iniciales)}</div>'">`
+                    : `<div class="carnet-avatar-placeholder carnet-avatar-click" data-identidad="${identidadAttr}" data-nombre="${nombreAttr}" title="Ver historial del colaborador" style="background: ${colorFondo};">${escapeHtml(iniciales)}</div>`;
 
                 const fechaFormateada = formatearFecha(sol.fechaSolicitud);
                 const horaFormateada = formatearHoraDesdeFecha(sol.fechaSolicitud);
@@ -410,10 +502,10 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                             </h5>
                                             <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;">
                                                 ${sol.identidad ? `<span class="carnet-detalle-item"><i class="fas fa-id-card"></i>${escapeHtml(sol.identidad)}</span>` : ''}
-                                                <span class="carnet-detalle-item"><i class="fas fa-hourglass-half"></i>Tiempo: ${escapeHtml(sol.tiempoOrganizacion || 'N/D')}</span>
-                                                <span class="carnet-detalle-item"><i class="fas fa-id-badge"></i>¿Tenía carnet?: ${escapeHtml(sol.teniaCarnet || 'N/D')}</span>
-                                                <span class="carnet-detalle-item"><i class="fas fa-address-card"></i>¿Tiene anterior?: ${escapeHtml(sol.tieneCarnetAnterior || 'N/A')}</span>
+                                                <span class="carnet-detalle-item"><i class="fas fa-hourglass-half"></i>Tiempo: ${escapeHtml(tiempoCalculado)}</span>
+                                                <span class="carnet-detalle-item"><i class="fas fa-id-badge"></i>Motivo: ${escapeHtml(motivoTexto)}</span>
                                             </div>
+                                            ${observacionesTexto ? `<div class="carnet-observaciones-box" style="background:#f8f9fa;border-left:3px solid #16a085;border-radius:6px;padding:7px 11px;margin:4px 0 8px;font-size:0.86rem;color:#34495e;line-height:1.45;"><strong><i class="fas fa-comment-alt me-1 text-muted"></i>Observaciones:</strong> ${escapeHtmlBr(observacionesTexto)}</div>` : ''}
                                         </div>
                                         ${firmaHtml}
                                     </div>
@@ -448,8 +540,15 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         async function enviarMarcadoVista(items, descripcion) {
             if (navigator.onLine) {
                 try {
+                    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+                        ? window.PB_PERFILES.obtenerActivo()
+                        : null;
+                    const autor = typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup() : { nombre: '', foto: '' };
                     const body = new URLSearchParams();
-                    body.append('accion', 'marcar_vista_carnet');
+                    body.append('accion', 'marcar_vista_carnets');
+                    if (perfil && perfil.id) body.append('perfilId', perfil.id);
+                    if (perfil && perfil.spreadsheetId) body.append('spreadsheetId', perfil.spreadsheetId);
+                    if (autor.nombre) body.append('autorNombre', autor.nombre);
                     body.append('items', JSON.stringify(items));
 
                     const resp = await fetchConReintento(CARNETS_SCRIPT_URL, {
@@ -583,16 +682,19 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             const filasExcel = seleccionadas.map((s, idx) => {
                 const fecha = formatearFecha(s.fechaSolicitud);
                 const hora = formatearHoraDesdeFecha(s.fechaSolicitud);
+                const enc = buscarColaboradorCarnet(s.identidad, s.colaborador || s.nombre);
+                const tiempoCalc = enc && enc.colaborador && enc.colaborador.fechaInicio
+                    ? calcularTiempoEnOrganizacion(enc.colaborador.fechaInicio)
+                    : 'Sin fecha de ingreso';
                 return {
                     "N°": idx + 1,
                     "Fecha de Solicitud": hora ? `${fecha} ${hora}` : fecha,
-                    "Colaborador": s.colaborador || "",
+                    "Colaborador": s.colaborador || s.nombre || "",
                     "Identidad": s.identidad || "",
-                    "Tiempo en la Organización": s.tiempoOrganizacion || "",
-                    "¿Tenía Carnet Antes?": s.teniaCarnet || "",
-                    "¿Tiene el Carnet Anterior?": s.tieneCarnetAnterior || "",
+                    "Tiempo en la Organización": tiempoCalc,
+                    "Motivo": s.motivo || "",
+                    "Observaciones": s.observaciones || "",
                     "Fotos de Evidencia": s.fotos || "",
-                    "Firma del Solicitante": s.firma || "",
                     "Estado": s.vista ? "Vista" : "Nueva"
                 };
             });
@@ -653,37 +755,35 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             }
         }
 
-        function abrirHistorialColaborador(identidad) {
-            if (!identidad) {
+        function abrirHistorialColaborador(identidad, nombre = '') {
+            if (!identidad && !nombre) {
                 Swal.fire('Sin identidad', 'Esta solicitud no tiene número de identidad asociado.', 'info');
                 return;
             }
-            let colaborador = colaboradoresActivos.find(c => c.identidad === identidad);
-            let esEgresado = false;
-            if (!colaborador) {
-                colaborador = colaboradoresEgresos.find(c => c.identidad === identidad);
-                esEgresado = true;
-            }
-            if (!colaborador) {
+            const encontrado = buscarColaboradorCarnet(identidad, nombre);
+            if (!encontrado || !encontrado.colaborador) {
                 Swal.fire('No encontrado', 'No se encontró información de este colaborador en la base local.', 'info');
                 return;
             }
-            mostrarDetalleColaboradorCompleto(identidad, esEgresado);
+            mostrarDetalleColaboradorCompleto(encontrado.colaborador, encontrado.esEgresado);
         }
 
-        function mostrarDetalleColaboradorCompleto(identidad, esEgresado = false) {
-            const colaborador = esEgresado
-                ? colaboradoresEgresos.find(c => c.identidad === identidad)
-                : colaboradoresActivos.find(c => c.identidad === identidad);
+        function mostrarDetalleColaboradorCompleto(identidadOColab, esEgresado = false) {
+            let colaborador = (identidadOColab && typeof identidadOColab === 'object') ? identidadOColab : null;
+            if (!colaborador) {
+                const enc = buscarColaboradorCarnet(identidadOColab, '');
+                if (enc) { colaborador = enc.colaborador; esEgresado = enc.esEgresado; }
+            }
             if (!colaborador) return;
+            const idCol = colaborador.identidad || '';
 
-            const historialAusencias = ausencias.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
+            const historialAusencias = ausencias.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fecha) - new Date(a.fecha));
             const historialPermisos = (solicitudesPermisos || [])
-                .filter(p => p.identidad === identidad && p.estado === 'Aprobado')
+                .filter(p => coincideId(p.identidad, idCol) && p.estado === 'Aprobado')
                 .sort((a, b) => new Date(b.fechaPermiso || b.fechaSolicitud) - new Date(a.fechaPermiso || a.fechaSolicitud));
-            const historialDisciplina = disciplina.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
-            const historialEvaluaciones = evaluaciones.filter(d => d.identidad === identidad).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
-            const historialIncidentes = incidentes.filter(d => d.identidad === identidad).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
+            const historialDisciplina = disciplina.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fechaFalta) - new Date(a.fechaFalta));
+            const historialEvaluaciones = evaluaciones.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(a.fechaEvaluacion) - new Date(b.fechaEvaluacion));
+            const historialIncidentes = incidentes.filter(d => coincideId(d.identidad, idCol)).sort((a,b) => new Date(b.fechaIncidente) - new Date(a.fechaIncidente));
 
             const estadoColor = esEgresado ? '#e74c3c' : '#2ecc71';
             const estadoIcono = esEgresado ? 'fa-user-slash' : 'fa-user-check';

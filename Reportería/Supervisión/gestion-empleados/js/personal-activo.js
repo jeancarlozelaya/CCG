@@ -28,21 +28,21 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             $(document).on('click', '.btn-contacto', function(e) {
                 e.stopPropagation();
-                mostrarContactos($(this).data('identidad'));
+                mostrarContactos($(this).attr('data-identidad'));
             });
             $(document).on('click', '.btn-historial', function(e) {
                 e.stopPropagation();
-                mostrarDetalleColaboradorCompleto($(this).data('identidad'), false);
+                mostrarDetalleColaboradorCompleto($(this).attr('data-identidad'), false);
             });
             $(document).on('click', '.btn-edit', function(e) {
                 e.stopPropagation();
                 if (!isAdminMode()) return;
-                editarColaborador($(this).data('identidad'));
+                editarColaborador($(this).attr('data-identidad'));
             });
             $(document).on('click', '.btn-delete', function(e) {
                 e.stopPropagation();
                 if (!isAdminMode()) return;
-                eliminarColaborador($(this).data('identidad'));
+                eliminarColaborador($(this).attr('data-identidad'));
             });
 
             if (syncChannel) {
@@ -629,7 +629,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'pb-swal-photo-popup animated fadeInDown',
+                    popup: 'animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {
@@ -847,7 +847,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 showCloseButton: true,
                 showConfirmButton: false,
                 customClass: {
-                    popup: 'pb-swal-photo-popup animated fadeInDown',
+                    popup: 'animated fadeInDown',
                     closeButton: 'btn-close-white'
                 },
                 didOpen: () => {

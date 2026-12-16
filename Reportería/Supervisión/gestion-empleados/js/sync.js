@@ -98,13 +98,8 @@ const PB_SYNC = {
             }
         }
 
-        if (mostrarOverlay && window.Swal) {
-            Swal.fire({
-                title: 'Actualizando datos...',
-                text: 'Sincronizando información del proyecto con el servidor.',
-                allowOutsideClick: false,
-                didOpen: () => Swal.showLoading()
-            });
+        if (mostrarOverlay) {
+            this._mostrarOverlayCarga('Actualizando datos...', 'Sincronizando información del proyecto con el servidor.');
         }
 
         try {
@@ -169,11 +164,14 @@ const PB_SYNC = {
 
             PB_DB.notificarCambio('datos_actualizados', { perfilId: perfil.id });
 
-            if (mostrarOverlay && window.Swal) {
-                Swal.close();
+            if (mostrarOverlay) {
+                this._ocultarOverlayCarga();
             }
             return { ok: true, datos: datosLimpios };
         } catch (error) {
+            if (mostrarOverlay) {
+                this._ocultarOverlayCarga();
+            }
             if (mostrarOverlay && window.Swal) {
                 Swal.fire({
                     icon: 'error',
@@ -345,13 +343,8 @@ const PB_SYNC = {
                 return res;
             }
 
-            if (!opciones.silencioso && window.Swal) {
-                Swal.fire({
-                    title: 'Sincronizando con el servidor...',
-                    html: `Enviando <b id="pb-sync-progreso">1 / ${pendientes.length}</b> cambios pendientes...`,
-                    allowOutsideClick: false,
-                    didOpen: () => Swal.showLoading()
-                });
+            if (!opciones.silencioso) {
+                this._mostrarOverlayCarga('Sincronizando con el servidor...', `Enviando 1 / ${pendientes.length} cambios pendientes...`);
             }
 
             let exitos = 0;
@@ -360,8 +353,9 @@ const PB_SYNC = {
 
             for (let i = 0; i < pendientes.length; i++) {
                 const item = pendientes[i];
-                const elProg = document.getElementById('pb-sync-progreso');
-                if (elProg) elProg.textContent = `${i + 1} / ${pendientes.length}`;
+                if (!opciones.silencioso) {
+                    this._mostrarOverlayCarga('Sincronizando con el servidor...', `Enviando ${i + 1} / ${pendientes.length} cambios pendientes...`);
+                }
 
                 try {
                     await PB_DB.actualizarEstadoPendiente(item.id, 'enviando', '');
@@ -378,6 +372,9 @@ const PB_SYNC = {
             // Descargar estado limpio actualizado desde el servidor
             await this.descargarDesdeServidor(false);
             PB_DB.notificarCambio('pendientes_actualizados');
+            if (!opciones.silencioso) {
+                this._ocultarOverlayCarga();
+            }
 
             if (!opciones.silencioso && window.Swal) {
                 if (errores === 0) {
@@ -398,8 +395,35 @@ const PB_SYNC = {
             }
             return { ok: errores === 0, exitos, errores };
         } finally {
+            this._ocultarOverlayCarga();
             this._sincronizando = false;
         }
+    },
+
+    _obtenerOverlayEl() {
+        try {
+            const local = document.getElementById('overlay');
+            if (local) return local;
+            if (window.parent && window.parent !== window && window.parent.document) {
+                return window.parent.document.getElementById('overlay');
+            }
+        } catch (e) {}
+        return null;
+    },
+
+    _mostrarOverlayCarga(titulo, subtitulo) {
+        const ov = this._obtenerOverlayEl();
+        if (!ov) return;
+        const h4 = ov.querySelector('#loadingMessage h4');
+        const p = ov.querySelector('#loadingMessage p');
+        if (h4) h4.textContent = titulo || 'Por favor espera un momento...';
+        if (p) p.textContent = subtitulo || '';
+        ov.style.display = 'flex';
+    },
+
+    _ocultarOverlayCarga() {
+        const ov = this._obtenerOverlayEl();
+        if (ov) ov.style.display = 'none';
     },
 
     async descartarPendientes(ids = []) {

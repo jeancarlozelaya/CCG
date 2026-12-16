@@ -827,12 +827,14 @@
             const esEdicion = Boolean(perfilEditar && perfilEditar.id);
             const hoy = typeof getHoyStr === 'function' ? getHoyStr() : new Date().toISOString().slice(0, 10);
 
-            Swal.fire({ title: 'Cargando supervisores...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            $('#loadingMessage h4').text('Cargando supervisores...');
+            $('#loadingMessage p').text('Obteniendo lista de acceso.');
+            $('#overlay').css('display', 'flex');
             let supervisores = [];
             try {
                 supervisores = await window.PB_PERFILES.obtenerListaSupervisores();
             } catch (e) {}
-            Swal.close();
+            $('#overlay').hide();
 
             const permitidosActuales = esEdicion ? window.PB_PERFILES.normalizarUsuariosPermitidos(perfilEditar.usuariosPermitidos) : [];
             const normKey = (v) => String(v || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -947,12 +949,9 @@
 
             if (!res.isConfirmed || !res.value) return;
 
-            Swal.fire({
-                title: esEdicion ? 'Guardando perfil...' : 'Creando perfil en el servidor...',
-                text: esEdicion ? 'Actualizando configuración y permisos.' : 'Configurando espacio del nuevo proyecto.',
-                allowOutsideClick: false,
-                didOpen: () => Swal.showLoading()
-            });
+            $('#loadingMessage h4').text(esEdicion ? 'Guardando perfil...' : 'Creando perfil en el servidor...');
+            $('#loadingMessage p').text(esEdicion ? 'Actualizando configuración y permisos.' : 'Configurando espacio del nuevo proyecto.');
+            $('#overlay').css('display', 'flex');
 
             try {
                 if (esEdicion) {
@@ -960,7 +959,7 @@
                 } else {
                     await window.PB_PERFILES.crearEnServidor(res.value);
                 }
-                Swal.close();
+                $('#overlay').hide();
                 await activarPerfilYRecargar(!esEdicion);
                 Swal.fire({
                     icon: 'success',
@@ -969,6 +968,7 @@
                     showConfirmButton: false
                 });
             } catch (err) {
+                $('#overlay').hide();
                 Swal.fire({ icon: 'error', title: 'No se pudo guardar', text: err.message || 'Error al comunicarse con el servidor.' });
             }
         }
@@ -1033,13 +1033,16 @@
                                 cancelButtonText: 'Cancelar'
                             });
                             if (!conf.isConfirmed) return;
-                            Swal.fire({ title: 'Eliminando perfil...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+                            $('#loadingMessage h4').text('Eliminando perfil...');
+                            $('#loadingMessage p').text('Actualizando información en el servidor.');
+                            $('#overlay').css('display', 'flex');
                             try {
                                 await window.PB_PERFILES.eliminarEnServidor(id);
-                                Swal.close();
+                                $('#overlay').hide();
                                 await activarPerfilYRecargar(false);
                                 Swal.fire({ icon: 'success', title: 'Perfil eliminado', timer: 1600, showConfirmButton: false });
                             } catch (err) {
+                                $('#overlay').hide();
                                 Swal.fire({ icon: 'error', title: 'Error', text: err.message || 'No se pudo eliminar el perfil.' });
                             }
                         });

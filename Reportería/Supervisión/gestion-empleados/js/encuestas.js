@@ -743,7 +743,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             if (!element) return Swal.fire('Error', 'No se pudo generar el archivo.', 'error');
 
             $('#overlay').css('display', 'flex');
-            $('#loadingMessage p').text('Generando archivo HTML de la encuesta...');
+            $('#loadingMessage p').text('');
 
             const clon = element.cloneNode(true);
             const htmlCompleto = `<!DOCTYPE html>
@@ -786,7 +786,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             if (!periodoData || periodoData.encuestas.length === 0) return Swal.fire('Sin Datos', 'No hay encuestas en este periodo.', 'info');
 
             $('#overlay').css('display', 'flex');
-            $('#loadingMessage p').text('Generando archivo HTML con todos los resultados...');
+            $('#loadingMessage p').text('');
 
             const encuestasPeriodo = periodoData.encuestas;
             const total = encuestasPeriodo.length;

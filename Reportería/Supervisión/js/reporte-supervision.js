@@ -4168,63 +4168,72 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     fechaIsoFb = `${hoyNow.getFullYear()}-${String(hoyNow.getMonth() + 1).padStart(2, '0')}-${String(hoyNow.getDate()).padStart(2, '0')}`;
                 }
 
-                // 1) Guardar primero en la base de datos en tiempo real (obligatorio para que aparezca en Revisión)
-                let fbRes = null;
-                if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.guardarReporteYHallazgos === 'function') {
-                    const payloadGuardar = {
-                        reporte: {
-                            reporteId: reporte.reporteId || '',
-                            supervisor: reporte.supervisor || '',
-                            proyecto: reporte.proyecto,
-                            ubicacion: reporte.ubicacion || '',
-                            subUbicacion: reporte.subUbicacion || '',
-                            fecha: reporte.fecha,
-                            fechaIso: fechaIsoFb,
-                            hora: reporte.hora || '',
-                            horaInicio: reporte.horaInicio || '',
-                            duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
-                            gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
-                            gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
-                            gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
-                            gpsCapturadoEn: reporte.gpsCapturadoEn || '',
-                            gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
-                            gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
-                            gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
-                            gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
-                            geocercaInicioOk: typeof reporte.geocercaInicioOk === 'boolean' ? reporte.geocercaInicioOk : undefined,
-                            geocercaInicioDistM: reporte.geocercaInicioDistM !== undefined && reporte.geocercaInicioDistM !== null ? reporte.geocercaInicioDistM : undefined,
-                            geocercaFinOk: typeof reporte.geocercaFinOk === 'boolean' ? reporte.geocercaFinOk : undefined,
-                            geocercaFinDistM: reporte.geocercaFinDistM !== undefined && reporte.geocercaFinDistM !== null ? reporte.geocercaFinDistM : undefined,
-                            geocercaRadioM: reporte.geocercaRadioM !== undefined && reporte.geocercaRadioM !== null ? reporte.geocercaRadioM : undefined,
-                            geocercaNivel: reporte.geocercaNivel || undefined,
-                            geocercaNombre: reporte.geocercaNombre || undefined,
-                            geocercaLat: reporte.geocercaLat !== undefined && reporte.geocercaLat !== null ? reporte.geocercaLat : undefined,
-                            geocercaLng: reporte.geocercaLng !== undefined && reporte.geocercaLng !== null ? reporte.geocercaLng : undefined,
-                            puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
-                            seleccionMultiple: reporte.resumenExtra || ''
-                        },
-                        hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
-                        programacionId: reporte.programacionId || ''
-                    };
-                    try {
-                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
-                    } catch (fbErr) {
-                        // Reintentar una vez tras refrescar el token y la sesión activa antes de reportar error
-                        console.warn('Reintentando registro en nube tras refrescar sesión:', fbErr);
-                        if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
-                            await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
-                        }
-                        if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.refrescarTokenSesion === 'function') {
-                            await window.SUPERVISION_FB.refrescarTokenSesion().catch(() => null);
-                        }
-                        fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
-                    }
+                // 1) Guardar primero en Firebase (obligatorio para que aparezca en Revisión de Supervisiones)
+                if (!window.SUPERVISION_FB || typeof window.SUPERVISION_FB.guardarReporteYHallazgos !== 'function') {
+                    throw new Error('El módulo de Firebase no está listo. Recarga la página e intenta nuevamente.');
+                }
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                    await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
                 }
 
-                // 2) Subir PDF y fotos Antes a Google Drive (almacenamiento de archivos)
+                const payloadGuardar = {
+                    reporte: {
+                        reporteId: reporte.reporteId || '',
+                        supervisor: reporte.supervisor || '',
+                        proyecto: reporte.proyecto,
+                        ubicacion: reporte.ubicacion || '',
+                        subUbicacion: reporte.subUbicacion || '',
+                        fecha: reporte.fecha,
+                        fechaIso: fechaIsoFb,
+                        hora: reporte.hora || '',
+                        horaInicio: reporte.horaInicio || '',
+                        duracionMinutos: reporte.duracionMinutos !== undefined ? reporte.duracionMinutos : null,
+                        gpsLat: reporte.gpsLat !== undefined ? reporte.gpsLat : null,
+                        gpsLng: reporte.gpsLng !== undefined ? reporte.gpsLng : null,
+                        gpsPrecisionM: reporte.gpsPrecisionM !== undefined ? reporte.gpsPrecisionM : null,
+                        gpsCapturadoEn: reporte.gpsCapturadoEn || '',
+                        gpsInicioLat: reporte.gpsInicioLat !== undefined ? reporte.gpsInicioLat : null,
+                        gpsInicioLng: reporte.gpsInicioLng !== undefined ? reporte.gpsInicioLng : null,
+                        gpsInicioPrecisionM: reporte.gpsInicioPrecisionM !== undefined ? reporte.gpsInicioPrecisionM : null,
+                        gpsObligatorioActivo: typeof reporte.gpsObligatorioActivo === 'boolean' ? reporte.gpsObligatorioActivo : undefined,
+                        geocercaInicioOk: typeof reporte.geocercaInicioOk === 'boolean' ? reporte.geocercaInicioOk : undefined,
+                        geocercaInicioDistM: reporte.geocercaInicioDistM !== undefined && reporte.geocercaInicioDistM !== null ? reporte.geocercaInicioDistM : undefined,
+                        geocercaFinOk: typeof reporte.geocercaFinOk === 'boolean' ? reporte.geocercaFinOk : undefined,
+                        geocercaFinDistM: reporte.geocercaFinDistM !== undefined && reporte.geocercaFinDistM !== null ? reporte.geocercaFinDistM : undefined,
+                        geocercaRadioM: reporte.geocercaRadioM !== undefined && reporte.geocercaRadioM !== null ? reporte.geocercaRadioM : undefined,
+                        geocercaNivel: reporte.geocercaNivel || undefined,
+                        geocercaNombre: reporte.geocercaNombre || undefined,
+                        geocercaLat: reporte.geocercaLat !== undefined && reporte.geocercaLat !== null ? reporte.geocercaLat : undefined,
+                        geocercaLng: reporte.geocercaLng !== undefined && reporte.geocercaLng !== null ? reporte.geocercaLng : undefined,
+                        puntaje: reporte.puntaje !== undefined && reporte.puntaje !== null ? reporte.puntaje : null,
+                        seleccionMultiple: reporte.resumenExtra || ''
+                    },
+                    hallazgos: Array.isArray(reporte.hallazgos) ? reporte.hallazgos : [],
+                    programacionId: reporte.programacionId || ''
+                };
+
+                let fbRes = null;
+                try {
+                    fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
+                } catch (fbErr) {
+                    console.warn('Reintentando registro en nube tras refrescar sesión:', fbErr);
+                    if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.ensureFirebaseSession === 'function') {
+                        await window.SUPERVISION_AUTH.ensureFirebaseSession().catch(() => null);
+                    }
+                    if (window.SUPERVISION_FB && typeof window.SUPERVISION_FB.refrescarTokenSesion === 'function') {
+                        await window.SUPERVISION_FB.refrescarTokenSesion().catch(() => null);
+                    }
+                    fbRes = await window.SUPERVISION_FB.guardarReporteYHallazgos(payloadGuardar);
+                }
+
+                if (!fbRes || !fbRes.reporteId) {
+                    throw new Error('Firebase no confirmó el guardado del reporte.');
+                }
+
+                // 2) Subir PDF y fotos Antes a Google Drive / Google Sheets (confirmación obligatoria, sin no-cors ciego)
                 const requestData = {
                     action: 'enviarReporte',
-                    reporteId: (fbRes && fbRes.reporteId) || reporte.reporteId || '',
+                    reporteId: fbRes.reporteId || reporte.reporteId || '',
                     supervisor: reporte.supervisor || '',
                     proyecto: reporte.proyecto,
                     ubicacion: reporte.ubicacion,
@@ -4242,65 +4251,70 @@ async function procesarColaDeEnvio(listaDeReportes) {
                 let pdfUrlFinal = '';
                 let jsonResp = null;
                 let driveUploadOk = false;
+                let ultimoErrorDrive = 'Sin respuesta del servidor de archivos';
 
-                // Intentar subida estándar con lectura de respuesta (hasta 2 intentos) para capturar pdfUrl y fotoAntesUrl
-                for (let intentoDrive = 1; intentoDrive <= 2; intentoDrive++) {
+                for (let intentoDrive = 1; intentoDrive <= 3; intentoDrive++) {
+                    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                    const timeoutId = controller ? setTimeout(() => controller.abort(), 90000) : null;
                     try {
                         const resp = await fetch(SCRIPT_URL, {
                             method: 'POST',
                             redirect: 'follow',
+                            signal: controller ? controller.signal : undefined,
                             body: JSON.stringify(requestData)
                         });
-                        const parsed = await resp.json().catch(() => null);
-                        if (parsed && parsed.success === false) {
-                            throw new Error(parsed.error || 'Error en servidor de archivos');
+                        const textResp = await resp.text();
+                        let parsed = null;
+                        try { parsed = JSON.parse(textResp); } catch (_) { parsed = null; }
+                        if (!resp.ok) {
+                            throw new Error((parsed && parsed.error) || `HTTP ${resp.status}`);
                         }
-                        if (parsed && (parsed.success === true || parsed.pdfUrl || parsed.fileUrl || parsed.hallazgosDetalle)) {
+                        if (parsed && parsed.success === false) {
+                            throw new Error(parsed.error || 'Error en Google Sheets/Drive al guardar el reporte');
+                        }
+                        if (parsed && (parsed.success === true || parsed.duplicado === true || parsed.pdfUrl || parsed.fileUrl)) {
                             jsonResp = parsed;
                             driveUploadOk = true;
                             break;
                         }
-                        if (!resp.ok) {
-                            throw new Error(`HTTP ${resp.status}`);
-                        }
-                        jsonResp = parsed;
-                        driveUploadOk = true;
-                        break;
+                        throw new Error('El servidor de Google Sheets no devolvió confirmación válida.');
                     } catch (driveErr) {
-                        console.warn(`Intento ${intentoDrive} de subida de archivos falló:`, driveErr);
-                        if (intentoDrive < 2) {
-                            await new Promise(r => setTimeout(r, 1200));
+                        ultimoErrorDrive = driveErr && driveErr.name === 'AbortError'
+                            ? 'Tiempo de espera agotado al subir a Google Drive/Sheets'
+                            : (driveErr && driveErr.message) || 'Fallo de red al subir a Google Drive/Sheets';
+                        console.warn(`Intento ${intentoDrive}/3 de subida a Google Drive/Sheets falló:`, ultimoErrorDrive);
+                        if (intentoDrive < 3) {
+                            await new Promise(r => setTimeout(r, intentoDrive * 1500));
                         }
+                    } finally {
+                        if (timeoutId) clearTimeout(timeoutId);
                     }
                 }
 
                 if (!driveUploadOk) {
-                    // Último recurso no-cors solo si falló la subida estándar (nunca por errores de Firestore)
-                    await fetch(SCRIPT_URL, {
-                        method: 'POST',
-                        mode: 'no-cors',
-                        body: JSON.stringify(requestData)
-                    });
+                    throw new Error(`No se confirmó el guardado en Google Sheets/Drive (${ultimoErrorDrive}). El reporte permanece en Pendientes para reintentar sin perder datos.`);
                 }
 
                 const pdfUrl = (jsonResp && (jsonResp.pdfUrl || jsonResp.fileUrl || jsonResp.url)) || '';
                 pdfUrlFinal = pdfUrl;
 
-                // 3) Enlazar URL del PDF y fotos Antes en Firestore (bloque independiente con reintento de sesión)
-                if (fbRes && window.SUPERVISION_FB) {
-                    if (pdfUrl && typeof window.SUPERVISION_FB.actualizarUrlReporte === 'function') {
+                // 3) Enlazar URL del PDF y fotos Antes en Firestore (bloque con reintento de sesión)
+                if (pdfUrl && typeof window.SUPERVISION_FB.actualizarUrlReporte === 'function') {
+                    const urlOk = await window.SUPERVISION_FB.actualizarUrlReporte(fbRes.reporteId, pdfUrl);
+                    if (!urlOk) {
+                        await window.SUPERVISION_FB.refrescarTokenSesion?.().catch(() => null);
                         await window.SUPERVISION_FB.actualizarUrlReporte(fbRes.reporteId, pdfUrl);
                     }
-                    const listaFotosDrive = Array.isArray(jsonResp && jsonResp.hallazgosDetalle)
-                        ? jsonResp.hallazgosDetalle
-                        : (Array.isArray(jsonResp && jsonResp.hallazgos) ? jsonResp.hallazgos : []);
-                    if (listaFotosDrive.length && typeof window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive === 'function') {
-                        await window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive(
-                            listaFotosDrive,
-                            fbRes.hallazgoIds || [],
-                            Array.isArray(reporte.hallazgos) ? reporte.hallazgos : []
-                        );
-                    }
+                }
+                const listaFotosDrive = Array.isArray(jsonResp && jsonResp.hallazgosDetalle)
+                    ? jsonResp.hallazgosDetalle
+                    : (Array.isArray(jsonResp && jsonResp.hallazgos) ? jsonResp.hallazgos : []);
+                if (listaFotosDrive.length && typeof window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive === 'function') {
+                    await window.SUPERVISION_FB.actualizarFotosHallazgosDesdeDrive(
+                        listaFotosDrive,
+                        fbRes.hallazgoIds || [],
+                        Array.isArray(reporte.hallazgos) ? reporte.hallazgos : []
+                    );
                 }
 
                 const cantH = (fbRes && fbRes.hallazgoIds && fbRes.hallazgoIds.length) || (jsonResp && jsonResp.hallazgosCreados) || 0;
@@ -4308,7 +4322,7 @@ async function procesarColaDeEnvio(listaDeReportes) {
                     hallazgosCreadosMsg = ` (+${cantH} hallazgo${cantH > 1 ? 's' : ''})`;
                 }
                 await marcarComoSincronizado(reporte.id, {
-                    reporteId: (fbRes && fbRes.reporteId) || reporte.reporteId || '',
+                    reporteId: fbRes.reporteId || reporte.reporteId || '',
                     pdfUrl: pdfUrlFinal
                 });
                 $status.html(`<span class="badge bg-success"><i class="fas fa-check"></i> Enviado${hallazgosCreadosMsg}</span>`);
@@ -4316,7 +4330,8 @@ async function procesarColaDeEnvio(listaDeReportes) {
                 exitos++;
             } catch (error) {
                 console.error('Error subiendo reporte:', error);
-                $status.html('<span class="badge bg-danger"><i class="fas fa-times"></i> Error</span>');
+                const errDetalle = String((error && error.message) || 'Error al sincronizar').slice(0, 180);
+                $status.html(`<span class="badge bg-danger" title="${errDetalle.replace(/"/g, '&quot;')}"><i class="fas fa-times"></i> Error — Reintentar</span>`);
                 errores++;
             }
             await new Promise(r => setTimeout(r, 500));
@@ -4324,7 +4339,7 @@ async function procesarColaDeEnvio(listaDeReportes) {
         if (errores === 0) {
             await Swal.fire({ icon: 'success', title: 'Proceso Completado', text: `Se enviaron ${exitos} reportes correctamente.`, timer: 1500, showConfirmButton: false, allowOutsideClick: false, allowEscapeKey: false });
         } else {
-            await Swal.fire({ title: 'Proceso Finalizado', text: `Enviados: ${exitos}. Errores: ${errores}.`, icon: 'warning', allowOutsideClick: false, allowEscapeKey: false });
+            await Swal.fire({ title: 'Atención: algunos reportes no se enviaron', text: `Enviados: ${exitos}. Con error (permanecen en Pendientes): ${errores}. Verifica tu conexión e intenta sincronizar de nuevo.`, icon: 'warning', allowOutsideClick: false, allowEscapeKey: false });
         }
     } catch (e) {
         console.error('Error global en procesamiento de cola:', e);

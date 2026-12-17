@@ -208,8 +208,8 @@
                             const cs = win.getComputedStyle(subOverlay);
                             const visible = cs.display !== 'none' && subOverlay.style.display !== 'none';
                             if (visible) {
-                                const msgP = subOverlay.querySelector('#loadingMessage p');
-                                $('#loadingMessage p').text(msgP ? msgP.textContent : '');
+                                $('#loadingMessage h4').text('Por favor espera un momento...');
+                                $('#loadingMessage p').text('');
                                 $('#overlay').css('display', 'flex');
                                 subOverlay.style.visibility = 'hidden';
                             } else {
@@ -771,13 +771,10 @@
         }
 
         function ocultarBootLoader() {
-            const loader = document.getElementById('ge-boot-loader');
-            if (!loader || loader.dataset.hidden === '1') return;
-            loader.dataset.hidden = '1';
-            loader.classList.add('ge-boot-hidden');
-            setTimeout(() => {
-                try { loader.style.display = 'none'; } catch (e) {}
-            }, 260);
+            const ov = document.getElementById('overlay');
+            if (!ov) return;
+            if (window.PB_SYNC && window.PB_SYNC._sincronizando) return;
+            ov.style.display = 'none';
         }
 
         function renderizarSelectorPerfiles() {
@@ -858,8 +855,8 @@
             const esEdicion = Boolean(perfilEditar && perfilEditar.id);
             const hoy = typeof getHoyStr === 'function' ? getHoyStr() : new Date().toISOString().slice(0, 10);
 
-            $('#loadingMessage h4').text('Cargando supervisores...');
-            $('#loadingMessage p').text('Obteniendo lista de acceso.');
+            $('#loadingMessage h4').text('Por favor espera un momento...');
+            $('#loadingMessage p').text('');
             $('#overlay').css('display', 'flex');
             let supervisores = [];
             try {
@@ -1005,8 +1002,8 @@
 
             if (!res.isConfirmed || !res.value) return;
 
-            $('#loadingMessage h4').text(esEdicion ? 'Guardando perfil...' : 'Creando perfil en el servidor...');
-            $('#loadingMessage p').text(esEdicion ? 'Actualizando configuración y permisos.' : 'Configurando espacio del nuevo proyecto.');
+            $('#loadingMessage h4').text('Por favor espera un momento...');
+            $('#loadingMessage p').text('');
             $('#overlay').css('display', 'flex');
 
             try {
@@ -1093,8 +1090,8 @@
                                 cancelButtonText: 'Cancelar'
                             });
                             if (!conf.isConfirmed) return;
-                            $('#loadingMessage h4').text('Eliminando perfil...');
-                            $('#loadingMessage p').text('Actualizando información en el servidor.');
+                            $('#loadingMessage h4').text('Por favor espera un momento...');
+                            $('#loadingMessage p').text('');
                             $('#overlay').css('display', 'flex');
                             try {
                                 await window.PB_PERFILES.eliminarEnServidor(id);

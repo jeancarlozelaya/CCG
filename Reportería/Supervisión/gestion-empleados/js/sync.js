@@ -99,7 +99,7 @@ const PB_SYNC = {
         }
 
         if (mostrarOverlay) {
-            this._mostrarOverlayCarga('Actualizando datos...', 'Sincronizando información del proyecto con el servidor.');
+            this._mostrarOverlayCarga();
         }
 
         try {
@@ -344,7 +344,7 @@ const PB_SYNC = {
             }
 
             if (!opciones.silencioso) {
-                this._mostrarOverlayCarga('Sincronizando con el servidor...', `Enviando 1 / ${pendientes.length} cambios pendientes...`);
+                this._mostrarOverlayCarga();
             }
 
             let exitos = 0;
@@ -354,7 +354,7 @@ const PB_SYNC = {
             for (let i = 0; i < pendientes.length; i++) {
                 const item = pendientes[i];
                 if (!opciones.silencioso) {
-                    this._mostrarOverlayCarga('Sincronizando con el servidor...', `Enviando ${i + 1} / ${pendientes.length} cambios pendientes...`);
+                    this._mostrarOverlayCarga();
                 }
 
                 try {
@@ -411,13 +411,13 @@ const PB_SYNC = {
         return null;
     },
 
-    _mostrarOverlayCarga(titulo, subtitulo) {
+    _mostrarOverlayCarga() {
         const ov = this._obtenerOverlayEl();
         if (!ov) return;
         const h4 = ov.querySelector('#loadingMessage h4');
         const p = ov.querySelector('#loadingMessage p');
-        if (h4) h4.textContent = titulo || 'Por favor espera un momento...';
-        if (p) p.textContent = subtitulo || '';
+        if (h4) h4.textContent = 'Por favor espera un momento...';
+        if (p) p.textContent = '';
         ov.style.display = 'flex';
     },
 

@@ -366,10 +366,10 @@
             }
         });
 
-        const SUPER_ADMIN_EMAIL_SUP = 'jeancarlozelaya@gmail.com';
+        const SUPER_ADMIN_EMAILS_SUP = ['jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
         function esJeancarloSuperAdmin() {
             const email = String((sesionActual && sesionActual.email) || '').trim().toLowerCase();
-            return Boolean(modoAdmin && email === SUPER_ADMIN_EMAIL_SUP);
+            return Boolean(modoAdmin && SUPER_ADMIN_EMAILS_SUP.includes(email));
         }
 
         function aplicarEstadoPerfilUI() {

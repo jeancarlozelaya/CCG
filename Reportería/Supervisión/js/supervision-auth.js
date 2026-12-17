@@ -292,7 +292,7 @@ window.SUPERVISION_AUTH = (function () {
             }
             if (fbSes && fbSes.uid) {
                 saveSession(fbSes);
-                if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+                if (fbSes.role !== 'capital_humano' && fbSes.role !== 'cliente' && typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
                     window.SUPERVISION_FB.sincronizarConfigCatalogos().catch(() => {});
                 }
                 return getSession();
@@ -419,7 +419,7 @@ window.SUPERVISION_AUTH = (function () {
             return null;
         }
         saveSession(res);
-        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+        if (res && res.role !== 'capital_humano' && res.role !== 'cliente' && typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
             window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
         }
         return getSession();
@@ -437,7 +437,7 @@ window.SUPERVISION_AUTH = (function () {
             return null;
         }
         saveSession(res);
-        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+        if (res && res.role !== 'capital_humano' && res.role !== 'cliente' && typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
             window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
         }
         return getSession();
@@ -856,7 +856,7 @@ window.SUPERVISION_AUTH = (function () {
                             return;
                         }
                         saveSession(res);
-                        if (typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
+                        if (res && res.role !== 'capital_humano' && res.role !== 'cliente' && typeof window.SUPERVISION_FB.sincronizarConfigCatalogos === 'function') {
                             window.SUPERVISION_FB.sincronizarConfigCatalogos(true).catch(() => {});
                         }
                         sesionResultado = getSession();
@@ -1570,7 +1570,7 @@ window.SUPERVISION_AUTH = (function () {
                         <span class="pb-modal-head-icon"><i class="fas fa-building-user"></i></span>
                         <div>
                             <h3 class="pb-modal-head-title">Portal de Clientes</h3>
-                            <p class="pb-modal-head-sub">Administra accesos de solo lectura por proyecto y ubicación (cualquier correo)</p>
+                            <p class="pb-modal-head-sub">Administra accesos de consulta por proyecto y ubicación (cualquier correo)</p>
                         </div>
                     </div>
                     <button type="button" class="pb-modal-close-btn" data-pb-close aria-label="Cerrar">
@@ -2146,58 +2146,65 @@ window.SUPERVISION_AUTH = (function () {
                         const estaEditando = editingEmail === c.email;
 
                         const editorHtml = estaEditando ? `
-                            <div class="pb-sup-editor" data-ch-editor="${emailEsc}">
-                                <div class="pb-sup-grid-2">
-                                    <div class="pb-sup-editor-field">
+                            <div class="pb-sup-edit-box" data-ch-editor="${emailEsc}">
+                                <div class="pb-sup-grid-2" style="margin-bottom:8px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
                                         <label>Nombre completo</label>
                                         <input type="text" class="pb-sup-input" data-ch-field="nombre" value="${nombreEsc}" maxlength="80">
                                     </div>
-                                    <div class="pb-sup-editor-field">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
                                         <label>Cargo o departamento</label>
                                         <input type="text" class="pb-sup-input" data-ch-field="puesto" value="${puestoEsc}" maxlength="100" placeholder="Opcional">
                                     </div>
                                 </div>
-                                <div class="pb-sup-grid-2" style="margin-top:8px;">
-                                    <div class="pb-sup-editor-field">
+                                <div class="pb-sup-grid-2" style="margin-bottom:8px;">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
                                         <label>Correo electrónico</label>
                                         <input type="email" class="pb-sup-input" data-ch-field="email" value="${emailEsc}" maxlength="120">
                                     </div>
-                                    <div class="pb-sup-editor-field">
-                                        <label>Contraseña inicial (opcional si cambia correo)</label>
-                                        <input type="password" class="pb-sup-input" data-ch-field="password" maxlength="64" placeholder="Dejar vacío para mantener">
+                                    <div class="pb-sup-field" style="margin-bottom:0;">
+                                        <label>Nueva clave inicial (solo si cambia correo)</label>
+                                        <input type="password" class="pb-sup-input" data-ch-field="password" maxlength="64" placeholder="Opcional (mín. 6 car.)">
                                     </div>
                                 </div>
-                                <div class="pb-sup-editor-actions">
-                                    <button type="button" class="pb-sup-btn-ghost" data-ch-action="cancel-edit" data-email="${emailEsc}">Cancelar</button>
-                                    <button type="button" class="pb-sup-btn-save" data-ch-action="save-edit" data-email="${emailEsc}">
-                                        <i class="fas fa-check"></i> Guardar cambios
+                                <div class="pb-sup-edit-footer">
+                                    <div class="pb-sup-edit-footer-left">
+                                        <button type="button" class="pb-sup-btn-primary" style="padding:6px 12px; font-size:0.78rem;" data-ch-action="save-edit" data-email="${emailEsc}">
+                                            <i class="fas fa-save"></i><span>Guardar cambios</span>
+                                        </button>
+                                        <button type="button" class="pb-sup-act-btn" data-ch-action="cancel-edit" data-email="${emailEsc}">
+                                            Cancelar
+                                        </button>
+                                    </div>
+                                    <button type="button" class="pb-sup-act-btn is-brand" data-ch-action="reset-pwd" data-email="${emailEsc}">
+                                        <i class="fas fa-paper-plane"></i><span>Enviar enlace de clave</span>
                                     </button>
                                 </div>
                             </div>
                         ` : '';
 
                         return `
-                            <div class="pb-sup-row ${activo ? '' : 'is-disabled'}">
+                            <div class="pb-sup-row">
                                 <div class="pb-sup-row-main">
-                                    <div class="pb-sup-row-left">
-                                        <div class="pb-sup-avatar">${iniciales}</div>
-                                        <div class="pb-sup-meta">
-                                            <div class="pb-sup-name-line">
-                                                <span class="pb-sup-name">${nombreEsc}</span>
-                                                <span class="pb-sup-status ${activo ? 'is-active' : 'is-off'}">${activo ? 'Activo' : 'Deshabilitado'}</span>
+                                    <div class="pb-sup-person">
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}"><span class="pb-sup-avatar-initials">${iniciales}</span></span>
+                                        <div class="pb-sup-person-info">
+                                            <div class="pb-sup-person-top">
+                                                <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nombreEsc}</span>
+                                                <span class="pb-sup-status-txt ${activo ? 'is-active' : 'is-disabled'}">· ${activo ? 'Activo' : 'Deshabilitado'}</span>
                                             </div>
-                                            ${puestoEsc ? `<div class="pb-sup-email" style="font-weight:600;">${puestoEsc}</div>` : ''}
-                                            <div class="pb-sup-email">${emailEsc}</div>
+                                            <div class="pb-sup-person-email">${emailEsc}</div>
+                                            ${puestoEsc ? `<div style="font-size:0.72rem;font-weight:600;color:#2563eb;margin-top:2px;"><i class="fas fa-briefcase" style="margin-right:4px;"></i>${puestoEsc}</div>` : ''}
                                         </div>
                                     </div>
-                                    <div class="pb-sup-actions">
-                                        <button type="button" class="pb-sup-action-btn" data-ch-action="edit" data-email="${emailEsc}" title="Editar">
+                                    <div class="pb-sup-row-actions">
+                                        <button type="button" class="pb-sup-act-btn is-brand ${estaEditando ? 'is-open' : ''}" data-ch-action="edit" data-email="${emailEsc}">
                                             <i class="fas fa-pen"></i><span>Editar</span>
                                         </button>
-                                        <button type="button" class="pb-sup-action-btn" data-ch-action="toggle" data-email="${emailEsc}" data-estado="${activo ? 'Deshabilitado' : 'Activo'}" title="${activo ? 'Deshabilitar' : 'Activar'}">
-                                            <i class="fas ${activo ? 'fa-ban' : 'fa-check-circle'}"></i><span>${activo ? 'Deshabilitar' : 'Activar'}</span>
+                                        <button type="button" class="pb-sup-act-btn ${activo ? 'is-warn' : 'is-ok'}" data-ch-action="toggle" data-email="${emailEsc}" data-estado="${activo ? 'Deshabilitado' : 'Activo'}">
+                                            <i class="fas ${activo ? 'fa-user-slash' : 'fa-user-check'}"></i><span>${activo ? 'Deshabilitar' : 'Habilitar'}</span>
                                         </button>
-                                        <button type="button" class="pb-sup-action-btn is-danger ${confirmando ? 'is-confirming' : ''}" data-ch-action="delete" data-email="${emailEsc}" data-nombre="${nombreEsc}" title="Eliminar acceso">
+                                        <button type="button" class="pb-sup-act-btn is-danger ${confirmando ? 'is-confirm' : ''}" data-ch-action="delete" data-email="${emailEsc}" data-nombre="${nombreEsc}">
                                             <i class="fas fa-trash-alt"></i><span>${confirmando ? 'Confirmar' : 'Eliminar'}</span>
                                         </button>
                                     </div>
@@ -2278,8 +2285,23 @@ window.SUPERVISION_AUTH = (function () {
                         renderLista();
                         return;
                     }
+                    if (action === 'reset-pwd') {
+                        btn.disabled = true;
+                        const prevHtml = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Enviando...</span>';
+                        try {
+                            await restablecerPasswordCorreo(email);
+                            mostrarMsg(`Enlace de restablecimiento enviado a ${email}.`, 'ok');
+                        } catch (err) {
+                            mostrarMsg(err?.message || 'No se pudo enviar el enlace de clave.', 'err');
+                        } finally {
+                            btn.disabled = false;
+                            btn.innerHTML = prevHtml;
+                        }
+                        return;
+                    }
                     if (action === 'save-edit') {
-                        const editor = listaEl.querySelector(`.pb-sup-editor[data-ch-editor="${CSS.escape(email)}"]`);
+                        const editor = listaEl.querySelector(`.pb-sup-edit-box[data-ch-editor="${CSS.escape(email)}"]`);
                         if (!editor) return;
                         const nombreNuevo = (editor.querySelector('[data-ch-field="nombre"]')?.value || '').trim();
                         const puestoNuevo = (editor.querySelector('[data-ch-field="puesto"]')?.value || '').trim();
@@ -2292,7 +2314,7 @@ window.SUPERVISION_AUTH = (function () {
                         if (passNuevo && passNuevo.length < 6) { mostrarMsg('La contraseña debe tener al menos 6 caracteres.', 'err'); return; }
 
                         btn.disabled = true;
-                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Guardando...';
+                        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>Guardando...</span>';
                         try {
                             const res = await actualizarCapitalHumanoAdminAPI({
                                 emailActual: email,
@@ -2310,7 +2332,7 @@ window.SUPERVISION_AUTH = (function () {
                         } catch (err) {
                             mostrarMsg(err?.message || 'No se pudieron guardar los cambios.', 'err');
                             btn.disabled = false;
-                            btn.innerHTML = '<i class="fas fa-check"></i> Guardar cambios';
+                            btn.innerHTML = '<i class="fas fa-save"></i><span>Guardar cambios</span>';
                         }
                         return;
                     }

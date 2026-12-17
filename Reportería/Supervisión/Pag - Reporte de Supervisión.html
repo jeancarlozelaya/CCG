@@ -18,14 +18,14 @@
     <link rel="icon" href="../../Imágenes/Icono.png" type="image/png">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/supervision-theme.css?v=3.6.12">
-    <link rel="stylesheet" href="css/menu-supervision.css?v=3.6.12">
+    <link rel="stylesheet" href="css/supervision-theme.css?v=3.6.13">
+    <link rel="stylesheet" href="css/menu-supervision.css?v=3.6.13">
 
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
     <script src="../../js/endpoints.js"></script>
-    <script src="js/supervision-catalogos.js?v=3.6.12"></script>
-    <script src="js/supervision-firebase.js?v=3.6.12"></script>
-    <script src="js/supervision-auth.js?v=3.6.12"></script>
+    <script src="js/supervision-catalogos.js?v=3.6.13"></script>
+    <script src="js/supervision-firebase.js?v=3.6.13"></script>
+    <script src="js/supervision-auth.js?v=3.6.13"></script>
 </head>
 
 <body>
@@ -1147,7 +1147,10 @@
     const MENU_SUMMARY_TTL_MS = 60 * 1000;
 
     async function iniciarResumenRapidoMenu(sesion, forzarReinicio = false) {
-        if (!sesion || !window.SUPERVISION_FB) return;
+        if (!sesion || sesion.role === 'capital_humano' || sesion.role === 'cliente' || !window.SUPERVISION_FB) {
+            detenerResumenRapidoMenu(true);
+            return;
+        }
         const uidKey = `${sesion.uid || ''}_${sesion.role || ''}`;
         const keyBase = sesion.uid || sesion.role;
 
@@ -1194,7 +1197,7 @@
 
     async function refrescarResumenManual() {
         const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-        if (!sesion || !window.SUPERVISION_FB) return;
+        if (!sesion || sesion.role === 'capital_humano' || sesion.role === 'cliente' || !window.SUPERVISION_FB) return;
         const icon = document.getElementById('iconRefrescarResumen');
         if (icon) icon.classList.add('fa-spin');
         try {
@@ -1305,7 +1308,7 @@
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
             const sesion = window.SUPERVISION_AUTH ? window.SUPERVISION_AUTH.getSession() : null;
-            if (sesion && typeof _unsubResumenMenu !== 'function') {
+            if (sesion && sesion.role !== 'capital_humano' && sesion.role !== 'cliente' && typeof _unsubResumenMenu !== 'function') {
                 iniciarResumenRapidoMenu(sesion, true);
             }
         }

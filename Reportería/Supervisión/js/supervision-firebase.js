@@ -4720,7 +4720,8 @@ window.SUPERVISION_FB = (function () {
 
         const user = await waitForAuthReady();
         const emailActual = String((user && user.email) || '').trim().toLowerCase();
-        if (!user || emailActual !== 'jeancarlozelaya@gmail.com') {
+        const SUPER_ADMIN_EMAILS_SHEETS = ['jromero@grupomacdel.com', 'jeancarlozelaya@gmail.com'];
+        if (!user || !SUPER_ADMIN_EMAILS_SHEETS.includes(emailActual)) {
             throw new Error('Esta función está reservada exclusivamente para la cuenta principal.');
         }
 
@@ -5628,6 +5629,14 @@ window.SUPERVISION_FB = (function () {
     const EDITOR_SYNC_TTL_MS = 10 * 60 * 1000;
 
     async function sincronizarConfigCatalogos(forzar = false) {
+        try {
+            const sesObj = (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.getSession === 'function')
+                ? window.SUPERVISION_AUTH.getSession()
+                : JSON.parse(localStorage.getItem('pibrisa_sup_session_v2') || 'null');
+            if (sesObj && (sesObj.role === 'capital_humano' || sesObj.role === 'cliente')) {
+                return false;
+            }
+        } catch (e) {}
         if (_configSyncDone && !forzar) return true;
         if (!forzar) {
             try {

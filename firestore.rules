@@ -758,6 +758,12 @@ service cloud.firestore {
                 incoming().eliminadoPor is string && incoming().eliminadoPor.size() <= 100
               ) ||
               (
+                incoming().diff(existing()).affectedKeys().hasOnly(['proyecto', 'ubicacion', 'subUbicacion', 'updatedAt']) &&
+                isValidString(incoming().proyecto, 2, 120) &&
+                incoming().ubicacion is string && incoming().ubicacion.size() <= 160 &&
+                incoming().subUbicacion is string && incoming().subUbicacion.size() <= 160
+              ) ||
+              (
                 incoming().diff(existing()).affectedKeys().hasOnly(['url', 'updatedAt']) &&
                 incoming().url is string && incoming().url.size() <= 500
               ) ||
@@ -799,28 +805,47 @@ service cloud.firestore {
           isAdmin() ||
           (isActiveUser() && incoming().supervisorUid == request.auth.uid && incoming().estado == 'Abierto' && (!('eliminado' in incoming()) || incoming().eliminado == false))
         );
-      allow update: if isValidId(hallazgoId) && isValidSupHallazgo(incoming()) &&
+      allow update: if isSignedIn() && isValidId(hallazgoId) &&
         incoming().idHallazgo == existing().idHallazgo &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor', 'updatedAt'])) ||
-          incoming().estado != 'Cerrado' ||
           (
-            incoming().fotoDespuesUrl.size() >= 10 &&
-            incoming().accionCorrectiva.size() >= 2
-          )
-        ) &&
-        (
-          isAdmin() ||
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['proyecto', 'ubicacion', 'subUbicacion', 'updatedAt']) &&
+            isValidString(incoming().proyecto, 2, 120) &&
+            incoming().ubicacion is string && incoming().ubicacion.size() <= 160 &&
+            incoming().subUbicacion is string && incoming().subUbicacion.size() <= 160
+          ) ||
           (
-            ownsSupervisorRecord(existing()) &&
-            incoming().supervisorUid == existing().supervisorUid &&
-            incoming().supervisor == existing().supervisor &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'estado', 'responsable', 'accionCorrectiva', 'cerradoPor',
-              'fotoAntesUrl', 'fotoDespuesUrl', 'fechaCierre', 'horasResolucion', 'updatedAt'
-            ])
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['eliminado', 'fechaEliminacion', 'horaEliminacion', 'eliminadoPor', 'updatedAt']) &&
+            incoming().eliminado is bool &&
+            incoming().fechaEliminacion is string && incoming().fechaEliminacion.size() <= 20 &&
+            incoming().horaEliminacion is string && incoming().horaEliminacion.size() <= 20 &&
+            incoming().eliminadoPor is string && incoming().eliminadoPor.size() <= 100
+          ) ||
+          (
+            isValidSupHallazgo(incoming()) &&
+            (
+              incoming().estado != 'Cerrado' ||
+              (
+                incoming().fotoDespuesUrl.size() >= 10 &&
+                incoming().accionCorrectiva.size() >= 2
+              )
+            ) &&
+            (
+              isAdmin() ||
+              (
+                ownsSupervisorRecord(existing()) &&
+                incoming().supervisorUid == existing().supervisorUid &&
+                incoming().supervisor == existing().supervisor &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'estado', 'responsable', 'accionCorrectiva', 'cerradoPor',
+                  'fotoAntesUrl', 'fotoDespuesUrl', 'fechaCierre', 'horasResolucion', 'updatedAt'
+                ])
+              )
+            )
           )
         );
       allow delete: if isValidId(hallazgoId) && isAdmin();

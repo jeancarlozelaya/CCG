@@ -495,7 +495,7 @@
     async function sincronizarCatalogoBienestarFirestore(ctx, perfilesActivos, forzar = false) {
         try {
             const lista = (Array.isArray(perfilesActivos) ? perfilesActivos : [])
-                .filter((p) => p && p.id && p.estado !== 'Inactivo')
+                .filter((p) => p && p.id && p.estado !== 'Inactivo' && !p.esComodines && !normalizarSinAcentos(p.proyecto).includes('comodin'))
                 .map((p) => ({
                     id: truncar(p.id, 120),
                     proyecto: truncar(p.proyecto || 'Proyecto', 120),
@@ -1250,6 +1250,9 @@
         if (!snap || !snap.exists()) return true;
 
         const actual = snap.data() || {};
+        if (Boolean(actual.esComodines) || normalizarSinAcentos(actual.proyecto).includes('comodin')) {
+            throw new Error('El perfil de Comodines es un perfil del sistema y no se puede eliminar.');
+        }
         const ses = obtenerSesionActual() || {};
         const autorNombre = truncar(ses.displayName || ses.supervisor || user.displayName || user.email || 'Administrador', 120);
 

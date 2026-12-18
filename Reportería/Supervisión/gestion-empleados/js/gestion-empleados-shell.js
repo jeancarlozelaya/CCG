@@ -962,7 +962,23 @@
                 }).join('')
                 : '<div class="small text-muted p-2">No se encontraron supervisores registrados. Puedes agregar correos manualmente abajo.</div>';
 
-            const permiteComodinesInit = Boolean(esEdicion && perfilEditar.permiteComodinesExternos);
+            const esPerfilComodines = Boolean(
+                esEdicion && (
+                    perfilEditar.esComodines ||
+                    String(perfilEditar.proyecto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('comodin')
+                )
+            );
+            const permiteComodinesInit = esPerfilComodines ? false : Boolean(esEdicion && perfilEditar.permiteComodinesExternos);
+            const bloqueSwitchComodines = esPerfilComodines
+                ? ''
+                : `
+                        <div class="form-check form-switch mb-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(25,135,84,0.05);">
+                            <input class="form-check-input" type="checkbox" role="switch" id="swal-perf-permite-comodines" ${permiteComodinesInit ? 'checked' : ''}>
+                            <label class="form-check-label fw-bold small" for="swal-perf-permite-comodines">
+                                <i class="fas fa-user-shield text-success me-1"></i>¿Este proyecto puede ser cubierto por comodines externos?
+                            </label>
+                            <div class="form-text mt-0" style="font-size:0.74rem;">Si está activo, al registrar o editar una ausencia en este proyecto podrás indicar si fue cubierta por un comodín fuera del proyecto.</div>
+                        </div>`;
             const res = await Swal.fire({
                 title: esEdicion ? 'Editar Perfil' : 'Crear Nuevo Perfil',
                 width: '620px',
@@ -971,7 +987,7 @@
                         <div class="row g-2 mb-2">
                             <div class="col-md-6">
                                 <label class="form-label fw-bold small mb-1" id="lbl-perf-proyecto">Proyecto *</label>
-                                <input type="text" id="swal-perf-proyecto" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.proyecto : '')}" placeholder="Ej: Edificio Corporativo">
+                                <input type="text" id="swal-perf-proyecto" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.proyecto : '')}" placeholder="Ej: Edificio Corporativo" ${esPerfilComodines ? 'readonly' : ''}>
                             </div>
                             <div class="col-md-6" id="wrap-perf-ubicacion">
                                 <label class="form-label fw-bold small mb-1">Ubicación (opcional)</label>
@@ -988,13 +1004,7 @@
                                 <input type="date" id="swal-perf-fecha-inc" class="form-control form-control-sm" value="${escapeHtml((esEdicion && perfilEditar.fechaInicioIncidentes) ? perfilEditar.fechaInicioIncidentes : hoy)}">
                             </div>
                         </div>
-                        <div class="form-check form-switch mb-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(25,135,84,0.05);">
-                            <input class="form-check-input" type="checkbox" role="switch" id="swal-perf-permite-comodines" ${permiteComodinesInit ? 'checked' : ''}>
-                            <label class="form-check-label fw-bold small" for="swal-perf-permite-comodines">
-                                <i class="fas fa-user-shield text-success me-1"></i>¿Este proyecto puede ser cubierto por comodines externos?
-                            </label>
-                            <div class="form-text mt-0" style="font-size:0.74rem;">Si está activo, al registrar o editar una ausencia en este proyecto podrás indicar si fue cubierta por un comodín fuera del proyecto.</div>
-                        </div>
+                        ${bloqueSwitchComodines}
                         <div class="mb-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
                                 <label class="form-label fw-bold small mb-0"><i class="fas fa-user-shield me-1 text-primary"></i>Supervisores con acceso a este perfil</label>
@@ -1028,7 +1038,9 @@
                     const ubicacion = (document.getElementById('swal-perf-ubicacion').value || '').trim();
                     const meta = parseInt(document.getElementById('swal-perf-meta').value, 10);
                     const fechaInc = (document.getElementById('swal-perf-fecha-inc').value || '').trim();
-                    const permiteComodinesExternos = Boolean(document.getElementById('swal-perf-permite-comodines') && document.getElementById('swal-perf-permite-comodines').checked);
+                    const permiteComodinesExternos = esPerfilComodines
+                        ? false
+                        : Boolean(document.getElementById('swal-perf-permite-comodines') && document.getElementById('swal-perf-permite-comodines').checked);
                     if (!proyecto) {
                         Swal.showValidationMessage('Escribe el nombre del proyecto.');
                         return false;
@@ -1047,6 +1059,7 @@
                         metaEmpleadosDiarios: meta,
                         fechaInicioIncidentes: fechaInc || hoy,
                         usuariosPermitidos,
+                        esComodines: esPerfilComodines,
                         permiteComodinesExternos
                     };
                 }
@@ -1092,8 +1105,15 @@
                 const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
                 const cantSup = (p.usuariosPermitidos || []).length;
                 const esAct = activo && activo.id === p.id;
-                const badgeCom = p.permiteComodinesExternos ? '<span class="badge bg-success ms-1" title="Puede ser cubierto por comodines externos">Comodines externos</span>' : '';
+                const esCom = Boolean(
+                    p.esComodines ||
+                    String(p.proyecto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('comodin')
+                );
+                const badgeCom = (!esCom && p.permiteComodinesExternos) ? '<span class="badge bg-success ms-1" title="Puede ser cubierto por comodines externos">Comodines externos</span>' : '';
                 const metaTexto = `Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>`;
+                const btnDelHtml = esCom
+                    ? ''
+                    : `<button type="button" class="btn btn-sm btn-outline-danger btn-del-perf" data-id="${escapeHtml(p.id)}" title="Eliminar perfil"><i class="fas fa-trash-alt"></i></button>`;
                 return `
                     <div class="pb-perfil-list-item ${esAct ? 'activo' : ''}">
                         <div style="min-width:0; flex:1;">
@@ -1104,7 +1124,7 @@
                         </div>
                         <div class="d-flex gap-1 flex-shrink-0">
                             <button type="button" class="btn btn-sm btn-outline-primary btn-edit-perf" data-id="${escapeHtml(p.id)}" title="Editar perfil y accesos"><i class="fas fa-edit"></i></button>
-                            <button type="button" class="btn btn-sm btn-outline-danger btn-del-perf" data-id="${escapeHtml(p.id)}" title="Eliminar perfil"><i class="fas fa-trash-alt"></i></button>
+                            ${btnDelHtml}
                         </div>
                     </div>`;
             }).join('');
@@ -1129,6 +1149,14 @@
                             const id = btn.getAttribute('data-id');
                             const target = todos.find(x => x.id === id);
                             if (!target) return;
+                            const esComTarget = Boolean(
+                                target.esComodines ||
+                                String(target.proyecto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('comodin')
+                            );
+                            if (esComTarget) {
+                                Swal.fire('Perfil protegido', 'El perfil de Comodines no se puede eliminar.', 'info');
+                                return;
+                            }
                             const et = window.PB_PERFILES.formatearEtiqueta(target);
                             const fb = window.SUPERVISION_FB || null;
                             const usaPassword = Boolean(fb && typeof fb.tieneMetodoPasswordActual === 'function' && fb.tieneMetodoPasswordActual());

@@ -291,7 +291,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                         <div style="flex: 1; min-width: 150px;">
                                             <h5 style="font-weight: 700; color: #2c3e50; margin: 0 0 4px 0; font-size: 1.05rem;">${escaparHtml((permiso.colaborador || permiso.nombre || 'Colaborador'))}</h5>
                                             <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px;">
-                                                <span class="permiso-detalle-item"><i class="fas fa-phone"></i>Teléfono: ${escaparHtml(permiso.telefono || 'N/D')}</span>
                                                 <span class="permiso-detalle-item"><i class="fas fa-calendar-check"></i>Fecha del permiso: ${escaparHtml(fechaPermiso)}</span>
                                                 ${detallePermiso}
                                             </div>

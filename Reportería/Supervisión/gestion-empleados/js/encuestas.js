@@ -616,9 +616,8 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             cont.append(`
                 <div class="row mb-3">
-                    <div class="col-md-4"><div class="stat-card" style="background: #d4edda;"><h3>${lista.length}</h3><p>Total de Encuestas</p></div></div>
-                    <div class="col-md-4"><div class="stat-card" style="background: #d1ecf1;"><h3>${ultimaStr}</h3><p>Última encuesta</p></div></div>
-                    <div class="col-md-4"><div class="stat-card" style="background: #fff3cd;"><h3>${lista[0].area || 'N/A'}</h3><p>Área de trabajo</p></div></div>
+                    <div class="col-md-6"><div class="stat-card" style="background: #d4edda;"><h3>${lista.length}</h3><p>Total de Encuestas</p></div></div>
+                    <div class="col-md-6"><div class="stat-card" style="background: #d1ecf1;"><h3>${ultimaStr}</h3><p>Última encuesta</p></div></div>
                 </div>`);
 
             lista.forEach(enc => {
@@ -629,7 +628,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                             <div class="historial-tema"><i class="fas fa-clipboard-list me-2" style="color: #3498db;"></i>Encuesta de Clima Laboral</div>
                             <div class="historial-fecha"><i class="fas fa-calendar-alt me-1"></i>${fechaStr}</div>
                             <div style="font-size: 0.8rem; color: #7f8c8d; margin-top: 3px;">
-                                <span class="badge bg-info me-1">${enc.area || 'N/A'}</span>
                                 <span class="badge bg-secondary">${enc.tiempo || 'N/A'}</span>
                             </div>
                         </div>
@@ -696,21 +694,16 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                     <div style="margin-top: 5px; display: flex; flex-wrap: wrap; gap: 5px;">
                                         <span class="badge" style="background: rgba(255,255,255,0.15); padding: 3px 10px; border-radius: 20px; font-size: 0.7rem;"><i class="fas fa-id-card me-1"></i>${encuesta.identidad}</span>
                                         <span class="badge" style="background: rgba(52, 152, 219, 0.3); padding: 3px 10px; border-radius: 20px; font-size: 0.7rem;"><i class="fas fa-calendar-alt me-1"></i>${fechaStr}</span>
-                                        <span class="badge" style="background: rgba(46, 204, 113, 0.3); padding: 3px 10px; border-radius: 20px; font-size: 0.7rem;"><i class="fas fa-building me-1"></i>${encuesta.area || 'N/A'}</span>
                                         <span class="badge" style="background: rgba(243, 156, 18, 0.3); padding: 3px 10px; border-radius: 20px; font-size: 0.7rem;"><i class="fas fa-clock me-1"></i>${encuesta.tiempo || 'N/A'}</span>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <div style="display: grid; grid-template-columns: ${isMobile ? '1fr' : '1fr 1fr'}; gap: 15px; margin-bottom: 20px;">
+                        <div style="margin-bottom: 20px;">
                             <div class="enc-info-box" style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
                                 <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-clock me-2 text-primary"></i>Tiempo en la organización</h6>
                                 <p style="margin: 0; font-size: 0.95rem;">${encuesta.tiempo || 'No especificado'}</p>
-                            </div>
-                            <div class="enc-info-box" style="background: #f8f9fa; border-radius: 10px; padding: 12px;">
-                                <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-building me-2 text-primary"></i>Área de trabajo</h6>
-                                <p style="margin: 0; font-size: 0.95rem;">${encuesta.area || 'No especificada'}</p>
                             </div>
                         </div>
 
@@ -911,7 +904,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                     <div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:5px;">
                                         <span class="badge" style="background:rgba(255,255,255,0.15);">${enc.identidad}</span>
                                         <span class="badge" style="background:rgba(52,152,219,0.3);">${fechaStr}</span>
-                                        <span class="badge" style="background:rgba(46,204,113,0.3);">${enc.area || 'N/A'}</span>
                                         <span class="badge" style="background:rgba(243,156,18,0.3);">${enc.tiempo || 'N/A'}</span>
                                     </div>
                                 </div>

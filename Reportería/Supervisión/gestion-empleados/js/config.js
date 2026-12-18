@@ -75,6 +75,20 @@ function esPerfilActivoComodines() {
     return false;
 }
 
+function perfilActivoPermiteComodinesExternos() {
+    try {
+        const pf = obtenerPerfilActivoSeguro();
+        if (window.PB_PERFILES && typeof window.PB_PERFILES.perfilPermiteComodinesExternos === 'function') {
+            return window.PB_PERFILES.perfilPermiteComodinesExternos(pf);
+        }
+        if (window.parent && window.parent !== window && window.parent.PB_PERFILES && typeof window.parent.PB_PERFILES.perfilPermiteComodinesExternos === 'function') {
+            return window.parent.PB_PERFILES.perfilPermiteComodinesExternos(pf);
+        }
+        return Boolean(pf && pf.permiteComodinesExternos);
+    } catch (e) {}
+    return false;
+}
+
 // Todos los usuarios operativos (admin/supervisor) tienen edición en sus proyectos;
 // Capital Humano visualiza todos los proyectos sin controles de modificación.
 function isAdminMode() {

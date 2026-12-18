@@ -55,22 +55,67 @@
             nombresColaboradores = datosActivosGlobal.map(p => p.nombre).filter(n => n);
         }
 
+        function esColaboradorValido(nombre, identidad) {
+            const nom = String(nombre || '').trim();
+            const id = String(identidad || '').trim();
+            if (!nom) return false;
+            if (id) return true;
+            if (usuarioSesion && usuarioSesion.nombre && usuarioSesion.nombre.toLowerCase() === nom.toLowerCase()) return true;
+            return nombresColaboradoresCompletos.some(c => c && c.nombre && c.nombre.toLowerCase() === nom.toLowerCase());
+        }
+
+        function obtenerMesDiaCumplePersona(persona) {
+            if (!persona) return null;
+            const m = Number(persona.cumpleMes || 0);
+            const d = Number(persona.cumpleDia || 0);
+            if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                return { mes: m - 1, dia: d };
+            }
+            const fn = parseFechaNacimientoHonduras(persona.fechaNacimiento);
+            if (fn) {
+                return { mes: fn.month(), dia: fn.date() };
+            }
+            return null;
+        }
+
+        async function inicializarSelectorProyectoBienestar() {
+            const bar = document.getElementById('bienestar-proyecto-bar');
+            const sel = document.getElementById('bienestar-proyecto-select');
+            if (!bar || !sel || !window.PB_BIENESTAR_FB) return;
+            try {
+                const cat = await window.PB_BIENESTAR_FB.obtenerCatalogoProyectos(false);
+                const proyectos = Array.isArray(cat && cat.proyectos) ? cat.proyectos : [];
+                if (proyectos.length <= 1) {
+                    bar.style.display = 'none';
+                    return;
+                }
+                const activo = await window.PB_BIENESTAR_FB.obtenerPerfilActivoBienestar(false);
+                sel.innerHTML = proyectos.map((p) => {
+                    const label = p.ubicacion ? `${p.proyecto} - ${p.ubicacion}` : p.proyecto;
+                    const selected = (activo && activo.id === p.id) ? 'selected' : '';
+                    return `<option value="${_pbEsc(p.id)}" ${selected}>${_pbEsc(label)}</option>`;
+                }).join('');
+                bar.style.display = 'flex';
+
+                if (!sel.dataset.bound) {
+                    sel.dataset.bound = '1';
+                    sel.addEventListener('change', async () => {
+                        window.PB_BIENESTAR_FB.seleccionarPerfilBienestar(sel.value);
+                        datosActivosGlobal = null;
+                        nombresColaboradores = [];
+                        nombresColaboradoresCompletos = [];
+                        await cargarDatosActivos(true);
+                        verificarCumpleañosHoyAlCargar();
+                    });
+                }
+            } catch (e) {
+                bar.style.display = 'none';
+            }
+        }
+
         async function cargarDatosActivos(forzar = false) {
             if (!forzar && Array.isArray(datosActivosGlobal) && datosActivosGlobal.length > 0) {
                 return datosActivosGlobal;
-            }
-
-            if (!forzar) {
-                try {
-                    const rawCache = localStorage.getItem(ACTIVOS_CACHE_KEY);
-                    if (rawCache) {
-                        const cache = JSON.parse(rawCache);
-                        if (cache && Array.isArray(cache.activos) && cache.activos.length > 0) {
-                            sincronizarListasColaboradores(cache.activos);
-                            return datosActivosGlobal;
-                        }
-                    }
-                } catch (e) {}
             }
 
             if (cargaActivosPromesa) return cargaActivosPromesa;
@@ -79,6 +124,29 @@
 
             cargaActivosPromesa = (async () => {
                 try {
+                    // 1. Fuente principal: Firebase Firestore (caché por versión = 0 lecturas si no cambió)
+                    if (window.PB_BIENESTAR_FB && typeof window.PB_BIENESTAR_FB.obtenerDirectorioActivos === 'function') {
+                        const resFb = await window.PB_BIENESTAR_FB.obtenerDirectorioActivos(forzar);
+                        if (resFb && resFb.ok && Array.isArray(resFb.activos) && resFb.activos.length > 0) {
+                            sincronizarListasColaboradores(resFb.activos);
+                            return datosActivosGlobal;
+                        }
+                    }
+
+                    // 2. Fallback temporal a caché local o endpoint legado si aún no se inicializa el directorio en Firebase
+                    if (!forzar) {
+                        try {
+                            const rawCache = localStorage.getItem(ACTIVOS_CACHE_KEY);
+                            if (rawCache) {
+                                const cache = JSON.parse(rawCache);
+                                if (cache && Array.isArray(cache.activos) && cache.activos.length > 0) {
+                                    sincronizarListasColaboradores(cache.activos);
+                                    return datosActivosGlobal;
+                                }
+                            }
+                        } catch (e) {}
+                    }
+
                     const response = await fetch(BIRTHDAY_SCRIPT_URL + "?seccion=activos&t=" + Date.now());
                     const data = await response.json();
                     if (data.error) throw new Error(data.error);
@@ -372,8 +440,8 @@
                 const fechaHoyFormateada = hoy.format('DD/MM/YYYY');
 
                 cumpleañerosHoyLista = activos.filter(persona => {
-                    const fn = parseFechaNacimientoHonduras(persona.fechaNacimiento);
-                    return fn && fn.date() === diaHoy && fn.month() === mesHoy;
+                    const md = obtenerMesDiaCumplePersona(persona);
+                    return md && md.dia === diaHoy && md.mes === mesHoy;
                 });
 
                 if (cumpleañerosHoyLista.length === 0) return;
@@ -533,7 +601,7 @@
             const identidad = document.getElementById('sugerencia-identidad').value.trim();
             const mensaje = document.getElementById('sugerencia-mensaje').value.trim();
             
-            if (!nombre || !identidad) return Swal.fire('Error', 'Por favor selecciona un colaborador válido', 'error');
+            if (!esColaboradorValido(nombre, identidad)) return Swal.fire('Error', 'Por favor selecciona un colaborador válido', 'error');
             if (!mensaje) return Swal.fire('Error', 'Por favor escribe tu sugerencia', 'error');
             if (mensaje.length < 5) return Swal.fire('Error', 'El mensaje debe tener al menos 5 caracteres', 'error');
             
@@ -542,17 +610,11 @@
             document.getElementById('overlay').style.display = 'flex';
             
             try {
-                await fetch(SUGERENCIA_SCRIPT_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        accion: 'sugerencia',
-                        fecha: fechaFormateada,
-                        nombre: nombre,
-                        identidad: identidad,
-                        mensaje: mensaje
-                    })
+                await window.PB_BIENESTAR_FB.enviarSugerenciaFirestore({
+                    fecha: fechaFormateada,
+                    nombre: nombre,
+                    identidad: identidad,
+                    mensaje: mensaje
                 });
                 
                 document.getElementById('overlay').style.display = 'none';
@@ -583,50 +645,6 @@
         function mostrarOpcionesPermiso() { document.getElementById('opciones-permiso-modal').classList.add('active'); }
         function cerrarOpcionesPermiso() { document.getElementById('opciones-permiso-modal').classList.remove('active'); }
         
-        const canvasPermiso = document.getElementById("firmaCanvasPermiso");
-        let padPermiso = null;
-
-        function ensurePadPermiso() {
-            if (!padPermiso && canvasPermiso && window.PibrisaSignature) {
-                padPermiso = window.PibrisaSignature.create(canvasPermiso, {
-                    title: 'Firma del Solicitante',
-                    required: true,
-                    containerId: 'firmaContainerPermiso',
-                    eraserButtonId: 'toggleEraserPermiso',
-                    undoButtonId: 'undoPermiso',
-                    redoButtonId: 'redoPermiso',
-                    clearButtonId: 'clearSignaturePermiso'
-                });
-            }
-            return padPermiso;
-        }
-
-        function initializeCanvasPermiso() {
-            const pad = ensurePadPermiso();
-            if (pad) {
-                pad.resize(false);
-                pad.clear(true);
-            }
-        }
-
-        function clearSignaturePermiso() {
-            const pad = ensurePadPermiso();
-            if (pad) pad.clear(false);
-        }
-
-        function verificarFirmaPermiso() {
-            const pad = ensurePadPermiso();
-            if (pad) pad.syncStatus(true);
-        }
-
-        function isCanvasBlankPermiso(cnv) {
-            return window.PibrisaSignature ? window.PibrisaSignature.isBlank(cnv || canvasPermiso) : true;
-        }
-
-        function setupSignatureEventsPermiso() {
-            ensurePadPermiso();
-        }
-
         function mostrarSolicitarPermiso() {
             document.getElementById('solicitar-permiso-modal').classList.add('active');
             document.getElementById('permission-form').reset();
@@ -638,12 +656,6 @@
             document.getElementById('campo-horas').style.display = 'none';
             
             setColaboradorPorDefectoCampo('permission');
-
-            setTimeout(() => {
-                initializeCanvasPermiso();
-                setupSignatureEventsPermiso();
-                verificarFirmaPermiso();
-            }, 300);
         }
 
         function cerrarSolicitarPermiso() {
@@ -765,28 +777,6 @@
             return urls;
         }
 
-        async function subirFirmaPermiso(codigo, firmaDataUrl) {
-            try {
-                const firmaBase64 = firmaDataUrl.split(',')[1];
-                const response = await fetch(PERMISO_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        accion: 'uploadFirma',
-                        codigo: codigo,
-                        archivo: firmaBase64,
-                        nombre: `firma_${codigo}.png`
-                    })
-                });
-                const result = await response.json();
-                if (result.success && result.url) return result.url;
-                return '';
-            } catch (error) {
-                console.error('Error al subir firma:', error);
-                return '';
-            }
-        }
-
         document.getElementById('permission-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
             
@@ -796,16 +786,14 @@
             const tipo = document.getElementById('permission-tipo').value;
             const motivo = document.getElementById('permission-motivo').value.trim();
             
-            if (isCanvasBlankPermiso(canvasPermiso)) return Swal.fire('Error', 'La firma del solicitante es obligatoria', 'error');
-            
             let identidad = document.getElementById('permission-identidad').value.trim();
             if (!identidad) {
                 const colaborador = nombresColaboradoresCompletos.find(c => c.nombre === nombre);
-                identidad = colaborador ? colaborador.identidad : '';
+                identidad = colaborador ? (colaborador.identidad || '') : '';
             }
             
             if (!nombre) return Swal.fire('Error', 'Selecciona tu nombre', 'error');
-            if (!identidad) return Swal.fire('Error', 'No se pudo obtener tu identidad. Selecciona un nombre válido de la lista.', 'error');
+            if (!esColaboradorValido(nombre, identidad)) return Swal.fire('Error', 'Selecciona un nombre válido de la lista.', 'error');
             if (!telefono || !/^\d{8}$/.test(telefono)) return Swal.fire('Error', 'Ingresa 8 dígitos válidos', 'error');
             if (!fecha) return Swal.fire('Error', 'Selecciona la fecha', 'error');
             if (!tipo) return Swal.fire('Error', 'Selecciona el tipo de permiso', 'error');
@@ -831,43 +819,32 @@
             }
             
             const codigo = generarCodigo();
+            const fechaSolicitudStr = getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss');
             document.getElementById('overlay').style.display = 'flex';
             
             try {
-                const firmaDataUrl = canvasPermiso.toDataURL("image/png");
-                let firmaUrl = '';
-                if (firmaDataUrl) firmaUrl = await subirFirmaPermiso(codigo, firmaDataUrl);
-                
                 let fotosUrls = [];
                 if (archivosSeleccionados.length > 0) fotosUrls = await subirImagenesALDrive(codigo);
                 
-                await fetch(PERMISO_SCRIPT_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        accion: 'permiso',
-                        codigo: codigo,
-                        fechaSolicitud: getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
-                        fechaPermiso: fecha,
-                        tipoPermiso: tipo,
-                        cantidadDias: cantidadDias,
-                        horasPermiso: horasPermiso,
-                        colaborador: nombre,
-                        identidad: identidad,
-                        telefono: telefono,
-                        motivo: motivo,
-                        fotos: fotosUrls.join(';'),
-                        estado: 'Pendiente',
-                        firma: firmaUrl
-                    })
+                await window.PB_BIENESTAR_FB.enviarPermisoFirestore({
+                    codigo: codigo,
+                    fechaSolicitud: fechaSolicitudStr,
+                    fechaPermiso: fecha,
+                    tipoPermiso: tipo,
+                    cantidadDias: cantidadDias,
+                    horasPermiso: horasPermiso,
+                    colaborador: nombre,
+                    identidad: identidad,
+                    telefono: telefono,
+                    motivo: motivo,
+                    fotos: fotosUrls.join(';')
                 });
                 
                 document.getElementById('overlay').style.display = 'none';
                 
                 guardarPermisoEnHistorial({
                     codigo: codigo,
-                    fechaSolicitud: getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
+                    fechaSolicitud: fechaSolicitudStr,
                     fechaPermiso: fecha,
                     colaborador: nombre,
                     estado: 'Pendiente',
@@ -911,13 +888,30 @@
             
             document.getElementById('overlay').style.display = 'flex';
             try {
-                const response = await fetch(PERMISO_SCRIPT_URL + "?accion=consultar&codigo=" + codigo + "&t=" + Date.now());
-                const data = await response.json();
+                let data = null;
+                if (window.PB_BIENESTAR_FB && typeof window.PB_BIENESTAR_FB.consultarPermisoPorCodigoFirestore === 'function') {
+                    data = await window.PB_BIENESTAR_FB.consultarPermisoPorCodigoFirestore(codigo);
+                }
+                if ((!data || !data.success || !data.solicitud) && PERMISO_SCRIPT_URL) {
+                    try {
+                        const response = await fetch(PERMISO_SCRIPT_URL + "?accion=consultar&codigo=" + encodeURIComponent(codigo) + "&t=" + Date.now());
+                        data = await response.json();
+                    } catch (eLegacy) {}
+                }
                 document.getElementById('overlay').style.display = 'none';
                 
                 const container = document.getElementById('resultado-consulta');
-                if (data.success && data.solicitud) {
+                if (data && data.success && data.solicitud) {
                     const s = data.solicitud;
+                    try {
+                        let hist = obtenerHistorialPermisos();
+                        const idxH = hist.findIndex(p => p && String(p.codigo).toUpperCase() === codigo);
+                        if (idxH !== -1 && s.estado) {
+                            hist[idxH].estado = s.estado;
+                            localStorage.setItem(HISTORIAL_PERMISOS_KEY, JSON.stringify(hist));
+                            renderizarHistorialPermisos();
+                        }
+                    } catch (eH) {}
                     let estadoClass = s.estado === 'Pendiente' ? 'estado-pendiente' : (s.estado === 'Aprobado' ? 'estado-aprobado' : 'estado-cancelado');
                     
                     let fotosHtml = '';
@@ -1114,50 +1108,7 @@
         }
 
         // ==================== SOLICITUD DE CARNET ====================
-        const canvasCarnet = document.getElementById("firmaCanvasCarnet");
-        let padCarnet = null;
         let archivosCarnet = [];
-
-        function ensurePadCarnet() {
-            if (!padCarnet && canvasCarnet && window.PibrisaSignature) {
-                padCarnet = window.PibrisaSignature.create(canvasCarnet, {
-                    title: 'Firma del Solicitante',
-                    required: true,
-                    containerId: 'firmaContainerCarnet',
-                    eraserButtonId: 'toggleEraserCarnet',
-                    undoButtonId: 'undoCarnet',
-                    redoButtonId: 'redoCarnet',
-                    clearButtonId: 'clearSignatureCarnet'
-                });
-            }
-            return padCarnet;
-        }
-
-        function initializeCanvasCarnet() {
-            const pad = ensurePadCarnet();
-            if (pad) {
-                pad.resize(false);
-                pad.clear(true);
-            }
-        }
-
-        function clearSignatureCarnet() {
-            const pad = ensurePadCarnet();
-            if (pad) pad.clear(false);
-        }
-
-        function verificarFirmaCarnet() {
-            const pad = ensurePadCarnet();
-            if (pad) pad.syncStatus(true);
-        }
-
-        function isCanvasBlankCarnet(cnv) {
-            return window.PibrisaSignature ? window.PibrisaSignature.isBlank(cnv || canvasCarnet) : true;
-        }
-
-        function setupSignatureEventsCarnet() {
-            ensurePadCarnet();
-        }
 
         function mostrarSolicitudCarnet() {
             document.getElementById('solicitud-carnet-modal').classList.add('active');
@@ -1178,13 +1129,6 @@
             } else {
                 bloquearCamposCarnet(true);
             }
-
-            setTimeout(() => {
-                initializeCanvasCarnet();
-                setupSignatureEventsCarnet();
-                verificarFirmaCarnet();
-                canvasCarnet._initialized = true;
-            }, 300);
         }
 
         function cerrarSolicitudCarnet() {
@@ -1201,27 +1145,12 @@
             document.querySelectorAll('input[name="carnet_tiene_anterior"]').forEach(r => r.disabled = bloquear);
             
             document.getElementById('carnet-enviar-btn').disabled = bloquear;
-            
-            const pad = ensurePadCarnet();
-            if (pad) pad.setDisabled(bloquear);
         }
 
         function habilitarCamposCarnet() {
             document.getElementById('carnet-tiempo').disabled = false;
             document.querySelectorAll('input[name="carnet_tenia"]').forEach(r => r.disabled = false);
             document.getElementById('carnet-enviar-btn').disabled = false;
-            
-            const pad = ensurePadCarnet();
-            if (pad) pad.setDisabled(false);
-            
-            if (!canvasCarnet._initialized) {
-                setTimeout(() => {
-                    initializeCanvasCarnet();
-                    setupSignatureEventsCarnet();
-                    verificarFirmaCarnet();
-                    canvasCarnet._initialized = true;
-                }, 300);
-            }
         }
 
         document.querySelectorAll('input[name="carnet_tenia"]').forEach(radio => {
@@ -1342,7 +1271,7 @@
             );
         }
 
-        async function subirArchivoCarnet(file, identidad, tipo) {
+        async function subirArchivoCarnet(file, identificador) {
             try {
                 const base64Data = await new Promise((resolve, reject) => {
                     const reader = new FileReader();
@@ -1351,14 +1280,12 @@
                     reader.readAsDataURL(file);
                 });
                 
-                const accionNombre = tipo === 'firma' ? 'uploadFirmaCarnet' : 'uploadCarnet';
-                
                 const response = await fetch(CARNET_SCRIPT_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: new URLSearchParams({
-                        accion: accionNombre,
-                        identidad: identidad,
+                        accion: 'uploadCarnet',
+                        identidad: identificador || 'carnet',
                         archivo: base64Data,
                         nombre: file.name || 'evidencia.png'
                     })
@@ -1373,28 +1300,6 @@
             }
         }
 
-        async function subirFirmaCarnet(identidad, firmaDataUrl) {
-            try {
-                const firmaBase64 = firmaDataUrl.split(',')[1];
-                const response = await fetch(CARNET_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        accion: 'uploadFirmaCarnet',
-                        identidad: identidad,
-                        archivo: firmaBase64,
-                        nombre: `firma_carnet_${identidad}.png`
-                    })
-                });
-                const result = await response.json();
-                if (result.success && result.url) return result.url;
-                return '';
-            } catch (error) {
-                console.error('Error al subir firma carnet:', error);
-                return '';
-            }
-        }
-
         document.getElementById('carnet-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
             
@@ -1405,7 +1310,7 @@
             const tieneCarnetAnterior = document.querySelector('input[name="carnet_tiene_anterior"]:checked')?.value || '';
             
             if (!nombre) return Swal.fire('Error', 'Selecciona tu nombre', 'error');
-            if (!identidad) return Swal.fire('Error', 'No se pudo obtener tu identidad', 'error');
+            if (!esColaboradorValido(nombre, identidad)) return Swal.fire('Error', 'Selecciona un nombre válido de la lista', 'error');
             if (!tiempo) return Swal.fire('Error', 'Selecciona cuánto tiempo llevas en la organización', 'error');
             if (!teniaCarnet) return Swal.fire('Error', 'Indica si tenías carnet antes', 'error');
             
@@ -1417,39 +1322,26 @@
                 }
             }
             
-            if (isCanvasBlankCarnet(canvasCarnet)) {
-                return Swal.fire('Error', 'La firma del solicitante es obligatoria', 'error');
-            }
-            
             document.getElementById('overlay').style.display = 'flex';
             
             try {
-                const firmaDataUrl = canvasCarnet.toDataURL("image/png");
-                const firmaUrl = await subirFirmaCarnet(identidad, firmaDataUrl);
-                
                 let fotosUrls = [];
                 if (teniaCarnet === 'Sí' && tieneCarnetAnterior === 'Sí' && archivosCarnet.length > 0) {
+                    const idDrive = identidad || nombre.replace(/\s+/g, '_').slice(0, 30);
                     for (const file of archivosCarnet) {
-                        const url = await subirArchivoCarnet(file, identidad, 'evidencia');
+                        const url = await subirArchivoCarnet(file, idDrive);
                         if (url) fotosUrls.push(url);
                     }
                 }
                 
-                await fetch(CARNET_SCRIPT_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        accion: 'solicitudCarnet',
-                        fechaSolicitud: getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
-                        colaborador: nombre,
-                        identidad: identidad,
-                        tiempoOrganizacion: tiempo,
-                        teniaCarnet: teniaCarnet,
-                        tieneCarnetAnterior: tieneCarnetAnterior,
-                        fotos: fotosUrls.join(';'),
-                        firma: firmaUrl || ''
-                    })
+                await window.PB_BIENESTAR_FB.enviarCarnetFirestore({
+                    fechaSolicitud: getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
+                    colaborador: nombre,
+                    identidad: identidad,
+                    tiempoOrganizacion: tiempo,
+                    teniaCarnet: teniaCarnet,
+                    tieneCarnetAnterior: tieneCarnetAnterior,
+                    fotos: fotosUrls.join(';')
                 });
                 
                 document.getElementById('overlay').style.display = 'none';
@@ -1477,15 +1369,15 @@
 
         function obtenerCumpleañerosPorMes(mes, year, activos) {
             return activos.filter(persona => {
-                const fechaNac = parseFechaNacimientoHonduras(persona.fechaNacimiento);
-                return fechaNac && fechaNac.month() === mes;
+                const md = obtenerMesDiaCumplePersona(persona);
+                return md && md.mes === mes;
             }).map(persona => {
-                const fechaNac = parseFechaNacimientoHonduras(persona.fechaNacimiento);
+                const md = obtenerMesDiaCumplePersona(persona);
                 return {
                     nombre: persona.nombre,
-                    fechaNacimiento: persona.fechaNacimiento,
-                    dia: fechaNac.date(),
-                    mes: fechaNac.month(),
+                    fechaNacimiento: persona.fechaNacimiento || '',
+                    dia: md.dia,
+                    mes: md.mes,
                     fotoUrl: persona.fotoUrl || null
                 };
             }).sort((a, b) => a.dia - b.dia);
@@ -1628,53 +1520,6 @@
         const ENCUESTA_PROGRESO_KEY = 'encuesta_clima_progreso';
         const ENCUESTA_ENVIADA_KEY = 'encuesta_clima_enviada';
 
-        const canvasEncuesta = document.getElementById("firmaCanvasEncuesta");
-        let padEncuesta = null;
-
-        function ensurePadEncuesta() {
-            if (!padEncuesta && canvasEncuesta && window.PibrisaSignature) {
-                padEncuesta = window.PibrisaSignature.create(canvasEncuesta, {
-                    title: 'Firma del Responsable',
-                    required: true,
-                    containerId: 'firmaContainerEncuesta',
-                    eraserButtonId: 'toggleEraserEncuesta',
-                    undoButtonId: 'undoEncuesta',
-                    redoButtonId: 'redoEncuesta',
-                    clearButtonId: 'clearSignatureEncuesta',
-                    onChange: () => {
-                        try { guardarProgresoEncuesta(); } catch {}
-                    }
-                });
-            }
-            return padEncuesta;
-        }
-
-        function initializeCanvasEncuesta() {
-            const pad = ensurePadEncuesta();
-            if (pad) pad.resize(true);
-        }
-
-        function clearSignatureEncuesta(silent) {
-            const pad = ensurePadEncuesta();
-            if (pad) pad.clear(!!silent);
-            if (!silent) {
-                try { guardarProgresoEncuesta(); } catch {}
-            }
-        }
-
-        function verificarFirmaEncuesta() {
-            const pad = ensurePadEncuesta();
-            if (pad) pad.syncStatus(true);
-        }
-
-        function isCanvasBlankEncuesta(cnv) {
-            return window.PibrisaSignature ? window.PibrisaSignature.isBlank(cnv || canvasEncuesta) : true;
-        }
-
-        function setupSignatureEventsEncuesta() {
-            ensurePadEncuesta();
-        }
-
         function habilitarEncuesta() {
             const inputs = document.querySelectorAll('#encuesta-form input:not([type="hidden"]), #encuesta-form select, #encuesta-form textarea');
             inputs.forEach(input => { input.disabled = false; });
@@ -1688,18 +1533,6 @@
             
             document.getElementById('encuesta-enviar-btn').disabled = false;
             document.getElementById('encuesta-limpiar-btn').disabled = false;
-            
-            const pad = ensurePadEncuesta();
-            if (pad) pad.setDisabled(false);
-            
-            if (!canvasEncuesta._initialized) {
-                setTimeout(() => {
-                    initializeCanvasEncuesta();
-                    setupSignatureEventsEncuesta();
-                    cargarFirmaProgresoEncuesta();
-                    canvasEncuesta._initialized = true;
-                }, 300);
-            }
         }
 
         function bloquearCamposExceptoNombre(bloquear) {
@@ -1721,9 +1554,6 @@
             
             document.getElementById('encuesta-enviar-btn').disabled = bloquear;
             document.getElementById('encuesta-limpiar-btn').disabled = false;
-            
-            const pad = ensurePadEncuesta();
-            if (pad) pad.setDisabled(bloquear);
         }
 
         function bloquearEncuesta(bloquear) {
@@ -1745,9 +1575,6 @@
             
             document.getElementById('encuesta-enviar-btn').disabled = bloquear;
             document.getElementById('encuesta-limpiar-btn').disabled = false;
-            
-            const pad = ensurePadEncuesta();
-            if (pad) pad.setDisabled(bloquear);
         }
 
         function mostrarEncuesta() {
@@ -1790,11 +1617,11 @@
             if (progresoRaw) {
                 try {
                     const data = JSON.parse(progresoRaw);
-                    if (data.nombre && data.identidad) {
+                    if (data.nombre) {
                         document.getElementById('encuesta-nombre').value = data.nombre;
-                        document.getElementById('encuesta-identidad').value = data.identidad;
+                        document.getElementById('encuesta-identidad').value = data.identidad || '';
 
-                        if (usuarioSesion && data.identidad === usuarioSesion.identidad) {
+                        if (usuarioSesion && data.nombre === usuarioSesion.nombre) {
                             setColaboradorPorDefectoCampo('encuesta');
                         } else if (usuarioSesion && btnCambiar) {
                             document.getElementById('encuesta-nombre').readOnly = false;
@@ -1827,18 +1654,6 @@
             }
         }
 
-        function cargarFirmaProgresoEncuesta() {
-            try {
-                const progreso = JSON.parse(localStorage.getItem(ENCUESTA_PROGRESO_KEY));
-                const pad = ensurePadEncuesta();
-                if (pad && progreso && progreso.firma) {
-                    pad.loadDataURL(progreso.firma, true);
-                } else {
-                    verificarFirmaEncuesta();
-                }
-            } catch (e) {}
-        }
-
         function cargarProgresoEncuesta() {
             try {
                 const progreso = JSON.parse(localStorage.getItem(ENCUESTA_PROGRESO_KEY));
@@ -1867,10 +1682,6 @@
                 ['pregunta_mejorar', 'pregunta_maltrato', 'pregunta_gusta_cambiar'].forEach(id => {
                     if (progreso[id]) document.getElementById(id).value = progreso[id];
                 });
-                
-                if (canvasEncuesta._initialized) {
-                    cargarFirmaProgresoEncuesta();
-                }
             } catch (error) {
                 console.error('Error cargando progreso de encuesta:', error);
             }
@@ -1887,8 +1698,7 @@
                     pregunta_area: document.getElementById('pregunta_area').value,
                     pregunta_mejorar: document.getElementById('pregunta_mejorar').value,
                     pregunta_maltrato: document.getElementById('pregunta_maltrato').value,
-                    pregunta_gusta_cambiar: document.getElementById('pregunta_gusta_cambiar').value,
-                    firma: (canvasEncuesta._initialized && !isCanvasBlankEncuesta(canvasEncuesta)) ? canvasEncuesta.toDataURL('image/png') : ''
+                    pregunta_gusta_cambiar: document.getElementById('pregunta_gusta_cambiar').value
                 };
                 
                 const radioGroups = [
@@ -1929,6 +1739,7 @@
                 }
             }
 
+            await inicializarSelectorProyectoBienestar();
             verificarCumpleañosHoyAlCargar();
         });
 
@@ -1948,7 +1759,6 @@
                     localStorage.removeItem(ENCUESTA_PROGRESO_KEY);
                     
                     document.getElementById('encuesta-form').reset();
-                    if (canvasEncuesta._initialized) clearSignatureEncuesta(true);
                     
                     document.getElementById('encuesta-enviar-btn').style.display = 'flex';
                     document.getElementById('encuesta-reenviar-btn').style.display = 'none';
@@ -1966,28 +1776,6 @@
                     Swal.fire('Formulario limpiado', 'Puedes volver a llenar la encuesta', 'success');
                 }
             });
-        }
-
-        async function subirFirmaEncuesta(codigo, firmaDataUrl) {
-            try {
-                const firmaBase64 = firmaDataUrl.split(',')[1];
-                const response = await fetch(ENCUESTA_SCRIPT_URL, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    body: new URLSearchParams({
-                        accion: 'uploadFirmaEncuesta',
-                        codigo: codigo,
-                        archivo: firmaBase64,
-                        nombre: `firma_encuesta_${codigo}.png`
-                    })
-                });
-                const result = await response.json();
-                if (result.success && result.url) return result.url;
-                return null;
-            } catch (error) {
-                console.error('Error al subir firma:', error);
-                return null;
-            }
         }
 
         function reenviarEncuesta() {
@@ -2012,7 +1800,6 @@
                         }
                         
                         const respuestas = {
-                            accion: 'encuesta',
                             fecha: document.getElementById('encuesta-fecha').value || getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
                             nombre: progreso.nombre || '',
                             identidad: progreso.identidad || '',
@@ -2033,18 +1820,7 @@
                             respuestas[name] = progreso[name] || '';
                         });
                         
-                        if (progreso.firma) {
-                            const codigo = generarCodigo();
-                            const firmaUrl = await subirFirmaEncuesta(codigo, progreso.firma);
-                            if (firmaUrl) respuestas.firma = firmaUrl;
-                        }
-                        
-                        await fetch(ENCUESTA_SCRIPT_URL, {
-                            method: 'POST',
-                            mode: 'no-cors',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify(respuestas)
-                        });
+                        await window.PB_BIENESTAR_FB.enviarEncuestaFirestore(respuestas);
                         
                         document.getElementById('overlay').style.display = 'none';
                         Swal.fire({
@@ -2074,8 +1850,7 @@
             const identidad = document.getElementById('encuesta-identidad').value.trim();
             
             if (!nombre) return Swal.fire('Error', 'Selecciona tu nombre', 'error');
-            if (!identidad) return Swal.fire('Error', 'No se pudo obtener tu identidad', 'error');
-            if (isCanvasBlankEncuesta(canvasEncuesta)) return Swal.fire('Error', 'La firma del responsable es obligatoria', 'error');
+            if (!esColaboradorValido(nombre, identidad)) return Swal.fire('Error', 'Selecciona un nombre válido de la lista', 'error');
             
             const tiempo = document.getElementById('pregunta_tiempo').value;
             const area = document.getElementById('pregunta_area').value;
@@ -2107,8 +1882,7 @@
             if (!gustaCambiar || gustaCambiar.length < 3) return Swal.fire('Error', 'Por favor responde la pregunta sobre qué te gusta y cambiarías', 'error');
             
             const respuestas = {
-                accion: 'encuesta',
-                fecha: document.getElementById('encuesta-fecha').value,
+                fecha: document.getElementById('encuesta-fecha').value || getCurrentDateInHonduras().format('YYYY-MM-DD HH:mm:ss'),
                 nombre: nombre,
                 identidad: identidad,
                 tiempo: tiempo,
@@ -2124,22 +1898,11 @@
             respuestas.maltrato = maltrato;
             respuestas.gusta_cambiar = gustaCambiar;
             
-            const firmaDataUrl = canvasEncuesta.toDataURL("image/png");
-            const codigo = generarCodigo();
-            
             document.getElementById('overlay').style.display = 'flex';
             
             try {
                 guardarProgresoEncuesta();
-                const firmaUrl = await subirFirmaEncuesta(codigo, firmaDataUrl);
-                if (firmaUrl) respuestas.firma = firmaUrl;
-                
-                await fetch(ENCUESTA_SCRIPT_URL, {
-                    method: 'POST',
-                    mode: 'no-cors',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(respuestas)
-                });
+                await window.PB_BIENESTAR_FB.enviarEncuestaFirestore(respuestas);
                 
                 document.getElementById('overlay').style.display = 'none';
                 

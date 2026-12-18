@@ -237,20 +237,63 @@
             return null;
         }
 
+        function _obtenerGeFb() {
+            try {
+                if (window.PB_GE_FB) return window.PB_GE_FB;
+                if (window.parent && window.parent !== window && window.parent.PB_GE_FB) return window.parent.PB_GE_FB;
+            } catch (e) {}
+            return null;
+        }
+
+        function _obtenerPerfilActivoGE() {
+            if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+                const p = window.PB_PERFILES.obtenerActivo();
+                if (p) return p;
+            }
+            return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
+        }
+
+        async function _guardarBucketVersionsLocal(perfilId, bucketVersions) {
+            if (!perfilId || !bucketVersions) return;
+            try {
+                const metaCache = await PB_DB.obtenerCache('principal_meta');
+                const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+                const prev = (meta.perfilId === perfilId && meta.bucketVersions) ? meta.bucketVersions : {};
+                await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                    perfilId,
+                    bucketVersions: Object.assign({}, prev, bucketVersions)
+                }));
+            } catch (e) {}
+        }
+
+        async function _cargarBucketMensajeriaGE(bucket, forzarRed, cacheLocal) {
+            const geFb = _obtenerGeFb();
+            const perfil = _obtenerPerfilActivoGE();
+            if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible para este perfil.');
+            const metaCache = await PB_DB.obtenerCache('principal_meta');
+            const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+            const versiones = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+            const res = await geFb.obtenerMensajeriaBucketSmart(perfil, bucket, {
+                forzarRed: Boolean(forzarRed),
+                versionLocal: Number(versiones[bucket] || 0),
+                cacheLocal: Array.isArray(cacheLocal) ? cacheLocal : null,
+                activosLocal: Array.isArray(colaboradoresActivos) ? colaboradoresActivos : null
+            });
+            if (res && res.bucketVersions) {
+                await _guardarBucketVersionsLocal(perfil.id, res.bucketVersions);
+            }
+            return res;
+        }
+
         async function cargarPermisosCache() {
             const permCache = await PB_DB.obtenerCache('permisos');
             if (permCache && permCache.datos) {
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'), {
-                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
-                    });
-                    const data = await resp.json();
-                    if (data && data.success) {
-                        solicitudesPermisos = data.solicitudes || [];
-                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
-                    }
+                    const res = await _cargarBucketMensajeriaGE('permisos', false, null);
+                    solicitudesPermisos = Array.isArray(res && res.items) ? res.items : [];
+                    await PB_DB.guardarCache('permisos', solicitudesPermisos);
                 } catch (e) {}
             }
         }
@@ -289,20 +332,22 @@
         }
 
         async function aplicarPendientesLocales(lista) {
-            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon' && p.accion === 'marcar_vista');
+            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon' && (p.accion === 'marcar_vista' || p.accion === 'marcar_vista_buzon'));
             if (pendientes.length === 0) return lista;
 
+            const idsPend = new Set();
             const filasPend = new Set();
             const fechasPend = new Set();
             pendientes.forEach(p => {
                 (p.payload.items || []).forEach(it => {
+                    if (it.id) idsPend.add(String(it.id));
                     if (it.fila) filasPend.add(Number(it.fila));
                     if (it.fecha) fechasPend.add(String(it.fecha));
                 });
             });
 
             return lista.map(s => {
-                if (filasPend.has(Number(s.fila)) || (s.fecha && fechasPend.has(String(s.fecha)))) {
+                if ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fecha && fechasPend.has(String(s.fecha)))) {
                     return { ...s, vista: true };
                 }
                 return s;
@@ -325,21 +370,16 @@
 
             if (navigator.onLine) {
                 try {
-                    const response = await fetchConReintento(_pbObtenerUrlPerfilAccion('obtener_buzon'), { method: 'GET' }, 2);
-                    const data = await response.json();
-                    if (data && data.success) {
-                        const lista = await aplicarPendientesLocales(data.sugerencias || []);
-                        listaSugerencias = lista;
-                        await PB_DB.guardarCache('sugerencias', lista);
-                        renderSugerencias(lista);
-                        PB_DB.notificarCambio('sugerencias_actualizadas');
-                    } else if (!cached) {
-                        mostrarVacio(container);
-                    }
+                    const res = await _cargarBucketMensajeriaGE('sugerencias', forzarRed, cached && cached.datos);
+                    const lista = await aplicarPendientesLocales(Array.isArray(res && res.items) ? res.items : []);
+                    listaSugerencias = lista;
+                    await PB_DB.guardarCache('sugerencias', lista);
+                    renderSugerencias(lista);
+                    PB_DB.notificarCambio('sugerencias_actualizadas');
                 } catch (error) {
-                    console.warn('No se pudieron actualizar las sugerencias desde el servidor:', error);
+                    console.warn('No se pudieron actualizar las sugerencias desde Firebase:', error);
                     if (cached && cached.datos) {
-                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con el servidor en este momento. Mostrando copia local.').show();
+                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con Firebase en este momento. Mostrando copia local.').show();
                         listaSugerencias = await aplicarPendientesLocales(cached.datos);
                         renderSugerencias(listaSugerencias);
                     } else {
@@ -473,21 +513,16 @@
         async function enviarMarcadoVista(items, descripcion) {
             if (navigator.onLine) {
                 try {
-                    const body = new URLSearchParams();
-                    body.append('accion', 'marcar_vista_buzon');
-                    body.append('items', JSON.stringify(items));
-
-                    const resp = await fetchConReintento(BUZON_SCRIPT_URL, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                        body: body.toString()
-                    }, 1);
-
-                    const resJson = await resp.json();
-                    if (!resJson.success) throw new Error(resJson.error || 'Error en servidor');
+                    const geFb = _obtenerGeFb();
+                    const perfil = _obtenerPerfilActivoGE();
+                    if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible');
+                    const resFb = await geFb.marcarVistasMensajeriaFirestore(perfil, 'sugerencias', items);
+                    if (resFb && resFb.bucketVersions) {
+                        await _guardarBucketVersionsLocal(perfil.id, resFb.bucketVersions);
+                    }
                     return { online: true };
                 } catch (err) {
-                    console.warn('Fallo envío inmediato de vista, encolando offline:', err);
+                    console.warn('Fallo envío inmediato de vista en Firebase, encolando offline:', err);
                 }
             }
 
@@ -516,7 +551,7 @@
             await PB_DB.guardarCache('sugerencias', listaSugerencias);
             renderSugerencias(listaSugerencias);
 
-            const item = [{ fila: sug.fila || 0, fecha: sug.fecha || '' }];
+            const item = [{ id: sug.id || '', fila: sug.fila || 0, fecha: sug.fecha || '', nombre: sug.nombre || '' }];
             const res = await enviarMarcadoVista(item, `${sug.nombre} (${formatearFecha(sug.fecha)})`);
             PB_DB.notificarCambio('sugerencias_actualizadas');
 
@@ -537,7 +572,7 @@
             const $btn = $('#btn-marcar-todas-vistas');
             $btn.prop('disabled', true);
 
-            const items = noVistas.map(s => ({ fila: s.fila || 0, fecha: s.fecha || '' }));
+            const items = noVistas.map(s => ({ id: s.id || '', fila: s.fila || 0, fecha: s.fecha || '', nombre: s.nombre || '' }));
             listaSugerencias = listaSugerencias.map(s => ({ ...s, vista: true }));
             await PB_DB.guardarCache('sugerencias', listaSugerencias);
             renderSugerencias(listaSugerencias);

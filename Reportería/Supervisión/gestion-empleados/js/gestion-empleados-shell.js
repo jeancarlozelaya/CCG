@@ -571,85 +571,99 @@
 
         
 
-        function _pbBuildPerfilQueryUrl(accion) {
+        async function refrescarMensajeriaDeltaSilencioso() {
+            if (!navigator.onLine || document.hidden) return;
             const perfil = (window.PB_PERFILES && window.PB_PERFILES.obtenerActivo()) || null;
-            if (!perfil || !perfil.id || !perfil.spreadsheetId) return null;
-            const base = window.PB_PERFILES.obtenerScriptUrl();
-            if (!base) return null;
-            const sid = '&spreadsheetId=' + encodeURIComponent(perfil.spreadsheetId);
-            return base + '?accion=' + encodeURIComponent(accion) + '&perfilId=' + encodeURIComponent(perfil.id) + sid + '&_t=' + Date.now();
-        }
-
-        async function refrescarPermisosSilencioso() {
-            if (!navigator.onLine) return;
-            const url = _pbBuildPerfilQueryUrl('obtener_permisos');
-            if (!url) return;
+            if (!perfil || !perfil.id || !window.PB_GE_FB || typeof window.PB_GE_FB.sincronizarMensajeriaDeltaSmart !== 'function') return;
             try {
-                const pendPerm = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'permisos');
-                if (pendPerm.length > 0) return;
-                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
-                const data = await resp.json();
-                if (data && data.success) {
-                    const lista = data.permisos || data.solicitudes || [];
-                    await PB_DB.guardarCache('permisos', lista);
-                    solicitudesPermisos = lista;
+                const pendTodos = await PB_DB.obtenerPendientes();
+                const pendPerm = pendTodos.filter(p => p.destino === 'permisos');
+                const pendBuzon = pendTodos.filter(p => p.destino === 'buzon');
+                const pendCarnets = pendTodos.filter(p => p.destino === 'carnets');
+
+                const [metaCache, permCache, buzCache, carnCache, exCache, encCache] = await Promise.all([
+                    PB_DB.obtenerCache('principal_meta'),
+                    PB_DB.obtenerCache('permisos'),
+                    PB_DB.obtenerCache('sugerencias'),
+                    PB_DB.obtenerCache('carnets'),
+                    PB_DB.obtenerCache('examenes'),
+                    PB_DB.obtenerCache('encuestas')
+                ]);
+
+                const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+                const localVersions = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+                const cacheLocal = {
+                    permisos: (permCache && Array.isArray(permCache.datos)) ? permCache.datos : null,
+                    sugerencias: (buzCache && Array.isArray(buzCache.datos)) ? buzCache.datos : null,
+                    carnets: (carnCache && Array.isArray(carnCache.datos)) ? carnCache.datos : null,
+                    examenes: (exCache && Array.isArray(exCache.datos)) ? exCache.datos : null,
+                    encuestas: (encCache && Array.isArray(encCache.datos)) ? encCache.datos : null
+                };
+
+                const res = await window.PB_GE_FB.sincronizarMensajeriaDeltaSmart(perfil, {
+                    localVersions,
+                    cacheLocal,
+                    activosLocal: datosLocales.activos || []
+                });
+                if (!res || !res.ok || !res.datos) return;
+
+                if (pendPerm.length === 0 && Array.isArray(res.datos.permisos)) {
+                    await PB_DB.guardarCache('permisos', res.datos.permisos);
+                    solicitudesPermisos = res.datos.permisos;
                     actualizarBadgePermisos();
                 }
-            } catch (e) {}
-        }
 
-        async function refrescarBuzonSilencioso() {
-            if (!navigator.onLine) return;
-            const url = _pbBuildPerfilQueryUrl('obtener_buzon');
-            if (!url) return;
-            try {
-                const pendBuzon = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon');
-                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
-                const data = await resp.json();
-                if (data && data.success) {
-                    let lista = data.sugerencias || [];
+                if (Array.isArray(res.datos.sugerencias)) {
+                    let lista = res.datos.sugerencias;
                     if (pendBuzon.length > 0) {
+                        const idsPend = new Set();
                         const filasPend = new Set();
                         const fechasPend = new Set();
                         pendBuzon.forEach(p => {
                             (p.payload && p.payload.items || []).forEach(it => {
+                                if (it.id) idsPend.add(String(it.id));
                                 if (it.fila) filasPend.add(Number(it.fila));
                                 if (it.fecha) fechasPend.add(String(it.fecha));
                             });
                         });
-                        lista = lista.map(s => (filasPend.has(Number(s.fila)) || (s.fecha && fechasPend.has(String(s.fecha)))) ? { ...s, vista: true } : s);
+                        lista = lista.map(s => ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fecha && fechasPend.has(String(s.fecha)))) ? { ...s, vista: true } : s);
                     }
                     await PB_DB.guardarCache('sugerencias', lista);
                     sugerenciasBuzon = lista;
                     actualizarBadgeSugerencias();
                 }
-            } catch (e) {}
-        }
 
-        async function refrescarCarnetsSilencioso() {
-            if (!navigator.onLine) return;
-            const url = _pbBuildPerfilQueryUrl('obtener_carnets');
-            if (!url) return;
-            try {
-                const pendCarnets = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets');
-                const resp = await fetch(url, { credentials: 'omit', redirect: 'follow', cache: 'no-store' });
-                const data = await resp.json();
-                if (data && data.success) {
-                    let lista = data.carnets || data.solicitudes || [];
+                if (Array.isArray(res.datos.carnets)) {
+                    let lista = res.datos.carnets;
                     if (pendCarnets.length > 0) {
+                        const idsPend = new Set();
                         const filasPend = new Set();
                         const fechasPend = new Set();
                         pendCarnets.forEach(p => {
                             (p.payload && p.payload.items || []).forEach(it => {
+                                if (it.id) idsPend.add(String(it.id));
                                 if (it.fila) filasPend.add(Number(it.fila));
                                 if (it.fechaSolicitud) fechasPend.add(String(it.fechaSolicitud));
                             });
                         });
-                        lista = lista.map(s => (filasPend.has(Number(s.fila)) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) ? { ...s, vista: true } : s);
+                        lista = lista.map(s => ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) ? { ...s, vista: true } : s);
                     }
                     await PB_DB.guardarCache('carnets', lista);
                     solicitudesCarnets = lista;
                     actualizarBadgeCarnets();
+                }
+
+                if (Array.isArray(res.datos.examenes)) {
+                    await PB_DB.guardarCache('examenes', res.datos.examenes);
+                }
+                if (Array.isArray(res.datos.encuestas)) {
+                    await PB_DB.guardarCache('encuestas', res.datos.encuestas);
+                }
+                if (res.bucketVersions) {
+                    await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                        perfilId: perfil.id,
+                        bucketVersions: Object.assign({}, localVersions, res.bucketVersions)
+                    }));
                 }
             } catch (e) {}
         }
@@ -747,9 +761,11 @@
             const esCH = window.PB_PERFILES && typeof window.PB_PERFILES.esCapitalHumano === 'function' && window.PB_PERFILES.esCapitalHumano();
             const adminActions = document.getElementById('pb-perfil-admin-actions');
             const navAudit = document.getElementById('nav-historial-cambios');
+            const navEncuestas = document.getElementById('nav-item-encuestas');
             const btnCrearPrimero = document.getElementById('btn-crear-primer-perfil');
             if (adminActions) adminActions.style.display = (esAdmin && !esCH) ? 'flex' : 'none';
             if (navAudit) navAudit.style.display = esAdmin ? '' : 'none';
+            if (navEncuestas) navEncuestas.style.display = esAdmin ? '' : 'none';
             if (btnCrearPrimero) btnCrearPrimero.style.display = (esAdmin && !esCH) ? 'inline-flex' : 'none';
 
             document.body.classList.toggle('pb-ch-view', Boolean(esCH));
@@ -806,9 +822,7 @@
 
             select.disabled = false;
             select.innerHTML = visibles.map(p => {
-                const baseEt = window.PB_PERFILES.formatearEtiqueta(p);
-                const sufCom = (p.esComodines && !/comodin/i.test(baseEt)) ? ' (Comodines)' : '';
-                const et = escapeHtml(baseEt + sufCom);
+                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
                 const sel = (activo && activo.id === p.id) ? ' selected' : '';
                 return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
             }).join('');
@@ -896,31 +910,24 @@
                 }).join('')
                 : '<div class="small text-muted p-2">No se encontraron supervisores registrados. Puedes agregar correos manualmente abajo.</div>';
 
-            const esComodinesInit = Boolean(esEdicion && perfilEditar.esComodines);
+            const permiteComodinesInit = Boolean(esEdicion && perfilEditar.permiteComodinesExternos);
             const res = await Swal.fire({
                 title: esEdicion ? 'Editar Perfil' : 'Crear Nuevo Perfil',
                 width: '620px',
                 html: `
                     <div class="text-start">
-                        <div class="form-check form-switch mb-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(44,115,210,0.05);">
-                            <input class="form-check-input" type="checkbox" role="switch" id="swal-perf-comodines" ${esComodinesInit ? 'checked' : ''}>
-                            <label class="form-check-label fw-bold small" for="swal-perf-comodines">
-                                <i class="fas fa-user-shield text-primary me-1"></i>Perfil de Comodines (personal de respaldo sin proyecto)
-                            </label>
-                            <div class="form-text mt-0" style="font-size:0.74rem;">Los comodines podrán seleccionarse para cubrir ausencias de cualquier proyecto.</div>
-                        </div>
                         <div class="row g-2 mb-2">
                             <div class="col-md-6">
-                                <label class="form-label fw-bold small mb-1" id="lbl-perf-proyecto">${esComodinesInit ? 'Nombre del Perfil *' : 'Proyecto *'}</label>
+                                <label class="form-label fw-bold small mb-1" id="lbl-perf-proyecto">Proyecto *</label>
                                 <input type="text" id="swal-perf-proyecto" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.proyecto : '')}" placeholder="Ej: Edificio Corporativo">
                             </div>
-                            <div class="col-md-6" id="wrap-perf-ubicacion" style="${esComodinesInit ? 'display:none;' : ''}">
+                            <div class="col-md-6" id="wrap-perf-ubicacion">
                                 <label class="form-label fw-bold small mb-1">Ubicación (opcional)</label>
                                 <input type="text" id="swal-perf-ubicacion" class="form-control form-control-sm" value="${escapeHtml(esEdicion ? perfilEditar.ubicacion : '')}" placeholder="Ej: Torre Norte">
                             </div>
                         </div>
                         <div class="row g-2 mb-3">
-                            <div class="col-md-6" id="wrap-perf-meta" style="${esComodinesInit ? 'display:none;' : ''}">
+                            <div class="col-md-6" id="wrap-perf-meta">
                                 <label class="form-label fw-bold small mb-1">Meta de Empleados Diarios *</label>
                                 <input type="number" id="swal-perf-meta" class="form-control form-control-sm" min="1" max="5000" value="${escapeHtml(esEdicion ? perfilEditar.metaEmpleadosDiarios : 15)}">
                             </div>
@@ -928,6 +935,13 @@
                                 <label class="form-label fw-bold small mb-1">Fecha Inicio Incidentes *</label>
                                 <input type="date" id="swal-perf-fecha-inc" class="form-control form-control-sm" value="${escapeHtml((esEdicion && perfilEditar.fechaInicioIncidentes) ? perfilEditar.fechaInicioIncidentes : hoy)}">
                             </div>
+                        </div>
+                        <div class="form-check form-switch mb-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(25,135,84,0.05);">
+                            <input class="form-check-input" type="checkbox" role="switch" id="swal-perf-permite-comodines" ${permiteComodinesInit ? 'checked' : ''}>
+                            <label class="form-check-label fw-bold small" for="swal-perf-permite-comodines">
+                                <i class="fas fa-user-shield text-success me-1"></i>¿Este proyecto puede ser cubierto por comodines externos?
+                            </label>
+                            <div class="form-text mt-0" style="font-size:0.74rem;">Si está activo, al registrar o editar una ausencia en este proyecto podrás indicar si fue cubierta por un comodín fuera del proyecto.</div>
                         </div>
                         <div class="mb-2">
                             <div class="d-flex justify-content-between align-items-center mb-1">
@@ -956,33 +970,18 @@
                     const btnNone = popup.querySelector('#btn-sup-sel-ninguno');
                     if (btnAll) btnAll.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = true; }));
                     if (btnNone) btnNone.addEventListener('click', () => popup.querySelectorAll('.pb-chk-sup-permiso').forEach(c => { c.checked = false; }));
-                    const chkCom = popup.querySelector('#swal-perf-comodines');
-                    const inpProy = popup.querySelector('#swal-perf-proyecto');
-                    const lblProy = popup.querySelector('#lbl-perf-proyecto');
-                    const wrapUbic = popup.querySelector('#wrap-perf-ubicacion');
-                    const wrapMeta = popup.querySelector('#wrap-perf-meta');
-                    if (chkCom) {
-                        chkCom.addEventListener('change', () => {
-                            const on = chkCom.checked;
-                            if (wrapUbic) wrapUbic.style.display = on ? 'none' : '';
-                            if (wrapMeta) wrapMeta.style.display = on ? 'none' : '';
-                            if (lblProy) lblProy.textContent = on ? 'Nombre del Perfil *' : 'Proyecto *';
-                            if (on && inpProy && !inpProy.value.trim()) inpProy.value = 'Comodines';
-                        });
-                    }
                 },
                 preConfirm: () => {
-                    const esComodines = Boolean(document.getElementById('swal-perf-comodines') && document.getElementById('swal-perf-comodines').checked);
-                    const proyecto = (document.getElementById('swal-perf-proyecto').value || '').trim() || (esComodines ? 'Comodines' : '');
-                    const ubicacion = esComodines ? '' : (document.getElementById('swal-perf-ubicacion').value || '').trim();
-                    const metaRaw = parseInt(document.getElementById('swal-perf-meta').value, 10);
-                    const meta = esComodines ? Math.max(1, metaRaw || 1) : metaRaw;
+                    const proyecto = (document.getElementById('swal-perf-proyecto').value || '').trim();
+                    const ubicacion = (document.getElementById('swal-perf-ubicacion').value || '').trim();
+                    const meta = parseInt(document.getElementById('swal-perf-meta').value, 10);
                     const fechaInc = (document.getElementById('swal-perf-fecha-inc').value || '').trim();
+                    const permiteComodinesExternos = Boolean(document.getElementById('swal-perf-permite-comodines') && document.getElementById('swal-perf-permite-comodines').checked);
                     if (!proyecto) {
                         Swal.showValidationMessage('Escribe el nombre del proyecto.');
                         return false;
                     }
-                    if (!esComodines && (!meta || meta < 1)) {
+                    if (!meta || meta < 1) {
                         Swal.showValidationMessage('La meta diaria debe ser mayor o igual a 1.');
                         return false;
                     }
@@ -996,7 +995,8 @@
                         metaEmpleadosDiarios: meta,
                         fechaInicioIncidentes: fechaInc || hoy,
                         usuariosPermitidos,
-                        esComodines
+                        permiteComodinesExternos,
+                        esComodines: false
                     };
                 }
             });
@@ -1041,10 +1041,8 @@
                 const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
                 const cantSup = (p.usuariosPermitidos || []).length;
                 const esAct = activo && activo.id === p.id;
-                const badgeCom = p.esComodines ? '<span class="badge bg-info text-dark ms-1">Comodines</span>' : '';
-                const metaTexto = p.esComodines
-                    ? `Personal de respaldo · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores: <b>${cantSup}</b>`
-                    : `Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>`;
+                const badgeCom = p.permiteComodinesExternos ? '<span class="badge bg-success ms-1" title="Puede ser cubierto por comodines externos">Comodines externos</span>' : '';
+                const metaTexto = `Meta diaria: <b>${p.metaEmpleadosDiarios}</b> · Incidentes desde: <b>${escapeHtml(p.fechaInicioIncidentes || '—')}</b> · Supervisores asignados: <b>${cantSup}</b>`;
                 return `
                     <div class="pb-perfil-list-item ${esAct ? 'activo' : ''}">
                         <div style="min-width:0; flex:1;">
@@ -1081,14 +1079,63 @@
                             const target = todos.find(x => x.id === id);
                             if (!target) return;
                             const et = window.PB_PERFILES.formatearEtiqueta(target);
+                            const fb = window.SUPERVISION_FB || null;
+                            const usaPassword = Boolean(fb && typeof fb.tieneMetodoPasswordActual === 'function' && fb.tieneMetodoPasswordActual());
+
                             const conf = await Swal.fire({
                                 icon: 'warning',
                                 title: `¿Eliminar "${et}"?`,
-                                text: 'El perfil dejará de mostrarse en Gestión de Empleados.',
+                                html: usaPassword
+                                    ? `
+                                        <p class="small text-muted mb-3">El perfil dejará de mostrarse en Gestión de Empleados. Por seguridad, ingresa tu <strong>contraseña de administrador</strong> para confirmar.</p>
+                                        <div class="input-group">
+                                            <input type="password" id="swal-del-perf-pass" class="form-control" placeholder="Contraseña del administrador" autocomplete="current-password">
+                                            <button type="button" class="btn btn-outline-secondary" id="btn-toggle-del-pass" tabindex="-1" title="Mostrar u ocultar contraseña">
+                                                <i class="fas fa-eye"></i>
+                                            </button>
+                                        </div>`
+                                    : `
+                                        <p class="small text-muted mb-2">El perfil dejará de mostrarse en Gestión de Empleados.</p>
+                                        <p class="small text-muted mb-0">Tu cuenta de administrador inició sesión con Google. Al continuar se solicitará reconfirmar tu identidad con Google.</p>`,
                                 showCancelButton: true,
                                 confirmButtonColor: '#dc2626',
-                                confirmButtonText: 'Sí, eliminar',
-                                cancelButtonText: 'Cancelar'
+                                confirmButtonText: usaPassword ? '<i class="fas fa-trash-alt me-1"></i>Verificar y eliminar' : '<i class="fab fa-google me-1"></i>Verificar con Google y eliminar',
+                                cancelButtonText: 'Cancelar',
+                                didOpen: (delPopup) => {
+                                    const inp = delPopup.querySelector('#swal-del-perf-pass');
+                                    const btnEye = delPopup.querySelector('#btn-toggle-del-pass');
+                                    if (inp) setTimeout(() => inp.focus(), 60);
+                                    if (btnEye && inp) {
+                                        btnEye.addEventListener('click', () => {
+                                            const esPwd = inp.type === 'password';
+                                            inp.type = esPwd ? 'text' : 'password';
+                                            const ic = btnEye.querySelector('i');
+                                            if (ic) ic.className = esPwd ? 'fas fa-eye-slash' : 'fas fa-eye';
+                                        });
+                                    }
+                                },
+                                preConfirm: async () => {
+                                    if (!fb) {
+                                        Swal.showValidationMessage('No se pudo conectar con Firebase Auth para verificar tu identidad.');
+                                        return false;
+                                    }
+                                    try {
+                                        if (usaPassword) {
+                                            const pass = (document.getElementById('swal-del-perf-pass') && document.getElementById('swal-del-perf-pass').value) || '';
+                                            if (!pass.trim()) {
+                                                Swal.showValidationMessage('Debes ingresar tu contraseña de administrador.');
+                                                return false;
+                                            }
+                                            await fb.verificarPasswordActual(pass);
+                                        } else {
+                                            await fb.reautenticarConGoogleActual();
+                                        }
+                                        return true;
+                                    } catch (authErr) {
+                                        Swal.showValidationMessage((authErr && authErr.message) || 'Contraseña incorrecta o verificación cancelada.');
+                                        return false;
+                                    }
+                                }
                             });
                             if (!conf.isConfirmed) return;
                             $('#loadingMessage h4').text('Por favor espera un momento...');
@@ -1144,7 +1191,7 @@
             $('#overlay').hide();
 
             const conteos = vistaPrevia.conteos || {};
-            const existentes = (window.PB_PERFILES.listarTodos() || []).filter(p => !p.esComodines);
+            const existentes = (window.PB_PERFILES.listarTodos() || []);
             const hoy = typeof getHoyStr === 'function' ? getHoyStr() : new Date().toISOString().slice(0, 10);
 
             const resumenItems = [
@@ -1254,6 +1301,14 @@
                                 </div>
                             </div>
                         </div>
+
+                        <div class="form-check form-switch mt-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(44,115,210,0.05);">
+                            <input class="form-check-input" type="checkbox" role="switch" id="ccg-incluir-mensajeria" checked>
+                            <label class="form-check-label fw-bold small" for="ccg-incluir-mensajeria">
+                                <i class="fas fa-envelope-open-text text-primary me-1"></i>Incluir también Mensajería del CCG (Buzón, Carnets, Permisos, Participación y Encuestas)
+                            </label>
+                            <div class="form-text mt-0" style="font-size:0.73rem;">Copia solo lectura conservando las fotos en Google Drive.</div>
+                        </div>
                     </div>`,
                 showCancelButton: true,
                 confirmButtonText: '<i class="fas fa-cloud-upload-alt me-1"></i>Copiar a Firebase',
@@ -1270,6 +1325,7 @@
                 },
                 preConfirm: () => {
                     const modoPerfil = (document.querySelector('input[name="ccgModoPerfil"]:checked') || {}).value || 'nuevo';
+                    const incluirMensajeria = Boolean(document.getElementById('ccg-incluir-mensajeria') && document.getElementById('ccg-incluir-mensajeria').checked);
                     if (modoPerfil === 'nuevo') {
                         const nuevoProyecto = (document.getElementById('ccg-proyecto').value || '').trim();
                         const nuevaUbicacion = (document.getElementById('ccg-ubicacion').value || '').trim();
@@ -1291,7 +1347,8 @@
                             metaEmpleadosDiarios: meta,
                             fechaInicioIncidentes,
                             usuariosPermitidos: window.PB_PERFILES.normalizarUsuariosPermitidos(seleccionados),
-                            modoEscritura: 'reemplazar'
+                            modoEscritura: 'reemplazar',
+                            incluirMensajeria
                         };
                     }
                     const perfilDestinoId = (document.getElementById('ccg-perfil-destino') && document.getElementById('ccg-perfil-destino').value) || '';
@@ -1303,7 +1360,8 @@
                     return {
                         modoPerfil: 'existente',
                         perfilDestinoId,
-                        modoEscritura
+                        modoEscritura,
+                        incluirMensajeria
                     };
                 }
             });
@@ -1315,10 +1373,29 @@
             $('#overlay').css('display', 'flex');
 
             try {
+                const { incluirMensajeria, ...datosMigBase } = res.value;
                 const migRes = await window.PB_GE_FB.migrarDatosCCG({
                     datosCCG: vistaPrevia.datos,
-                    ...res.value
+                    ...datosMigBase
                 });
+                let totalMensajeriaCopiados = 0;
+                if (incluirMensajeria && migRes && migRes.perfil && migRes.perfil.id &&
+                    typeof window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG === 'function' &&
+                    typeof window.PB_GE_FB.migrarMensajeriaCCG === 'function') {
+                    try {
+                        const prevMens = await window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG();
+                        if (prevMens && prevMens.datos) {
+                            const migMens = await window.PB_GE_FB.migrarMensajeriaCCG({
+                                perfilDestinoId: migRes.perfil.id,
+                                datosMensajeria: prevMens.datos,
+                                modoEscritura: datosMigBase.modoEscritura || 'combinar'
+                            });
+                            totalMensajeriaCopiados = Number((migMens && migMens.totalCopiados) || 0);
+                        }
+                    } catch (mensErr) {
+                        console.warn('No se pudo migrar Mensajería del CCG:', mensErr);
+                    }
+                }
                 await window.PB_PERFILES.sincronizarDesdeServidor();
                 if (migRes && migRes.perfil && migRes.perfil.id) {
                     window.PB_PERFILES.seleccionarActivo(migRes.perfil.id);
@@ -1330,7 +1407,9 @@
                 Swal.fire({
                     icon: 'success',
                     title: 'Migración completada',
-                    text: `Se copiaron ${migRes.totalCopiados} registro(s) a Firebase sin modificar el CCG original.`,
+                    text: totalMensajeriaCopiados > 0
+                        ? `Se copiaron ${migRes.totalCopiados} registro(s) principales y ${totalMensajeriaCopiados} registro(s) de Mensajería a Firebase sin modificar el CCG original.`
+                        : `Se copiaron ${migRes.totalCopiados} registro(s) a Firebase sin modificar el CCG original.`,
                     confirmButtonText: 'Entendido'
                 });
             } catch (err) {
@@ -1823,11 +1902,9 @@ window.addEventListener('message', async (event) => {
                 ocultarBootLoader();
 
                 setInterval(async () => {
-                    if (!navigator.onLine || !window.PB_PERFILES.obtenerActivo()) return;
-                    await refrescarPermisosSilencioso();
-                    await refrescarBuzonSilencioso();
-                    await refrescarCarnetsSilencioso();
-                }, 300000);
+                    if (!navigator.onLine || document.hidden || !window.PB_PERFILES.obtenerActivo()) return;
+                    await refrescarMensajeriaDeltaSilencioso();
+                }, 600000);
             } finally {
                 clearTimeout(safetyTimer);
                 ocultarBootLoader();

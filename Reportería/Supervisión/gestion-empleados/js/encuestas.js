@@ -18,7 +18,75 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         let intervaloAutoRefreshEncuestas = null;
         let periodoActualEncuestas = '';
 
+        function _obtenerGeFb() {
+            try {
+                if (window.PB_GE_FB) return window.PB_GE_FB;
+                if (window.parent && window.parent !== window && window.parent.PB_GE_FB) return window.parent.PB_GE_FB;
+            } catch (e) {}
+            return null;
+        }
+
+        function _obtenerPerfilActivoGE() {
+            if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+                const p = window.PB_PERFILES.obtenerActivo();
+                if (p) return p;
+            }
+            return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
+        }
+
+        function _esAdminEncuestas() {
+            try {
+                if (window.PB_PERFILES && typeof window.PB_PERFILES.esAdmin === 'function') {
+                    return window.PB_PERFILES.esAdmin();
+                }
+                if (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH && typeof window.parent.SUPERVISION_AUTH.isAdmin === 'function') {
+                    return window.parent.SUPERVISION_AUTH.isAdmin();
+                }
+                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.isAdmin === 'function') {
+                    return window.SUPERVISION_AUTH.isAdmin();
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        async function _cargarEncuestasDesdeFirebase(forzarRed, cacheLocal) {
+            const geFb = _obtenerGeFb();
+            const perfil = _obtenerPerfilActivoGE();
+            if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible para este perfil.');
+            const metaCache = await PB_DB.obtenerCache('principal_meta');
+            const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+            const versiones = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+            const res = await geFb.obtenerMensajeriaBucketSmart(perfil, 'encuestas', {
+                forzarRed: Boolean(forzarRed),
+                versionLocal: Number(versiones.encuestas || 0),
+                cacheLocal: Array.isArray(cacheLocal) ? cacheLocal : null,
+                activosLocal: Array.isArray(colaboradoresActivos) ? colaboradoresActivos : null
+            });
+            if (res && res.bucketVersions) {
+                try {
+                    await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                        perfilId: perfil.id,
+                        bucketVersions: Object.assign({}, versiones, res.bucketVersions)
+                    }));
+                } catch (e) {}
+            }
+            return res;
+        }
+
         $(document).ready(async function() {
+            if (!_esAdminEncuestas()) {
+                $('#vista-periodos, #detalle-encuesta-container, #historial-encuesta-container').hide();
+                $('.container-fluid').html(`
+                    <div class="card border-0 shadow-sm mt-3">
+                        <div class="card-body text-center py-5">
+                            <i class="fas fa-lock text-danger mb-3" style="font-size: 3rem;"></i>
+                            <h4 class="fw-bold mb-2">Acceso restringido</h4>
+                            <p class="text-muted mb-0">Solo los administradores tienen permiso para ver el Registro de Encuestas.</p>
+                        </div>
+                    </div>`);
+                return;
+            }
+
             await cargarDatosBase();
             await cargarEncuestas(false);
 
@@ -47,6 +115,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         }
 
         async function cargarEncuestas(forzarRed = false) {
+            if (!_esAdminEncuestas()) return;
             const containerTemas = $('#contenedor-temas-encuestas');
             $('#detalle-encuesta-container, #historial-encuesta-container').hide();
             $('#vista-periodos').show();
@@ -60,14 +129,10 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 containerTemas.html('<div class="col-12 text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando encuestas...</p></div>');
             }
 
-            if (navigator.onLine && (forzarRed || !cached)) {
+            if (navigator.onLine) {
                 try {
-                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_encuestas'));
-                    if (!response.ok) throw new Error('Error HTTP: ' + response.status);
-                    const data = await response.json();
-                    if (data.error) throw new Error(data.error);
-
-                    encuestas = data.encuestas || [];
+                    const res = await _cargarEncuestasDesdeFirebase(forzarRed, cached && cached.datos);
+                    encuestas = Array.isArray(res && res.items) ? res.items : [];
                     await PB_DB.guardarCache('encuestas', encuestas);
 
                     if (encuestas.length === 0) {
@@ -82,7 +147,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     agruparEncuestasPorPeriodo();
                     mostrarPeriodosEncuestas();
                 } catch (error) {
-                    console.error('Error cargando encuestas:', error);
+                    console.error('Error cargando encuestas desde Firebase:', error);
                     if (!cached) {
                         containerTemas.html(`
                             <div class="col-12">
@@ -516,22 +581,19 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
         function iniciarAutoRefreshEncuestas() {
             detenerAutoRefreshEncuestas();
-            let seg = 5;
+            let seg = 60;
             $('#tiempo-refresh-encuestas').text(`⌛ ${seg}s`);
             intervaloAutoRefreshEncuestas = setInterval(async () => {
                 seg--;
                 if (seg <= 0) {
-                    seg = 5;
-                    if (navigator.onLine) {
+                    seg = 60;
+                    if (navigator.onLine && _esAdminEncuestas()) {
                         try {
-                            const res = await fetch(_pbObtenerUrlPerfilAccion('obtener_encuestas'));
-                            const data = await res.json();
-                            if (!data.error) {
-                                encuestas = data.encuestas || [];
-                                await PB_DB.guardarCache('encuestas', encuestas);
-                                agruparEncuestasPorPeriodo();
-                                renderColaboradoresGrid($('#buscador-colaboradores-encuesta').val() || '');
-                            }
+                            const res = await _cargarEncuestasDesdeFirebase(false, encuestas);
+                            encuestas = Array.isArray(res && res.items) ? res.items : [];
+                            await PB_DB.guardarCache('encuestas', encuestas);
+                            agruparEncuestasPorPeriodo();
+                            renderColaboradoresGrid($('#buscador-colaboradores-encuesta').val() || '');
                         } catch (e) {}
                     }
                 }
@@ -714,13 +776,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                             </div>
                         </div>
 
-                        ${encuesta.firma ? `
-                            <div class="firma-container enc-firma-box" style="background: #f0f8ff; border-radius: 10px; padding: 12px; border: 1px solid #d4edda; text-align: center; margin-top: 10px;">
-                                <h6 style="font-weight: 700; color: #2c3e50; margin-bottom: 8px; font-size: 0.85rem;"><i class="fas fa-signature me-2 text-success"></i>Firma del Responsable</h6>
-                                <img src="${encuesta.firma}" style="max-width: 180px; max-height: 70px; border: 1px solid #ccc; border-radius: 8px; padding: 5px; background: white; display: block; margin: 0 auto;"
-                                     onerror="this.style.display='none'; this.parentElement.innerHTML += '<p style=\\'color: #999; font-size: 0.85rem;\\'>No se pudo cargar la firma</p>'">
-                            </div>` : ''}
-
                         <div class="enc-doc-footer" style="text-align: center; margin-top: 20px; padding-top: 10px; border-top: 1px solid #eee; font-size: 0.65rem; color: #999;">
                             Documento generado desde el Sistema de Gestión de Empleados - ${new Date().toLocaleDateString()}
                         </div>
@@ -878,7 +933,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                         <div style="background:#fff9e6;border-radius:8px;padding:10px 14px;margin-bottom:6px;border-left:4px solid #f39c12;"><strong>1. ¿Qué mejorarías?</strong><div>${enc.mejorar || 'No especificado'}</div></div>
                         <div style="background:#f8d7da;border-radius:8px;padding:10px 14px;margin-bottom:6px;border-left:4px solid #e74c3c;"><strong>2. ¿Maltrato?</strong><div>${enc.maltrato || 'No especificado'}</div></div>
                         <div style="background:#d4edda;border-radius:8px;padding:10px 14px;border-left:4px solid #2ecc71;"><strong>3. ¿Qué te gusta y qué cambiarías?</strong><div>${enc.gusta_cambiar || 'No especificado'}</div></div>
-                        ${enc.firma ? `<div style="text-align:center;margin-top:10px;"><img src="${enc.firma}" style="max-width:160px;max-height:60px;border:1px solid #ccc;border-radius:6px;" loading="lazy" decoding="async"></div>` : ''}
                     </div>`;
             });
 

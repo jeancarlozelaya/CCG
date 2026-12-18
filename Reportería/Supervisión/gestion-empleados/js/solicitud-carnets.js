@@ -73,23 +73,15 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             $(document).on('click', '.img-evidencia-click', function() {
                 const key = $(this).data('key');
-                const tipo = $(this).data('tipo') || 'fotos';
                 const idx = parseInt($(this).data('idx'), 10) || 0;
                 const url = $(this).data('url');
                 const titulo = $(this).data('titulo') || 'Evidencia del Carnet';
 
                 const sol = key ? listaSolicitudes.find(s => obtenerClave(s) === key) : null;
                 if (sol) {
-                    if (tipo === 'firma') {
-                        const urlsFirma = extraerUrls(sol.firma);
-                        if (urlsFirma.length > 0) {
-                            return abrirVisorFotos(urlsFirma, 0, `Firma — ${sol.colaborador || 'Carnet'}`);
-                        }
-                    } else {
-                        const urlsFotos = extraerUrls(sol.fotos);
-                        if (urlsFotos.length > 0) {
-                            return abrirVisorFotos(urlsFotos, idx, `Evidencia — ${sol.colaborador || 'Carnet'}`);
-                        }
+                    const urlsFotos = extraerUrls(sol.fotos);
+                    if (urlsFotos.length > 0) {
+                        return abrirVisorFotos(urlsFotos, idx, `Evidencia — ${sol.colaborador || 'Carnet'}`);
                     }
                 }
                 verFotoEvidencia(url, titulo);
@@ -109,6 +101,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         });
 
         function obtenerClave(s) {
+            if (s && s.id) return String(s.id);
             return `${s.fila || 0}|${s.fechaSolicitud || ''}|${s.identidad || s.colaborador || ''}`;
         }
 
@@ -206,20 +199,63 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             return partes.join(', ');
         }
 
+        function _obtenerGeFb() {
+            try {
+                if (window.PB_GE_FB) return window.PB_GE_FB;
+                if (window.parent && window.parent !== window && window.parent.PB_GE_FB) return window.parent.PB_GE_FB;
+            } catch (e) {}
+            return null;
+        }
+
+        function _obtenerPerfilActivoGE() {
+            if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+                const p = window.PB_PERFILES.obtenerActivo();
+                if (p) return p;
+            }
+            return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
+        }
+
+        async function _guardarBucketVersionsLocal(perfilId, bucketVersions) {
+            if (!perfilId || !bucketVersions) return;
+            try {
+                const metaCache = await PB_DB.obtenerCache('principal_meta');
+                const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+                const prev = (meta.perfilId === perfilId && meta.bucketVersions) ? meta.bucketVersions : {};
+                await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                    perfilId,
+                    bucketVersions: Object.assign({}, prev, bucketVersions)
+                }));
+            } catch (e) {}
+        }
+
+        async function _cargarBucketMensajeriaGE(bucket, forzarRed, cacheLocal) {
+            const geFb = _obtenerGeFb();
+            const perfil = _obtenerPerfilActivoGE();
+            if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible para este perfil.');
+            const metaCache = await PB_DB.obtenerCache('principal_meta');
+            const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+            const versiones = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+            const res = await geFb.obtenerMensajeriaBucketSmart(perfil, bucket, {
+                forzarRed: Boolean(forzarRed),
+                versionLocal: Number(versiones[bucket] || 0),
+                cacheLocal: Array.isArray(cacheLocal) ? cacheLocal : null,
+                activosLocal: Array.isArray(colaboradoresActivos) ? colaboradoresActivos : null
+            });
+            if (res && res.bucketVersions) {
+                await _guardarBucketVersionsLocal(perfil.id, res.bucketVersions);
+            }
+            return res;
+        }
+
         async function cargarPermisosCache() {
             const permCache = await PB_DB.obtenerCache('permisos');
             if (permCache && permCache.datos) {
                 solicitudesPermisos = permCache.datos;
             } else if (navigator.onLine) {
                 try {
-                    const resp = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'), {
-                        credentials: 'omit', redirect: 'follow', cache: 'no-store'
-                    });
-                    const data = await resp.json();
-                    if (data && data.success) {
-                        solicitudesPermisos = (data.carnets || data.solicitudes || []);
-                        await PB_DB.guardarCache('permisos', solicitudesPermisos);
-                    }
+                    const res = await _cargarBucketMensajeriaGE('permisos', false, null);
+                    solicitudesPermisos = Array.isArray(res && res.items) ? res.items : [];
+                    await PB_DB.guardarCache('permisos', solicitudesPermisos);
                 } catch (e) {}
             }
         }
@@ -258,20 +294,22 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         }
 
         async function aplicarPendientesLocales(lista) {
-            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets' && p.accion === 'marcar_vista');
+            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets' && (p.accion === 'marcar_vista_carnets' || p.accion === 'marcar_vista'));
             if (pendientes.length === 0) return lista;
 
+            const idsPend = new Set();
             const filasPend = new Set();
             const fechasPend = new Set();
             pendientes.forEach(p => {
                 (p.payload.items || []).forEach(it => {
+                    if (it.id) idsPend.add(String(it.id));
                     if (it.fila) filasPend.add(Number(it.fila));
                     if (it.fechaSolicitud) fechasPend.add(String(it.fechaSolicitud));
                 });
             });
 
             return lista.map(s => {
-                if (filasPend.has(Number(s.fila)) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) {
+                if ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) {
                     return { ...s, vista: true };
                 }
                 return s;
@@ -294,21 +332,16 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
             if (navigator.onLine) {
                 try {
-                    const response = await fetchConReintento(_pbObtenerUrlPerfilAccion('obtener_carnets'), { method: 'GET' }, 2);
-                    const data = await response.json();
-                    if (data && data.success) {
-                        const lista = await aplicarPendientesLocales((data.carnets || data.solicitudes || []));
-                        listaSolicitudes = lista;
-                        await PB_DB.guardarCache('carnets', lista);
-                        renderSolicitudes();
-                        PB_DB.notificarCambio('carnets_actualizados');
-                    } else if (!cached) {
-                        mostrarVacio(container);
-                    }
+                    const res = await _cargarBucketMensajeriaGE('carnets', forzarRed, cached && cached.datos);
+                    const lista = await aplicarPendientesLocales(Array.isArray(res && res.items) ? res.items : []);
+                    listaSolicitudes = lista;
+                    await PB_DB.guardarCache('carnets', lista);
+                    renderSolicitudes();
+                    PB_DB.notificarCambio('carnets_actualizados');
                 } catch (error) {
-                    console.warn('No se pudieron actualizar las solicitudes de carnet desde el servidor:', error);
+                    console.warn('No se pudieron actualizar las solicitudes de carnet desde Firebase:', error);
                     if (cached && cached.datos) {
-                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con el servidor en este momento. Mostrando copia local.').show();
+                        $avisoRed.html('<i class="fas fa-exclamation-circle me-1"></i>No se pudo conectar con Firebase en este momento. Mostrando copia local.').show();
                         listaSolicitudes = await aplicarPendientesLocales(cached.datos);
                         renderSolicitudes();
                     } else {
@@ -445,24 +478,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                        </button>`;
 
                 const urlsFotos = extraerUrls(sol.fotos);
-                const urlsFirma = extraerUrls(sol.firma);
-                const firmaPrincipal = urlsFirma.length > 0 ? urlsFirma[0] : '';
-
-                const firmaHtml = firmaPrincipal ? `
-                    <div style="flex-shrink: 0; text-align: center; background: #f0f8ff; padding: 6px 12px; border-radius: 8px; border: 1px solid #d4edda; min-width: 100px;">
-                        <div style="font-size: 0.65rem; color: #28a745; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px;">
-                            <i class="fas fa-signature me-1"></i>Firma
-                        </div>
-                        <img src="${escapeHtml(firmaPrincipal)}"
-                             class="img-evidencia-click"
-                             data-key="${keyAttr}"
-                             data-tipo="firma"
-                             data-idx="0"
-                             data-url="${escapeHtml(firmaPrincipal)}"
-                             data-titulo="Firma del Solicitante"
-                             style="max-width: 120px; max-height: 50px; border-radius: 4px; border: 1px solid #ccc; cursor: pointer; background: white; padding: 2px;"
-                             onerror="this.style.display='none'; this.parentElement.innerHTML += '<span style=\\'color: #999; font-size: 0.7rem;\\'>No disponible</span>'">
-                    </div>` : '';
 
                 const fotosHtml = urlsFotos.length > 0 ? `
                     <div class="carnet-evidencias">
@@ -508,7 +523,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                             </div>
                                             ${observacionesTexto ? `<div class="carnet-observaciones-box" style="background:#f8f9fa;border-left:3px solid #16a085;border-radius:6px;padding:7px 11px;margin:4px 0 8px;font-size:0.86rem;color:#34495e;line-height:1.45;"><strong><i class="fas fa-comment-alt me-1 text-muted"></i>Observaciones:</strong> ${escapeHtmlBr(observacionesTexto)}</div>` : ''}
                                         </div>
-                                        ${firmaHtml}
                                     </div>
                                     ${fotosHtml}
                                 </div>
@@ -541,28 +555,16 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         async function enviarMarcadoVista(items, descripcion) {
             if (navigator.onLine) {
                 try {
-                    const perfil = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
-                        ? window.PB_PERFILES.obtenerActivo()
-                        : null;
-                    const autor = typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup() : { nombre: '', foto: '' };
-                    const body = new URLSearchParams();
-                    body.append('accion', 'marcar_vista_carnets');
-                    if (perfil && perfil.id) body.append('perfilId', perfil.id);
-                    if (perfil && perfil.spreadsheetId) body.append('spreadsheetId', perfil.spreadsheetId);
-                    if (autor.nombre) body.append('autorNombre', autor.nombre);
-                    body.append('items', JSON.stringify(items));
-
-                    const resp = await fetchConReintento(CARNETS_SCRIPT_URL, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                        body: body.toString()
-                    }, 1);
-
-                    const resJson = await resp.json();
-                    if (!resJson.success) throw new Error(resJson.error || 'Error en servidor');
+                    const geFb = _obtenerGeFb();
+                    const perfil = _obtenerPerfilActivoGE();
+                    if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible');
+                    const resFb = await geFb.marcarVistasMensajeriaFirestore(perfil, 'carnets', items);
+                    if (resFb && resFb.bucketVersions) {
+                        await _guardarBucketVersionsLocal(perfil.id, resFb.bucketVersions);
+                    }
                     return { online: true };
                 } catch (err) {
-                    console.warn('Fallo envío inmediato de vista en carnets, encolando offline:', err);
+                    console.warn('Fallo envío inmediato de vista en carnets (Firebase), encolando offline:', err);
                 }
             }
 
@@ -583,7 +585,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             if (!solicitudesAMarcar || solicitudesAMarcar.length === 0) return;
 
             const keysSet = new Set(solicitudesAMarcar.map(obtenerClave));
-            const items = solicitudesAMarcar.map(s => ({ fila: s.fila || 0, fechaSolicitud: s.fechaSolicitud || '' }));
+            const items = solicitudesAMarcar.map(s => ({ id: s.id || '', fila: s.fila || 0, fechaSolicitud: s.fechaSolicitud || '', colaborador: s.colaborador || s.nombre || '' }));
 
             listaSolicitudes = listaSolicitudes.map(s => keysSet.has(obtenerClave(s)) ? { ...s, vista: true } : s);
             await PB_DB.guardarCache('carnets', listaSolicitudes);

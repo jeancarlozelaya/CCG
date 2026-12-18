@@ -969,6 +969,17 @@
         "counts": {
           "type": "object"
         },
+        "permiteComodinesExternos": {
+          "type": "boolean"
+        },
+        "temaActivo": {
+          "type": "object"
+        },
+        "directorioVersion": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
         "creadoEn": {
           "type": "string",
           "maxLength": 40
@@ -1009,7 +1020,7 @@
     },
     "GeDatosBucket": {
       "title": "GeDatosBucket",
-      "description": "Packed domain bucket (activos, ingresos, egresos, ausencias, disciplina, evaluaciones, incidentes, asistencia) minimizing Firestore read/write quota.",
+      "description": "Packed domain bucket (activos, ingresos, egresos, ausencias, disciplina, evaluaciones, incidentes, asistencia, sugerencias, carnets, permisos, examenes, encuestas) minimizing Firestore read/write quota.",
       "type": "object",
       "properties": {
         "bucket": {
@@ -1069,6 +1080,182 @@
         }
       },
       "required": ["mes", "entries", "updatedAt"]
+    },
+    "GeBienestarCatalogo": {
+      "title": "GeBienestarCatalogo",
+      "description": "Single non-PII project list for Gestión y Bienestar caching and profile routing.",
+      "type": "object",
+      "properties": {
+        "proyectos": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "defaultPerfilId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["proyectos", "defaultPerfilId", "updatedAt"]
+    },
+    "GeBienestarDirectorio": {
+      "title": "GeBienestarDirectorio",
+      "description": "Minimal non-PII collaborator display directory (name, birthday month/day, Drive photo URL) for Gestión y Bienestar birthdays and autocomplete.",
+      "type": "object",
+      "properties": {
+        "perfilId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "proyecto": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ubicacion": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        },
+        "activos": {
+          "type": "array",
+          "items": { "type": "object" }
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["perfilId", "proyecto", "ubicacion", "version", "activos", "updatedAt"]
+    },
+    "GeBienestarInbox": {
+      "title": "GeBienestarInbox",
+      "description": "Write-only append inbox for Gestión y Bienestar submissions compacted into packed buckets by Gestión de Empleados.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "perfilId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tipo": {
+          "type": "string",
+          "enum": ["sugerencia", "permiso", "carnet", "encuesta"]
+        },
+        "payload": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "perfilId", "tipo", "payload", "createdAt"]
+    },
+    "GePermisoEstado": {
+      "title": "GePermisoEstado",
+      "description": "Single-document permission status lookup keyed by random alphanumeric tracking code.",
+      "type": "object",
+      "properties": {
+        "codigo": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "perfilId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fechaSolicitud": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "fechaInicio": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "fechaFin": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "tipoPermiso": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "cantidadDias": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "horasPermiso": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "telefono": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "motivo": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "justificacion": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["Pendiente", "Aprobado", "Rechazado"]
+        },
+        "evidencias": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "comentarioAdmin": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "codigo",
+        "perfilId",
+        "fechaSolicitud",
+        "nombre",
+        "fechaInicio",
+        "fechaFin",
+        "motivo",
+        "justificacion",
+        "estado",
+        "evidencias",
+        "comentarioAdmin",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1134,15 +1321,31 @@
     },
     "/ge_perfiles/{perfilId}": {
       "schema": { "$ref": "#/entities/GePerfil" },
-      "description": "Gestión de Empleados project/location profiles with per-supervisor access control and bucket version tracking."
+      "description": "Gestión de Empleados project/location profiles with per-supervisor access control, external comodines flag, and bucket version tracking."
     },
     "/ge_perfiles/{perfilId}/datos/{bucketId}": {
       "schema": { "$ref": "#/entities/GeDatosBucket" },
-      "description": "Packed domain buckets (activos, ingresos, egresos, ausencias, disciplina, evaluaciones, incidentes, asistencia) gated by parent profile membership."
+      "description": "Packed domain buckets (activos through encuestas) gated by parent profile membership; encuestas restricted to admins only."
+    },
+    "/ge_perfiles/{perfilId}/bienestar_inbox/{itemId}": {
+      "schema": { "$ref": "#/entities/GeBienestarInbox" },
+      "description": "Write-only append inbox from Gestión y Bienestar compacted into packed buckets; encuesta items readable/deletable by admins only."
     },
     "/ge_historial/{mesId}": {
       "schema": { "$ref": "#/entities/GeHistorialBucket" },
       "description": "Monthly append-only audit log buckets readable only by admins."
+    },
+    "/ge_bienestar_catalogo/{docId}": {
+      "schema": { "$ref": "#/entities/GeBienestarCatalogo" },
+      "description": "Single non-PII project catalog doc for Gestión y Bienestar."
+    },
+    "/ge_bienestar_directorio/{perfilId}": {
+      "schema": { "$ref": "#/entities/GeBienestarDirectorio" },
+      "description": "Non-PII display directory (name, birthday month/day, Drive photo URL) for Gestión y Bienestar."
+    },
+    "/ge_permisos_estado/{codigo}": {
+      "schema": { "$ref": "#/entities/GePermisoEstado" },
+      "description": "Single-document permission tracking status lookup keyed by random code."
     }
   }
 }

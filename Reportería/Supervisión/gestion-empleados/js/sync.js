@@ -229,22 +229,48 @@ const PB_SYNC = {
                 await PB_DB.guardarCache('principal', copia);
             }
 
-            // Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas) continúa en Google Sheets (PIBRISA-12)
-            const baseUrl = this._obtenerUrlServidor();
-            if (baseUrl && perfil.spreadsheetId) {
-                const qs = `&perfilId=${encodeURIComponent(perfil.id)}&spreadsheetId=${encodeURIComponent(perfil.spreadsheetId || '')}&_t=${Date.now()}`;
-                const respMensajeria = await this._fetchSeguro(`${baseUrl}?accion=obtener_mensajeria${qs}`, { method: 'GET' }, 1).catch(() => null);
-                if (respMensajeria && respMensajeria.ok) {
-                    try {
-                        const msgData = await respMensajeria.json();
-                        if (msgData && !msgData.error) {
-                            if (Array.isArray(msgData.sugerencias)) await PB_DB.guardarCache('sugerencias', msgData.sugerencias);
-                            if (Array.isArray(msgData.carnets)) await PB_DB.guardarCache('carnets', msgData.carnets);
-                            if (Array.isArray(msgData.permisos)) await PB_DB.guardarCache('permisos', msgData.permisos);
-                            if (Array.isArray(msgData.examenes)) await PB_DB.guardarCache('examenes', msgData.examenes);
-                            if (Array.isArray(msgData.encuestas)) await PB_DB.guardarCache('encuestas', msgData.encuestas);
+            // Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas) -> Firebase Firestore con descarga delta + compactación de Bienestar
+            if (typeof geFb.sincronizarMensajeriaDeltaSmart === 'function') {
+                try {
+                    const [cSug, cCar, cPer, cExa, cEnc] = await Promise.all([
+                        PB_DB.obtenerCache('sugerencias'),
+                        PB_DB.obtenerCache('carnets'),
+                        PB_DB.obtenerCache('permisos'),
+                        PB_DB.obtenerCache('examenes'),
+                        PB_DB.obtenerCache('encuestas')
+                    ]);
+                    const localMsgCache = {
+                        sugerencias: cSug && Array.isArray(cSug.datos) ? cSug.datos : null,
+                        carnets: cCar && Array.isArray(cCar.datos) ? cCar.datos : null,
+                        permisos: cPer && Array.isArray(cPer.datos) ? cPer.datos : null,
+                        examenes: cExa && Array.isArray(cExa.datos) ? cExa.datos : null,
+                        encuestas: cEnc && Array.isArray(cEnc.datos) ? cEnc.datos : null
+                    };
+                    const localVersPrev = (cacheMetaReg && cacheMetaReg.datos && cacheMetaReg.datos.perfilId === perfil.id && cacheMetaReg.datos.bucketVersions)
+                        ? cacheMetaReg.datos.bucketVersions
+                        : {};
+
+                    const resMsg = await geFb.sincronizarMensajeriaDeltaSmart(perfil, {
+                        forzarTodos: false,
+                        localVersions: localVersPrev,
+                        cacheLocal: localMsgCache,
+                        activosLocal: datosLimpios.activos
+                    });
+                    if (resMsg && resMsg.ok && resMsg.datos) {
+                        if (Array.isArray(resMsg.datos.sugerencias)) await PB_DB.guardarCache('sugerencias', resMsg.datos.sugerencias);
+                        if (Array.isArray(resMsg.datos.carnets)) await PB_DB.guardarCache('carnets', resMsg.datos.carnets);
+                        if (Array.isArray(resMsg.datos.permisos)) await PB_DB.guardarCache('permisos', resMsg.datos.permisos);
+                        if (Array.isArray(resMsg.datos.examenes)) await PB_DB.guardarCache('examenes', resMsg.datos.examenes);
+                        if (Array.isArray(resMsg.datos.encuestas)) await PB_DB.guardarCache('encuestas', resMsg.datos.encuestas);
+                        if (resMsg.bucketVersions) {
+                            await PB_DB.guardarCache('principal_meta', {
+                                perfilId: perfil.id,
+                                bucketVersions: { ...(resFb && resFb.bucketVersions ? resFb.bucketVersions : {}), ...resMsg.bucketVersions }
+                            });
                         }
-                    } catch (eMsg) {}
+                    }
+                } catch (eMsg) {
+                    console.warn('Error sincronizando Mensajería en Firestore:', eMsg && eMsg.message ? eMsg.message : eMsg);
                 }
             }
 
@@ -317,44 +343,54 @@ const PB_SYNC = {
         if (item.autorNombre) autorPayload.autorNombre = item.autorNombre;
         if (item.autorFoto) autorPayload.autorFoto = item.autorFoto;
 
-        // 1. Mensajería (Permisos / Buzón / Carnets) permanece en Google Sheets (PIBRISA-12)
+        const geFb = this._obtenerGeFb();
+        if (!geFb) {
+            throw new Error('El motor de Firebase para Gestión de Empleados no está disponible.');
+        }
+        const perfil = this._obtenerPerfilOError();
+
+        // 1. Mensajería (Permisos / Buzón / Carnets) -> Firebase Firestore
         if (item.destino === 'permisos') {
-            await this._enviarPostServidor({
-                accion: item.accion || 'actualizar_estado_permiso',
-                envioId: envioBase,
-                ...(item.payload || {}),
-                ...autorPayload
+            const p = item.payload || {};
+            await geFb.actualizarEstadoPermisoFirestore(perfil, {
+                codigo: p.codigo,
+                estado: p.estado,
+                motivoRechazo: p.motivoRechazo || p.comentarioAdmin || '',
+                comentarioAdmin: p.comentarioAdmin || p.motivoRechazo || ''
             });
             return;
         }
 
         if (item.destino === 'buzon') {
-            await this._enviarPostServidor({
-                accion: item.accion || 'marcar_vista_buzon',
-                envioId: envioBase,
-                ...(item.payload || {}),
-                ...autorPayload
-            });
+            const p = item.payload || {};
+            let claves = [];
+            const rawList = p.items || p.sugerencias;
+            if (rawList) {
+                try { claves = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch (e) {}
+            } else {
+                claves = [p];
+            }
+            await geFb.marcarVistasMensajeriaFirestore(perfil, 'sugerencias', claves);
             return;
         }
 
         if (item.destino === 'carnets') {
-            await this._enviarPostServidor({
-                accion: item.accion || 'marcar_vista_carnets',
-                envioId: envioBase,
-                ...(item.payload || {}),
-                ...autorPayload
-            });
+            const p = item.payload || {};
+            let claves = [];
+            const rawList = p.items || p.solicitudes;
+            if (rawList) {
+                try { claves = typeof rawList === 'string' ? JSON.parse(rawList) : rawList; } catch (e) {}
+            } else {
+                claves = [p];
+            }
+            await geFb.marcarVistasMensajeriaFirestore(perfil, 'carnets', claves);
             return;
         }
 
         // 2. Operaciones principales -> Firebase Firestore (solo fotos se suben primero a Google Drive vía PIBRISA-12)
-        const geFb = this._obtenerGeFb();
-        if (!geFb || typeof geFb.procesarOperacionPrincipalFirestore !== 'function') {
+        if (typeof geFb.procesarOperacionPrincipalFirestore !== 'function') {
             throw new Error('El motor de Firebase para Gestión de Empleados no está disponible.');
         }
-
-        const perfil = this._obtenerPerfilOError();
         let mapaFotosUrls = new Map();
         if (Array.isArray(item.fotos) && item.fotos.length > 0) {
             mapaFotosUrls = await this._subirFotosADrive(item.fotos, envioBase, autorPayload);

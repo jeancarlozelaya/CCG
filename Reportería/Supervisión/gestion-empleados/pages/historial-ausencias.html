@@ -120,9 +120,9 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
-    <script src="../js/perfiles.js"></script>
-    <script src="../js/config.js"></script>
-    <script src="../js/db.js"></script>
+    <script src="../js/perfiles.js?v=3.6.17"></script>
+    <script src="../js/config.js?v=3.6.17"></script>
+    <script src="../js/db.js?v=3.6.17"></script>
     <script>
         let datos = { activos: [], egresos: [], ausencias: [] };
         let colaboradoresActivos = [];
@@ -523,9 +523,12 @@
         async function abrirModalEditarAusencia(ausenciaOriginal) {
             if (!isAdminMode()) return;
 
-            const esComPerfil = (typeof esPerfilActivoComodines === 'function') ? esPerfilActivoComodines() : false;
+            const permiteComExternos = (typeof perfilActivoPermiteComodinesExternos === 'function')
+                ? perfilActivoPermiteComodinesExternos()
+                : false;
+            const mostrarBloqueComodin = permiteComExternos || Boolean(ausenciaOriginal.cubiertaPorComodin);
             let comodinesLista = [];
-            if (!esComPerfil) {
+            if (mostrarBloqueComodin) {
                 try {
                     const perfilesApi = window.PB_PERFILES || (window.parent && window.parent.PB_PERFILES);
                     if (perfilesApi && typeof perfilesApi.obtenerActivosComodines === 'function') {
@@ -539,7 +542,7 @@
                 opcionesColaboradores += `<option value="${col.identidad}" ${col.identidad === ausenciaOriginal.identidad ? 'selected' : ''}>${col.nombre}</option>`;
             });
 
-            const cubiertaInit = Boolean(!esComPerfil && ausenciaOriginal.cubiertaPorComodin);
+            const cubiertaInit = Boolean(mostrarBloqueComodin && ausenciaOriginal.cubiertaPorComodin);
             const comIdOrig = String(ausenciaOriginal.comodinIdentidad || '').trim();
             const comNomOrig = String(ausenciaOriginal.comodinNombre || '').trim();
             let coincidioCom = false;
@@ -564,7 +567,7 @@
             const nombreMostrar = colaboradorInfo?.nombre || ausenciaOriginal.nombre || 'Editar Ausencia';
             const fotoSrc = colaboradorInfo?.fotoUrl || `https://ui-avatars.com/api/?name=${nombreMostrar.replace(/\s/g, "+")}&background=3498db&color=fff&size=100`;
 
-            const bloqueComodinModal = esComPerfil ? '' : `
+            const bloqueComodinModal = !mostrarBloqueComodin ? '' : `
                         <div style="margin-bottom: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid #d1e7dd; background: rgba(25, 135, 84, 0.06); text-align: left;">
                             <div class="form-check form-switch mb-0">
                                 <input class="form-check-input" type="checkbox" role="switch" id="editar-cubierta-comodin" ${cubiertaInit ? 'checked' : ''}
@@ -724,7 +727,7 @@
                     let cubiertaPorComodin = false;
                     let comodinIdentidad = '';
                     let comodinNombre = '';
-                    if (!esComPerfil && $('#editar-cubierta-comodin').is(':checked')) {
+                    if (mostrarBloqueComodin && $('#editar-cubierta-comodin').is(':checked')) {
                         cubiertaPorComodin = true;
                         const $selCom = $('#editar-select-comodin');
                         const valCom = $selCom.val();

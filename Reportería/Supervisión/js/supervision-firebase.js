@@ -459,6 +459,7 @@ window.SUPERVISION_FB = (function () {
                 sendPasswordResetEmail: authMod.sendPasswordResetEmail,
                 sendEmailVerification: authMod.sendEmailVerification,
                 reauthenticateWithCredential: authMod.reauthenticateWithCredential,
+                reauthenticateWithPopup: authMod.reauthenticateWithPopup,
                 updatePassword: authMod.updatePassword,
                 updateProfile: authMod.updateProfile,
                 signOut: authMod.signOut,
@@ -1258,6 +1259,55 @@ window.SUPERVISION_FB = (function () {
         } catch (err) {
             if (err && (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password')) {
                 throw new Error('La contraseña actual es incorrecta.');
+            }
+            throw new Error(traducirErrorAuth(err));
+        }
+    }
+
+    async function tieneMetodoPasswordActual() {
+        const user = await waitForAuthReady();
+        if (!user) return false;
+        return Array.isArray(user.providerData) &&
+            user.providerData.some(p => p && p.providerId === 'password');
+    }
+
+    async function verificarPasswordActual(password) {
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes tener sesión iniciada.');
+        const pass = String(password || '');
+        if (!pass) throw new Error('Ingresa tu contraseña de administrador.');
+        const tienePassword = Array.isArray(user.providerData) &&
+            user.providerData.some(p => p && p.providerId === 'password');
+        if (!tienePassword) {
+            throw new Error('Tu sesión actual inició únicamente con Google. Confirma tu identidad con Google o configura una contraseña.');
+        }
+        try {
+            const cred = sdk.EmailAuthProvider.credential(user.email, pass);
+            await sdk.reauthenticateWithCredential(user, cred);
+            return { ok: true, method: 'password' };
+        } catch (err) {
+            if (err && (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password')) {
+                throw new Error('La contraseña de administrador es incorrecta.');
+            }
+            if (err && err.code === 'auth/too-many-requests') {
+                throw new Error('Demasiados intentos fallidos. Espera un momento antes de volver a intentar.');
+            }
+            throw new Error(traducirErrorAuth(err));
+        }
+    }
+
+    async function reautenticarConGoogleActual() {
+        const user = await waitForAuthReady();
+        if (!user) throw new Error('Debes tener sesión iniciada.');
+        if (!googleProvider || typeof sdk.reauthenticateWithPopup !== 'function') {
+            throw new Error('No se pudo iniciar la verificación con Google.');
+        }
+        try {
+            await sdk.reauthenticateWithPopup(user, googleProvider);
+            return { ok: true, method: 'google' };
+        } catch (err) {
+            if (err && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) {
+                throw new Error('Se canceló la verificación con Google.');
             }
             throw new Error(traducirErrorAuth(err));
         }
@@ -6679,6 +6729,9 @@ window.SUPERVISION_FB = (function () {
         registrarCuentaCorreo: activarCuentaAutorizada,
         provisionarCuentaSupervisorAdmin,
         cambiarPasswordPropia,
+        tieneMetodoPasswordActual,
+        verificarPasswordActual,
+        reautenticarConGoogleActual,
         restablecerPasswordCorreo,
         completarRegistroSupervisor,
         resolverSesionActualFirebase,

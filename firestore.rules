@@ -155,11 +155,27 @@ service cloud.firestore {
         );
     }
 
+    function isComodinesPerfilData(data) {
+      return (data.esComodines == true) ||
+        (data.proyecto is string && data.proyecto.lower().matches('.*comodin.*'));
+    }
+
     function isValidGeBucketId(bucketId) {
       return bucketId is string &&
         bucketId.size() >= 3 &&
         bucketId.size() <= 40 &&
-        bucketId.matches('^(activos|ingresos|egresos|ausencias|disciplina|evaluaciones|incidentes|asistencia)(_[2-9])?$');
+        bucketId.matches('^(activos|ingresos|egresos|ausencias|disciplina|evaluaciones|incidentes|asistencia|sugerencias|carnets|permisos|examenes|encuestas)(_[2-9])?$');
+    }
+
+    function isEncuestasBucket(bucketId) {
+      return bucketId is string && bucketId.matches('^encuestas(_[2-9])?$');
+    }
+
+    function isValidPermisoCodigo(codigo) {
+      return codigo is string &&
+        codigo.size() >= 5 &&
+        codigo.size() <= 16 &&
+        codigo.matches('^[A-Z0-9\\-]+$');
     }
 
     function isValidMonthId(mesId) {
@@ -520,8 +536,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'proyecto', 'ubicacion', 'metaEmpleadosDiarios', 'fechaInicioIncidentes',
-          'spreadsheetId', 'fotosFolderId', 'estado', 'esComodines',
+          'spreadsheetId', 'fotosFolderId', 'estado', 'esComodines', 'permiteComodinesExternos',
           'usuariosPermitidos', 'usuariosPermitidosNorm', 'bucketVersions', 'counts',
+          'temaActivo', 'directorioVersion',
           'creadoEn', 'actualizadoEn', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -535,12 +552,15 @@ service cloud.firestore {
         isValidString(data.fotosFolderId, 0, 160) &&
         data.estado in ['Activo', 'Inactivo'] &&
         data.esComodines is bool &&
+        (!('permiteComodinesExternos' in data) || data.permiteComodinesExternos is bool) &&
         data.usuariosPermitidos is list &&
         data.usuariosPermitidos.size() <= 60 &&
         data.usuariosPermitidosNorm is list &&
         data.usuariosPermitidosNorm.size() <= 120 &&
         data.bucketVersions is map &&
         (!('counts' in data) || data.counts is map) &&
+        (!('temaActivo' in data) || data.temaActivo is map) &&
+        (!('directorioVersion' in data) || (data.directorioVersion is int && data.directorioVersion >= 0 && data.directorioVersion <= 10000000)) &&
         (!('creadoEn' in data) || isValidString(data.creadoEn, 0, 40)) &&
         (!('actualizadoEn' in data) || isValidString(data.actualizadoEn, 0, 40)) &&
         (!('updatedBy' in data) || isValidString(data.updatedBy, 0, 120)) &&
@@ -571,6 +591,72 @@ service cloud.firestore {
         isValidMonthId(data.mes) &&
         data.entries is list &&
         data.entries.size() <= 1500 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeBienestarCatalogo(data) {
+      return data.keys().hasAll(['proyectos', 'defaultPerfilId', 'updatedAt']) &&
+        data.keys().hasOnly(['proyectos', 'defaultPerfilId', 'updatedAt']) &&
+        data.proyectos is list &&
+        data.proyectos.size() <= 150 &&
+        isValidString(data.defaultPerfilId, 0, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeBienestarDirectorio(data) {
+      return data.keys().hasAll(['perfilId', 'proyecto', 'ubicacion', 'version', 'activos', 'updatedAt']) &&
+        data.keys().hasOnly(['perfilId', 'proyecto', 'ubicacion', 'version', 'activos', 'updatedAt']) &&
+        isValidId(data.perfilId) &&
+        isValidString(data.proyecto, 1, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        data.version is int &&
+        data.version >= 0 &&
+        data.version <= 10000000 &&
+        data.activos is list &&
+        data.activos.size() <= 2500 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeBienestarInbox(data) {
+      return data.keys().hasAll(['id', 'perfilId', 'tipo', 'payload', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'perfilId', 'tipo', 'payload', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.perfilId) &&
+        data.tipo in ['sugerencia', 'permiso', 'carnet', 'encuesta'] &&
+        data.payload is map &&
+        data.payload.size() >= 1 &&
+        data.payload.size() <= 45 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGePermisoEstado(data) {
+      return data.keys().hasAll([
+          'codigo', 'perfilId', 'fechaSolicitud', 'nombre', 'fechaInicio',
+          'fechaFin', 'motivo', 'justificacion', 'estado', 'evidencias',
+          'comentarioAdmin', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'codigo', 'perfilId', 'fechaSolicitud', 'nombre', 'fechaInicio',
+          'fechaFin', 'tipoPermiso', 'cantidadDias', 'horasPermiso', 'telefono',
+          'motivo', 'justificacion', 'estado', 'evidencias',
+          'comentarioAdmin', 'updatedAt'
+        ]) &&
+        isValidPermisoCodigo(data.codigo) &&
+        isValidId(data.perfilId) &&
+        isValidString(data.fechaSolicitud, 4, 40) &&
+        isValidString(data.nombre, 2, 140) &&
+        isValidString(data.fechaInicio, 4, 20) &&
+        isValidString(data.fechaFin, 4, 40) &&
+        isOptionalBoundedString(data, 'tipoPermiso', 20) &&
+        isOptionalBoundedString(data, 'cantidadDias', 20) &&
+        isOptionalBoundedString(data, 'horasPermiso', 60) &&
+        isOptionalBoundedString(data, 'telefono', 30) &&
+        isValidString(data.motivo, 1, 2000) &&
+        isValidString(data.justificacion, 0, 2000) &&
+        data.estado in ['Pendiente', 'Aprobado', 'Rechazado'] &&
+        isValidString(data.evidencias, 0, 2000) &&
+        !data.evidencias.matches('.*data:image/.*') &&
+        isValidString(data.comentarioAdmin, 0, 1000) &&
         data.updatedAt is timestamp;
     }
 
@@ -1052,12 +1138,12 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isAdmin() && isValidEmailId(email);
     }
 
-    // 13. Gestión de Empleados — Profiles & Packed Domain Buckets (Admin Full, Capital Humano Read-Only, Supervisors Per-Profile Scoped)
+    // 13. Gestión de Empleados — Profiles, Packed Domain Buckets & Bienestar Inbox
     match /ge_perfiles/{perfilId} {
       allow get: if isValidId(perfilId) && (
         isAdmin() ||
         isAuthorizedCapitalHumano() ||
-        (isActiveUser() && resource != null && (existing().esComodines == true || userAllowedInGePerfil(existing())))
+        (isActiveUser() && resource != null && (isComodinesPerfilData(existing()) || userAllowedInGePerfil(existing())))
       );
       allow list: if isAdmin() ||
         isAuthorizedCapitalHumano() ||
@@ -1079,7 +1165,10 @@ service cloud.firestore {
           (
             userAllowedInGePerfil(existing()) &&
             existing().estado == 'Activo' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['bucketVersions', 'counts', 'actualizadoEn', 'updatedBy', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'bucketVersions', 'counts', 'temaActivo', 'directorioVersion',
+              'actualizadoEn', 'updatedBy', 'updatedAt'
+            ])
           )
         );
       allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId);
@@ -1087,28 +1176,24 @@ service cloud.firestore {
       match /datos/{bucketId} {
         allow get: if isValidId(perfilId) && isValidGeBucketId(bucketId) && (
           isAdmin() ||
-          isAuthorizedCapitalHumano() ||
           (
-            isActiveUser() &&
-            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
-            (
-              userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) ||
+            !isEncuestasBucket(bucketId) && (
+              isAuthorizedCapitalHumano() ||
               (
-                get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.esComodines == true &&
-                bucketId.matches('^activos(_[2-9])?$')
+                isActiveUser() &&
+                exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+                (
+                  userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) ||
+                  (
+                    isComodinesPerfilData(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
+                    bucketId.matches('^activos(_[2-9])?$')
+                  )
+                )
               )
             )
           )
         );
-        allow list: if isValidId(perfilId) && (
-          isAdmin() ||
-          isAuthorizedCapitalHumano() ||
-          (
-            isActiveUser() &&
-            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
-            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
-          )
-        );
+        allow list: if isValidId(perfilId) && isAdmin();
         allow create: if isValidId(perfilId) && isValidGeBucketId(bucketId) &&
           isValidGeDatosBucket(incoming()) &&
           incoming().perfilId == perfilId &&
@@ -1118,6 +1203,7 @@ service cloud.firestore {
           (
             (isVerifiedUser() && isAdmin()) ||
             (
+              !isEncuestasBucket(bucketId) &&
               userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
               get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo'
             )
@@ -1131,11 +1217,50 @@ service cloud.firestore {
           (
             (isVerifiedUser() && isAdmin()) ||
             (
+              !isEncuestasBucket(bucketId) &&
               userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
               get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo'
             )
           );
         allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId) && isValidGeBucketId(bucketId);
+      }
+
+      match /bienestar_inbox/{itemId} {
+        allow get: if isValidId(perfilId) && isValidId(itemId) && (
+          isAdmin() ||
+          (
+            isActiveUser() &&
+            existing().tipo != 'encuesta' &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
+          )
+        );
+        allow list: if isValidId(perfilId) && (
+          isAdmin() ||
+          (
+            isActiveUser() &&
+            resource.data.tipo in ['sugerencia', 'permiso', 'carnet'] &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
+          )
+        );
+        allow create: if isValidId(perfilId) && isValidId(itemId) &&
+          isValidGeBienestarInbox(incoming()) &&
+          incoming().id == itemId &&
+          incoming().perfilId == perfilId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+          get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo';
+        allow update: if false;
+        allow delete: if isValidId(perfilId) && isValidId(itemId) && (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isActiveUser() &&
+            existing().tipo != 'encuesta' &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
+          )
+        );
       }
     }
 
@@ -1161,6 +1286,66 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerifiedUser() && isAdmin() && isValidMonthId(mesId);
+    }
+
+    // 15. Gestión y Bienestar — Non-PII Project Catalog (single doc 'proyectos')
+    match /ge_bienestar_catalogo/{docId} {
+      allow get: if isValidId(docId) && docId == 'proyectos';
+      allow list: if false;
+      allow create, update: if isValidId(docId) && docId == 'proyectos' &&
+        isValidGeBienestarCatalogo(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isActiveUser());
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(docId);
+    }
+
+    // 16. Gestión y Bienestar — Non-PII Display Directory (names, birthday month/day, Drive photo URL only)
+    match /ge_bienestar_directorio/{perfilId} {
+      allow get: if isValidId(perfilId);
+      allow list: if false;
+      allow create, update: if isValidId(perfilId) &&
+        isValidGeBienestarDirectorio(incoming()) &&
+        incoming().perfilId == perfilId &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
+            get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo'
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId);
+    }
+
+    // 17. Gestión y Bienestar — Permission Status Tracking by Unique Code (no list)
+    match /ge_permisos_estado/{codigo} {
+      allow get: if isValidPermisoCodigo(codigo);
+      allow list: if false;
+      allow create: if isValidPermisoCodigo(codigo) &&
+        isValidGePermisoEstado(incoming()) &&
+        incoming().codigo == codigo &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (incoming().estado == 'Pendiente' && incoming().comentarioAdmin == '')
+        ) &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/ge_perfiles/$(incoming().perfilId)) &&
+        get(/databases/$(database)/documents/ge_perfiles/$(incoming().perfilId)).data.estado == 'Activo';
+      allow update: if isValidPermisoCodigo(codigo) &&
+        isValidGePermisoEstado(incoming()) &&
+        incoming().codigo == existing().codigo &&
+        incoming().perfilId == existing().perfilId &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isActiveUser() &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)).data)
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidPermisoCodigo(codigo);
     }
   }
 }

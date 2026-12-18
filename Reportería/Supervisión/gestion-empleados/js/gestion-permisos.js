@@ -71,6 +71,46 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             incidentes = datos.incidentes || [];
         }
 
+        function _obtenerGeFb() {
+            try {
+                if (window.PB_GE_FB) return window.PB_GE_FB;
+                if (window.parent && window.parent !== window && window.parent.PB_GE_FB) return window.parent.PB_GE_FB;
+            } catch (e) {}
+            return null;
+        }
+
+        function _obtenerPerfilActivoGE() {
+            if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+                const p = window.PB_PERFILES.obtenerActivo();
+                if (p) return p;
+            }
+            return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
+        }
+
+        async function _cargarBucketMensajeriaGE(bucket, forzarRed, cacheLocal) {
+            const geFb = _obtenerGeFb();
+            const perfil = _obtenerPerfilActivoGE();
+            if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible para este perfil.');
+            const metaCache = await PB_DB.obtenerCache('principal_meta');
+            const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+            const versiones = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+            const res = await geFb.obtenerMensajeriaBucketSmart(perfil, bucket, {
+                forzarRed: Boolean(forzarRed),
+                versionLocal: Number(versiones[bucket] || 0),
+                cacheLocal: Array.isArray(cacheLocal) ? cacheLocal : null,
+                activosLocal: Array.isArray(colaboradoresActivos) ? colaboradoresActivos : null
+            });
+            if (res && res.bucketVersions) {
+                try {
+                    await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                        perfilId: perfil.id,
+                        bucketVersions: Object.assign({}, versiones, res.bucketVersions)
+                    }));
+                } catch (e) {}
+            }
+            return res;
+        }
+
         async function cargarPermisos(forzarRed = false) {
             const container = $('#contenedor-permisos');
             const cached = await PB_DB.obtenerCache('permisos');
@@ -84,21 +124,16 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             }
 
             const pend = (await PB_DB.obtenerPendientes()).filter(x => x.destino === 'permisos');
-            if (navigator.onLine && pend.length === 0 && (forzarRed || !cached)) {
+            if (navigator.onLine && pend.length === 0) {
                 try {
-                    const res = await fetch(_pbObtenerUrlPerfilAccion('obtener_permisos'));
-                    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-                    const text = await res.text();
-                    const data = JSON.parse(text);
-                    if (!data.success) throw new Error(data.error || 'Error al cargar los permisos');
-
-                    solicitudesPermisos = (data.permisos || data.solicitudes || []);
+                    const res = await _cargarBucketMensajeriaGE('permisos', forzarRed, cached && cached.datos);
+                    solicitudesPermisos = Array.isArray(res && res.items) ? res.items : [];
                     await PB_DB.guardarCache('permisos', solicitudesPermisos);
                     PB_DB.notificarCambio('permisos_actualizado');
                     actualizarContadoresPermisos();
                     filtrarYMostrarPermisos();
                 } catch (error) {
-                    console.error('Error cargando permisos:', error);
+                    console.error('Error cargando permisos desde Firebase:', error);
                     if (!cached) {
                         container.html(`
                             <div class="alert alert-danger text-center">
@@ -261,16 +296,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                                 ${detallePermiso}
                                             </div>
                                         </div>
-                                        ${permiso.firma && typeof permiso.firma === 'string' && permiso.firma.trim() ? `
-                                            <div style="flex-shrink: 0; text-align: center; background: #f0f8ff; padding: 6px 12px; border-radius: 8px; border: 1px solid #d4edda; min-width: 100px;">
-                                                <div style="font-size: 0.65rem; color: #28a745; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px;">
-                                                    <i class="fas fa-signature me-1"></i>Firma
-                                                </div>
-                                                <img src="${escaparAtributoHtml(permiso.firma)}"
-                                                     style="max-width: 120px; max-height: 50px; border-radius: 4px; border: 1px solid #ccc; cursor: pointer; background: white; padding: 2px;"
-                                                     onclick="verFirmaPermiso('${codigoEscapado}')"
-                                                     onerror="this.style.display='none'; this.parentElement.innerHTML += '<span style=\\'color: #999; font-size: 0.7rem;\\'>No disponible</span>'">
-                                            </div>` : ''}
                                     </div>
                                     <div class="permiso-motivo-box" style="margin-top: 10px;">
                                         <strong style="font-size: 0.85rem; color: #2c3e50;">Motivo:</strong>
@@ -384,12 +409,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             abrirVisorFotos(fotos, indice, `Evidencia — ${(permiso.colaborador || permiso.nombre || 'Colaborador')}`);
         }
 
-        function verFirmaPermiso(codigo) {
-            const permiso = solicitudesPermisos.find(p => p.codigo === codigo);
-            if (!permiso || !permiso.firma || !permiso.firma.trim()) return;
-            abrirVisorFotos([permiso.firma.trim()], 0, `Firma — ${(permiso.colaborador || permiso.nombre || 'Colaborador')}`);
-        }
-
         function verFotoEvidencia(url) {
             if (!url) return;
             abrirVisorFotos([url], 0, 'Evidencia del Permiso');
@@ -412,23 +431,6 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             const fechaSolicitud = formatearFecha(permiso.fechaSolicitud);
             const fechaPermiso = formatearFecha(permiso.fechaPermiso);
             const detallePermiso = String(permiso.tipoPermiso || '').toLowerCase() === 'dias' ? `${permiso.cantidadDias || 1} día(s)` : (permiso.horasPermiso || permiso.tipoPermiso || 'N/D');
-
-            let firmaHtml = '';
-            if (permiso.firma && typeof permiso.firma === 'string' && permiso.firma.trim()) {
-                firmaHtml = `
-                    <div class="firma-box">
-                        <div class="label">Firma del Solicitante</div>
-                        <img loading="lazy" decoding="async" src="${permiso.firma}" class="firma-img" onerror="this.style.display='none'; this.parentElement.innerHTML += '<p style=\\'font-size: 11px; color: #999;\\'>No disponible</p>'">
-                    </div>`;
-            } else {
-                firmaHtml = `
-                    <div class="firma-box">
-                        <div class="label">Firma del Solicitante</div>
-                        <div class="linea-firma"></div>
-                        <div class="nombre-firma">${(permiso.colaborador || permiso.nombre || 'Colaborador')}</div>
-                        <div class="cargo-firma">Colaborador</div>
-                    </div>`;
-            }
 
             const htmlPDF = `
                 <div class="permiso-pdf-format" id="permiso-pdf-content">
@@ -494,14 +496,8 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                         <div style="font-size: 12px; color: #34495e; line-height: 1.6;">${permiso.motivo}</div>
                     </div>
 
-                    <div style="margin-top: 25px; padding-top: 18px; border-top: 2px solid #ecf0f1; display: flex; justify-content: space-around; flex-wrap: wrap; gap: 20px;">
-                        ${firmaHtml}
-                        <div style="text-align: center; min-width: 200px;">
-                            <div style="font-size: 10px; color: #7f8c8d; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px;">Firma de Autorización</div>
-                            <div style="width: 180px; border-bottom: 2px solid #2c3e50; margin: 30px auto 5px auto;"></div>
-                            <div style="font-weight: 600; color: #2c3e50; font-size: 11px;">_________________________</div>
-                            <div style="font-size: 10px; color: #7f8c8d;">Coordinador / Supervisor</div>
-                        </div>
+                    <div style="margin-top: 22px; padding-top: 12px; border-top: 1px solid #ecf0f1; text-align: center; font-size: 10px; color: #7f8c8d;">
+                        Estado: <strong>${escaparHtml(permiso.estado || 'Pendiente')}</strong> · Código: <strong>${escaparHtml(permiso.codigo)}</strong> · Generado el ${new Date().toLocaleDateString('es-ES')}
                     </div>
                 </div>`;
 

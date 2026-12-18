@@ -122,15 +122,17 @@
         const proyecto = normalizarTexto(p.proyecto);
         const esCom = Boolean(
             p.esComodines === true ||
-            String(p.esComodines || '').trim().toLowerCase() === 'true' ||
-            String(p.esComodines || '').trim().toLowerCase() === 'si' ||
-            normalizarClave(proyecto) === 'comodines'
+            String(p.esComodines || '').trim().toLowerCase() === 'true'
+        );
+        const permiteComExt = Boolean(
+            p.permiteComodinesExternos === true ||
+            String(p.permiteComodinesExternos || '').trim().toLowerCase() === 'true'
         );
         return {
             id,
             proyecto,
-            ubicacion: esCom ? '' : normalizarTexto(p.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(p.metaEmpleadosDiarios || p.meta, 10) || (esCom ? 1 : 15)),
+            ubicacion: normalizarTexto(p.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(p.metaEmpleadosDiarios || p.meta, 10) || 15),
             fechaInicioIncidentes: normalizarTexto(p.fechaInicioIncidentes || ''),
             spreadsheetId: normalizarTexto(p.spreadsheetId || ''),
             fotosFolderId: normalizarTexto(p.fotosFolderId || ''),
@@ -138,19 +140,26 @@
             actualizadoEn: normalizarTexto(p.actualizadoEn || ''),
             estado: normalizarTexto(p.estado || 'Activo'),
             usuariosPermitidos: normalizarUsuariosPermitidos(p.usuariosPermitidos),
-            esComodines: esCom
+            esComodines: esCom,
+            permiteComodinesExternos: permiteComExt
         };
     }
 
     function esPerfilComodines(perfil) {
         const p = perfil || obtenerActivo();
         if (!p) return false;
-        return Boolean(p.esComodines || normalizarClave(p.proyecto) === 'comodines');
+        return Boolean(p.esComodines || normalizarClave(p.proyecto).includes('comodin'));
+    }
+
+    function perfilPermiteComodinesExternos(perfil) {
+        const p = perfil || obtenerActivo();
+        if (!p) return false;
+        return Boolean(p.permiteComodinesExternos);
     }
 
     function obtenerPerfilComodines() {
         const todos = leerPerfilesLocal();
-        return todos.find(p => esPerfilComodines(p)) || null;
+        return todos.find(p => normalizarClave(p.proyecto).includes('comodin') || p.esComodines) || null;
     }
 
     function leerPerfilesLocal() {
@@ -304,14 +313,14 @@
         if (!geFb || typeof geFb.crearPerfilFirestore !== 'function') {
             throw new Error('Firebase no está disponible para crear el perfil.');
         }
-        const esCom = Boolean(datos.esComodines);
         const perfilCreado = await geFb.crearPerfilFirestore({
-            proyecto: normalizarTexto(datos.proyecto || (esCom ? 'Comodines' : '')),
-            ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
+            proyecto: normalizarTexto(datos.proyecto || ''),
+            ubicacion: normalizarTexto(datos.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            esComodines: esCom
+            permiteComodinesExternos: Boolean(datos.permiteComodinesExternos),
+            esComodines: false
         });
         await sincronizarDesdeServidor();
         if (perfilCreado && perfilCreado.id) {
@@ -326,15 +335,15 @@
         if (!geFb || typeof geFb.editarPerfilFirestore !== 'function') {
             throw new Error('Firebase no está disponible para editar el perfil.');
         }
-        const esCom = Boolean(datos.esComodines);
         const perfilEditado = await geFb.editarPerfilFirestore({
             id: normalizarTexto(datos.id),
             proyecto: normalizarTexto(datos.proyecto),
-            ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
-            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
+            ubicacion: normalizarTexto(datos.ubicacion || ''),
+            metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            esComodines: esCom
+            permiteComodinesExternos: Boolean(datos.permiteComodinesExternos),
+            esComodines: false
         });
         await sincronizarDesdeServidor();
         return perfilEditado || null;
@@ -399,7 +408,6 @@
 
     async function obtenerActivosComodines(forzarRed = false) {
         const perfilCom = obtenerPerfilComodines();
-        if (!perfilCom) return [];
 
         const geFb = obtenerGeFbRef();
         if (navigator.onLine && geFb && typeof geFb.obtenerActivosComodinesFirestore === 'function') {
@@ -408,7 +416,7 @@
                 if (Array.isArray(activosFb) && (activosFb.length > 0 || forzarRed)) {
                     try {
                         localStorage.setItem(STORAGE_COMODINES_CACHE_KEY, JSON.stringify({
-                            perfilId: perfilCom.id,
+                            perfilId: (perfilCom && perfilCom.id) || 'comodines',
                             updatedAt: Date.now(),
                             activos: activosFb
                         }));
@@ -416,6 +424,15 @@
                     return activosFb;
                 }
             } catch (e) {}
+        }
+
+        if (!perfilCom) {
+            try {
+                const raw = localStorage.getItem(STORAGE_COMODINES_CACHE_KEY);
+                const parsed = raw ? JSON.parse(raw) : null;
+                if (parsed && Array.isArray(parsed.activos)) return parsed.activos;
+            } catch (e) {}
+            return [];
         }
 
         let lista = await leerActivosDePerfilIndexedDB(perfilCom.id);
@@ -500,6 +517,7 @@
         esAdmin,
         esCapitalHumano,
         esPerfilComodines,
+        perfilPermiteComodinesExternos,
         obtenerPerfilComodines,
         obtenerActivosComodines,
         usuarioPuedeVerPerfil,

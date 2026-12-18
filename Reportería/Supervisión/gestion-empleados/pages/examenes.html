@@ -218,6 +218,46 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             colaboradoresEgresos = p.egresos || [];
         }
 
+        function _obtenerGeFb() {
+            try {
+                if (window.PB_GE_FB) return window.PB_GE_FB;
+                if (window.parent && window.parent !== window && window.parent.PB_GE_FB) return window.parent.PB_GE_FB;
+            } catch (e) {}
+            return null;
+        }
+
+        function _obtenerPerfilActivoGE() {
+            if (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function') {
+                const p = window.PB_PERFILES.obtenerActivo();
+                if (p) return p;
+            }
+            return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
+        }
+
+        async function _cargarExamenesDesdeFirebase(forzarRed, cacheLocal) {
+            const geFb = _obtenerGeFb();
+            const perfil = _obtenerPerfilActivoGE();
+            if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible para este perfil.');
+            const metaCache = await PB_DB.obtenerCache('principal_meta');
+            const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+            const versiones = (meta.perfilId === perfil.id && meta.bucketVersions) ? meta.bucketVersions : {};
+            const res = await geFb.obtenerMensajeriaBucketSmart(perfil, 'examenes', {
+                forzarRed: Boolean(forzarRed),
+                versionLocal: Number(versiones.examenes || 0),
+                cacheLocal: Array.isArray(cacheLocal) ? cacheLocal : null,
+                activosLocal: Array.isArray(colaboradoresActivos) ? colaboradoresActivos : null
+            });
+            if (res && res.bucketVersions) {
+                try {
+                    await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                        perfilId: perfil.id,
+                        bucketVersions: Object.assign({}, versiones, res.bucketVersions)
+                    }));
+                } catch (e) {}
+            }
+            return res;
+        }
+
         async function cargarExamenes(forzarRed = false) {
             const containerTemas = $('#contenedor-temas');
             $('#detalle-tema-container, #historial-auxiliar-container').hide();
@@ -232,14 +272,11 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 containerTemas.html('<div class="col-12 text-center p-4"><div class="spinner-border text-primary" role="status"></div><p class="mt-2">Cargando evaluaciones...</p></div>');
             }
 
-            if (navigator.onLine && (forzarRed || !cached)) {
+            if (navigator.onLine) {
                 try {
-                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_examenes'));
-                    const data = await response.json();
-                    if (data.error) throw new Error(data.error);
-
-                    examenes = data.examenes || [];
-                    if (data.temaActivo) actualizarBadgeTemaActivo(data.temaActivo);
+                    const res = await _cargarExamenesDesdeFirebase(forzarRed, cached && cached.datos);
+                    examenes = Array.isArray(res && res.items) ? res.items : [];
+                    if (res && res.temaActivo) actualizarBadgeTemaActivo(res.temaActivo);
                     await PB_DB.guardarCache('examenes', examenes);
 
                     if (examenes.length === 0) {
@@ -254,7 +291,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     agruparExamenesPorTema();
                     mostrarTemas();
                 } catch (error) {
-                    console.error('Error cargando evaluaciones:', error);
+                    console.error('Error cargando evaluaciones desde Firebase:', error);
                     if (!cached) {
                         containerTemas.html(`
                             <div class="col-12">
@@ -395,7 +432,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             const gridContainer = $('#cards-auxiliares-grid');
             let autoRefreshActivo = false;
             let contadorSegundos = 0;
-            const INTERVALO_REFRESH = 5;
+            const INTERVALO_REFRESH = 60;
 
             function ordenarAuxiliares(auxiliaresData, modo) {
                 if (modo === 'autoRefresh') {
@@ -465,11 +502,9 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 if (!navigator.onLine) return;
                 const estadoAnterior = JSON.stringify(examenes);
                 try {
-                    const response = await fetch(_pbObtenerUrlPerfilAccion('obtener_examenes'));
-                    const data = await response.json();
-                    if (data.error) return;
-
-                    const nuevosExamenes = data.examenes || [];
+                    const res = await _cargarExamenesDesdeFirebase(false, examenes);
+                    if (res && res.temaActivo) actualizarBadgeTemaActivo(res.temaActivo);
+                    const nuevosExamenes = Array.isArray(res && res.items) ? res.items : [];
                     const hayCambios = estadoAnterior !== JSON.stringify(nuevosExamenes);
                     examenes = nuevosExamenes;
                     await PB_DB.guardarCache('examenes', examenes);
@@ -655,24 +690,14 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     _ovEx.style.display = 'flex';
                 }
                 try {
-                    const url = (window.PB_PERFILES && window.PB_PERFILES.obtenerScriptUrl()) || obtenerUrlServidorGlobal();
-                    const autor = typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup() : { nombre: 'Usuario', foto: '' };
-                    const body = new URLSearchParams();
-                    body.append('accion', 'guardar_tema_participacion');
-                    body.append('perfilId', perfil.id);
-                    if (perfil.spreadsheetId) body.append('spreadsheetId', perfil.spreadsheetId);
-                    body.append('envioId', typeof generarEnvioId === 'function' ? generarEnvioId('tema') : ('env_tema_' + Date.now()));
-                    body.append('autorNombre', autor.nombre || '');
-                    body.append('autorFoto', autor.foto || '');
-                    body.append('tema', res.value.tema);
-                    body.append('activo', res.value.activo ? 'true' : 'false');
-                    const r = await fetch(url, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-                        body: body.toString()
+                    const geFb = _obtenerGeFb();
+                    if (!geFb || typeof geFb.actualizarTemaActivoFirestore !== 'function') {
+                        throw new Error('Firebase no está disponible para actualizar el tema.');
+                    }
+                    await geFb.actualizarTemaActivoFirestore(perfil, {
+                        tema: res.value.tema,
+                        activo: res.value.activo
                     });
-                    const d = await r.json();
-                    if (!d || d.success === false || d.error) throw new Error((d && (d.error || d.mensaje)) || 'No se pudo guardar el tema.');
                     actualizarBadgeTemaActivo({ tema: res.value.tema, activo: res.value.activo });
                     if (_ovEx) _ovEx.style.display = 'none';
                     Swal.fire({ icon: 'success', title: 'Tema actualizado', text: res.value.activo ? 'El registro de participación ya está activo.' : 'El tema fue guardado en estado pausado.', timer: 1800, showConfirmButton: false });

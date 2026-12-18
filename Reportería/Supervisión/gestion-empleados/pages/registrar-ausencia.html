@@ -35,14 +35,14 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
-    <script src="../js/perfiles.js"></script>
-    <script src="../js/config.js"></script>
-    <script src="../js/db.js"></script>
+    <script src="../js/perfiles.js?v=3.6.17"></script>
+    <script src="../js/config.js?v=3.6.17"></script>
+    <script src="../js/db.js?v=3.6.17"></script>
     <script>
         let datos = { activos: [], ausencias: [] };
         let nombresActivos = [];
         let comodinesActivos = [];
-        let esPerfilComodinesActual = false;
+        let permiteComodinesExternosActual = false;
 
         $(document).ready(async function() {
             aplicarEstadoAdmin();
@@ -140,8 +140,10 @@
         async function cargarDatosLocales() {
             datos = await PB_DB.obtenerDatosPrincipales();
             nombresActivos = (datos.activos || []).map(c => c.nombre);
-            esPerfilComodinesActual = (typeof esPerfilActivoComodines === 'function') ? esPerfilActivoComodines() : false;
-            if (!esPerfilComodinesActual) {
+            permiteComodinesExternosActual = (typeof perfilActivoPermiteComodinesExternos === 'function')
+                ? perfilActivoPermiteComodinesExternos()
+                : false;
+            if (permiteComodinesExternosActual) {
                 try {
                     const perfilesApi = window.PB_PERFILES || (window.parent && window.parent.PB_PERFILES);
                     if (perfilesApi && typeof perfilesApi.obtenerActivosComodines === 'function') {
@@ -163,7 +165,7 @@
             const esPrimero = $('#contenedor-formularios-ausencia .formulario-item').length === 0;
             const btnQuitar = esPrimero ? '' : '<button type="button" class="btn btn-danger btn-quitar-item btn-quitar-item-ausencia" title="Quitar registro"><i class="fas fa-times"></i></button>';
             const uid = 'com_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-            const bloqueComodinHtml = esPerfilComodinesActual ? '' : `
+            const bloqueComodinHtml = !permiteComodinesExternosActual ? '' : `
                     <div class="row align-items-end pt-1">
                         <div class="col-md-5 mb-2">
                             <div class="form-check form-switch">
@@ -249,7 +251,7 @@
                 let cubiertaPorComodin = false;
                 let comodinIdentidad = '';
                 let comodinNombre = '';
-                if (!esPerfilComodinesActual && item.find('.chk-cubierta-comodin').is(':checked')) {
+                if (permiteComodinesExternosActual && item.find('.chk-cubierta-comodin').is(':checked')) {
                     cubiertaPorComodin = true;
                     const $sel = item.find('.select-comodin-cobertura');
                     const valSel = $sel.val();

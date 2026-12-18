@@ -475,6 +475,7 @@ window.SUPERVISION_FB = (function () {
                 deleteDoc: trackedDeleteDoc,
                 writeBatch: trackedWriteBatch,
                 increment: fsMod.increment,
+                arrayUnion: fsMod.arrayUnion,
                 query: fsMod.query,
                 where: fsMod.where,
                 orderBy: fsMod.orderBy,

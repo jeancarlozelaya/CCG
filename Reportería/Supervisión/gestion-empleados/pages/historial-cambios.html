@@ -312,28 +312,26 @@
                 tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-warning"><i class="fas fa-wifi me-2"></i>Conéctate a internet para consultar el historial global de cambios.</td></tr>';
                 return;
             }
-            const urlBase = window.PB_PERFILES ? window.PB_PERFILES.obtenerScriptUrl() : '';
-            if (!urlBase) {
-                tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">No se encontró la configuración del servidor.</td></tr>';
+            const geFb = (window.parent && window.parent !== window && window.parent.PB_GE_FB)
+                ? window.parent.PB_GE_FB
+                : window.PB_GE_FB;
+            if (!geFb || typeof geFb.obtenerHistorialFirestore !== 'function') {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-danger">No se encontró la conexión con Firebase. Recarga la página principal.</td></tr>';
                 return;
             }
             if (btn) {
                 btn.disabled = true;
                 btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Actualizando...';
             }
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Consultando servidor...</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted"><i class="fas fa-spinner fa-spin me-2"></i>Consultando historial en Firebase...</td></tr>';
 
             try {
-                const resp = await fetch(`${urlBase}?accion=obtener_historial_cambios&limite=800&t=${Date.now()}`, { cache: 'no-store' });
-                const data = await resp.json();
-                if (!data || data.error) {
-                    throw new Error((data && data.mensaje) || 'No se pudo cargar el historial.');
-                }
-                historialCompleto = Array.isArray(data.historial) ? data.historial : [];
+                const historial = await geFb.obtenerHistorialFirestore(6);
+                historialCompleto = Array.isArray(historial) ? historial : [];
                 poblarFiltrosDinamicos();
                 renderizarTabla();
             } catch (err) {
-                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>${escHtml(err.message || 'Error al consultar el servidor.')}</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger"><i class="fas fa-exclamation-triangle me-2"></i>${escHtml(err.message || 'Error al consultar el historial.')}</td></tr>`;
             } finally {
                 if (btn) {
                     btn.disabled = false;

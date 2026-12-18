@@ -128,6 +128,46 @@ service cloud.firestore {
         (clientAccessData().subUbicacion == '' || data.subUbicacion == clientAccessData().subUbicacion);
     }
 
+    function isAuthorizedCapitalHumano() {
+      return isSignedIn() &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/sup_capital_humano_accesos/$(authEmailLower())) &&
+        get(/databases/$(database)/documents/sup_capital_humano_accesos/$(authEmailLower())).data.estado == 'Activo';
+    }
+
+    function supervisorNameLower() {
+      return hasAuthorizedEmailDoc()
+        ? get(/databases/$(database)/documents/sup_accesos/$(authEmailLower())).data.nombre.lower()
+        : (
+            isSignedIn() && exists(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid))
+              ? get(/databases/$(database)/documents/sup_usuarios/$(request.auth.uid)).data.nombre.lower()
+              : ''
+          );
+    }
+
+    function userAllowedInGePerfil(data) {
+      return isActiveUser() &&
+        ('usuariosPermitidosNorm' in data) &&
+        data.usuariosPermitidosNorm is list &&
+        (
+          (request.auth.token.email is string && authEmailLower() in data.usuariosPermitidosNorm) ||
+          (supervisorNameLower() != '' && supervisorNameLower() in data.usuariosPermitidosNorm)
+        );
+    }
+
+    function isValidGeBucketId(bucketId) {
+      return bucketId is string &&
+        bucketId.size() >= 3 &&
+        bucketId.size() <= 40 &&
+        bucketId.matches('^(activos|ingresos|egresos|ausencias|disciplina|evaluaciones|incidentes|asistencia)(_[2-9])?$');
+    }
+
+    function isValidMonthId(mesId) {
+      return mesId is string &&
+        mesId.size() == 7 &&
+        mesId.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -468,6 +508,69 @@ service cloud.firestore {
         data.escrituras is int && data.escrituras >= 0 && data.escrituras <= 5000000 &&
         data.eliminaciones is int && data.eliminaciones >= 0 && data.eliminaciones <= 5000000 &&
         data.ahorroCache is int && data.ahorroCache >= 0 && data.ahorroCache <= 50000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGePerfil(data) {
+      return data.keys().hasAll([
+          'id', 'proyecto', 'ubicacion', 'metaEmpleadosDiarios', 'fechaInicioIncidentes',
+          'spreadsheetId', 'fotosFolderId', 'estado', 'esComodines',
+          'usuariosPermitidos', 'usuariosPermitidosNorm', 'bucketVersions',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'proyecto', 'ubicacion', 'metaEmpleadosDiarios', 'fechaInicioIncidentes',
+          'spreadsheetId', 'fotosFolderId', 'estado', 'esComodines',
+          'usuariosPermitidos', 'usuariosPermitidosNorm', 'bucketVersions', 'counts',
+          'creadoEn', 'actualizadoEn', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidString(data.proyecto, 1, 120) &&
+        isValidString(data.ubicacion, 0, 160) &&
+        data.metaEmpleadosDiarios is int &&
+        data.metaEmpleadosDiarios >= 1 &&
+        data.metaEmpleadosDiarios <= 5000 &&
+        isValidString(data.fechaInicioIncidentes, 0, 20) &&
+        isValidString(data.spreadsheetId, 0, 160) &&
+        isValidString(data.fotosFolderId, 0, 160) &&
+        data.estado in ['Activo', 'Inactivo'] &&
+        data.esComodines is bool &&
+        data.usuariosPermitidos is list &&
+        data.usuariosPermitidos.size() <= 60 &&
+        data.usuariosPermitidosNorm is list &&
+        data.usuariosPermitidosNorm.size() <= 120 &&
+        data.bucketVersions is map &&
+        (!('counts' in data) || data.counts is map) &&
+        (!('creadoEn' in data) || isValidString(data.creadoEn, 0, 40)) &&
+        (!('actualizadoEn' in data) || isValidString(data.actualizadoEn, 0, 40)) &&
+        (!('updatedBy' in data) || isValidString(data.updatedBy, 0, 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeDatosBucket(data) {
+      return data.keys().hasAll(['bucket', 'perfilId', 'version', 'count', 'items', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['bucket', 'perfilId', 'version', 'count', 'items', 'updatedBy', 'updatedAt']) &&
+        isValidGeBucketId(data.bucket) &&
+        isValidId(data.perfilId) &&
+        data.version is int &&
+        data.version >= 0 &&
+        data.version <= 10000000 &&
+        data.count is int &&
+        data.count >= 0 &&
+        data.count <= 50000 &&
+        data.items is list &&
+        data.items.size() <= 5000 &&
+        isValidString(data.updatedBy, 0, 120) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeHistorialBucket(data) {
+      return data.keys().hasAll(['mes', 'entries', 'updatedAt']) &&
+        data.keys().hasOnly(['mes', 'entries', 'updatedAt']) &&
+        isValidMonthId(data.mes) &&
+        data.entries is list &&
+        data.entries.size() <= 1500 &&
         data.updatedAt is timestamp;
     }
 
@@ -947,6 +1050,117 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerifiedUser() && isAdmin() && isValidEmailId(email);
+    }
+
+    // 13. Gestión de Empleados — Profiles & Packed Domain Buckets (Admin Full, Capital Humano Read-Only, Supervisors Per-Profile Scoped)
+    match /ge_perfiles/{perfilId} {
+      allow get: if isValidId(perfilId) && (
+        isAdmin() ||
+        isAuthorizedCapitalHumano() ||
+        (isActiveUser() && resource != null && (existing().esComodines == true || userAllowedInGePerfil(existing())))
+      );
+      allow list: if isAdmin() ||
+        isAuthorizedCapitalHumano() ||
+        (isActiveUser() && resource.data.esComodines == true) ||
+        (isActiveUser() && request.auth.token.email is string && authEmailLower() in resource.data.usuariosPermitidosNorm) ||
+        (isActiveUser() && supervisorNameLower() != '' && supervisorNameLower() in resource.data.usuariosPermitidosNorm);
+      allow create: if isVerifiedUser() && isAdmin() && isValidId(perfilId) &&
+        isValidGePerfil(incoming()) &&
+        incoming().id == perfilId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(perfilId) &&
+        isValidGePerfil(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            userAllowedInGePerfil(existing()) &&
+            existing().estado == 'Activo' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bucketVersions', 'counts', 'actualizadoEn', 'updatedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId);
+
+      match /datos/{bucketId} {
+        allow get: if isValidId(perfilId) && isValidGeBucketId(bucketId) && (
+          isAdmin() ||
+          isAuthorizedCapitalHumano() ||
+          (
+            isActiveUser() &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            (
+              userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) ||
+              (
+                get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.esComodines == true &&
+                bucketId.matches('^activos(_[2-9])?$')
+              )
+            )
+          )
+        );
+        allow list: if isValidId(perfilId) && (
+          isAdmin() ||
+          isAuthorizedCapitalHumano() ||
+          (
+            isActiveUser() &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
+          )
+        );
+        allow create: if isValidId(perfilId) && isValidGeBucketId(bucketId) &&
+          isValidGeDatosBucket(incoming()) &&
+          incoming().perfilId == perfilId &&
+          incoming().bucket == bucketId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+          (
+            (isVerifiedUser() && isAdmin()) ||
+            (
+              userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
+              get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo'
+            )
+          );
+        allow update: if isValidId(perfilId) && isValidGeBucketId(bucketId) &&
+          isValidGeDatosBucket(incoming()) &&
+          incoming().perfilId == existing().perfilId &&
+          incoming().bucket == existing().bucket &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+          (
+            (isVerifiedUser() && isAdmin()) ||
+            (
+              userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
+              get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data.estado == 'Activo'
+            )
+          );
+        allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId) && isValidGeBucketId(bucketId);
+      }
+    }
+
+    // 14. Gestión de Empleados — Monthly Global Audit Log (Admin Read, Active Team Append-Only)
+    match /ge_historial/{mesId} {
+      allow get: if isValidMonthId(mesId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidMonthId(mesId) &&
+        isValidGeHistorialBucket(incoming()) &&
+        incoming().mes == mesId &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isActiveUser());
+      allow update: if isValidMonthId(mesId) &&
+        isValidGeHistorialBucket(incoming()) &&
+        incoming().mes == existing().mes &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isActiveUser() &&
+            incoming().entries.size() >= existing().entries.size() &&
+            incoming().entries.size() <= existing().entries.size() + 25
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidMonthId(mesId);
     }
   }
 }

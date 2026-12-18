@@ -270,16 +270,23 @@
         throw ultimoErr || new Error('No se pudo conectar con el servidor.');
     }
 
+    function obtenerGeFbRef() {
+        try {
+            if (global.PB_GE_FB) return global.PB_GE_FB;
+            if (global.parent && global.parent !== global && global.parent.PB_GE_FB) {
+                return global.parent.PB_GE_FB;
+            }
+        } catch (e) {}
+        return null;
+    }
+
     async function sincronizarDesdeServidor() {
-        const url = obtenerScriptUrl();
-        if (!url) throw new Error('Servicio del servidor no configurado.');
-        const resp = await fetchMovilSeguro(url + '?accion=listar_perfiles&_t=' + Date.now(), { method: 'GET' }, 2);
-        if (!resp.ok) throw new Error('Error de conexión con el servidor (HTTP ' + resp.status + ').');
-        const data = await resp.json();
-        if (!data || data.error) {
-            throw new Error((data && (data.mensaje || data.error)) || 'No se pudieron obtener los perfiles desde el servidor.');
+        const geFb = obtenerGeFbRef();
+        if (!geFb || typeof geFb.listarPerfilesFirestore !== 'function') {
+            throw new Error('El motor de Firebase para Gestión de Empleados no está listo.');
         }
-        const perfiles = guardarPerfilesLocal(Array.isArray(data.perfiles) ? data.perfiles : []);
+        const lista = await geFb.listarPerfilesFirestore();
+        const perfiles = guardarPerfilesLocal(Array.isArray(lista) ? lista : []);
         const visibles = listarVisibles();
         const activoActual = obtenerActivo();
         if (activoActual && !visibles.some(p => p.id === activoActual.id)) {
@@ -291,74 +298,55 @@
         return { todos: perfiles, visibles };
     }
 
-    async function enviarAccionPerfil(accion, campos) {
-        const url = obtenerScriptUrl();
-        const autor = obtenerUsuarioActual();
-        const body = new URLSearchParams();
-        body.append('accion', accion);
-        body.append('envioId', campos.envioId || generarEnvioLocal(accion));
-        body.append('autorNombre', autor.nombre || 'Administrador');
-        body.append('autorFoto', autor.foto || '');
-        Object.keys(campos || {}).forEach(k => {
-            if (k === 'envioId') return;
-            const v = campos[k];
-            if (v === undefined || v === null) return;
-            if (Array.isArray(v)) {
-                body.append(k, JSON.stringify(v));
-            } else {
-                body.append(k, String(v));
-            }
-        });
-        const resp = await fetchMovilSeguro(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-            body: body.toString()
-        }, 1);
-        if (!resp.ok) throw new Error('Error del servidor (HTTP ' + resp.status + ').');
-        const data = await resp.json();
-        if (!data || data.success === false || data.error) {
-            throw new Error((data && (data.error || data.mensaje)) || 'El servidor no pudo completar la operación.');
-        }
-        return data;
-    }
-
     async function crearEnServidor(datos) {
         if (!esAdmin()) throw new Error('Solo los administradores pueden crear perfiles.');
+        const geFb = obtenerGeFbRef();
+        if (!geFb || typeof geFb.crearPerfilFirestore !== 'function') {
+            throw new Error('Firebase no está disponible para crear el perfil.');
+        }
         const esCom = Boolean(datos.esComodines);
-        const res = await enviarAccionPerfil('crear_perfil', {
+        const perfilCreado = await geFb.crearPerfilFirestore({
             proyecto: normalizarTexto(datos.proyecto || (esCom ? 'Comodines' : '')),
             ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
             metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            esComodines: esCom ? 'true' : 'false'
+            esComodines: esCom
         });
         await sincronizarDesdeServidor();
-        if (res.perfil && res.perfil.id) {
-            seleccionarActivo(res.perfil.id);
+        if (perfilCreado && perfilCreado.id) {
+            seleccionarActivo(perfilCreado.id);
         }
-        return res.perfil || null;
+        return perfilCreado || null;
     }
 
     async function editarEnServidor(datos) {
         if (!esAdmin()) throw new Error('Solo los administradores pueden editar perfiles.');
+        const geFb = obtenerGeFbRef();
+        if (!geFb || typeof geFb.editarPerfilFirestore !== 'function') {
+            throw new Error('Firebase no está disponible para editar el perfil.');
+        }
         const esCom = Boolean(datos.esComodines);
-        const res = await enviarAccionPerfil('editar_perfil', {
+        const perfilEditado = await geFb.editarPerfilFirestore({
             id: normalizarTexto(datos.id),
             proyecto: normalizarTexto(datos.proyecto),
             ubicacion: esCom ? '' : normalizarTexto(datos.ubicacion || ''),
             metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || (esCom ? 1 : 15)),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            esComodines: esCom ? 'true' : 'false'
+            esComodines: esCom
         });
         await sincronizarDesdeServidor();
-        return res.perfil || null;
+        return perfilEditado || null;
     }
 
     async function eliminarEnServidor(id) {
         if (!esAdmin()) throw new Error('Solo los administradores pueden eliminar perfiles.');
-        await enviarAccionPerfil('eliminar_perfil', { id: normalizarTexto(id) });
+        const geFb = obtenerGeFbRef();
+        if (!geFb || typeof geFb.eliminarPerfilFirestore !== 'function') {
+            throw new Error('Firebase no está disponible para eliminar el perfil.');
+        }
+        await geFb.eliminarPerfilFirestore(normalizarTexto(id));
         await sincronizarDesdeServidor();
         return true;
     }
@@ -413,6 +401,23 @@
         const perfilCom = obtenerPerfilComodines();
         if (!perfilCom) return [];
 
+        const geFb = obtenerGeFbRef();
+        if (navigator.onLine && geFb && typeof geFb.obtenerActivosComodinesFirestore === 'function') {
+            try {
+                const activosFb = await geFb.obtenerActivosComodinesFirestore(perfilCom, forzarRed);
+                if (Array.isArray(activosFb) && (activosFb.length > 0 || forzarRed)) {
+                    try {
+                        localStorage.setItem(STORAGE_COMODINES_CACHE_KEY, JSON.stringify({
+                            perfilId: perfilCom.id,
+                            updatedAt: Date.now(),
+                            activos: activosFb
+                        }));
+                    } catch (e) {}
+                    return activosFb;
+                }
+            } catch (e) {}
+        }
+
         let lista = await leerActivosDePerfilIndexedDB(perfilCom.id);
         if (!lista || lista.length === 0) {
             try {
@@ -420,30 +425,6 @@
                 const parsed = raw ? JSON.parse(raw) : null;
                 if (parsed && parsed.perfilId === perfilCom.id && Array.isArray(parsed.activos)) {
                     lista = parsed.activos;
-                }
-            } catch (e) {}
-        }
-
-        const debeRefrescar = navigator.onLine && (forzarRed || !lista || lista.length === 0);
-        if (debeRefrescar) {
-            try {
-                const baseUrl = obtenerScriptUrl();
-                if (baseUrl) {
-                    const qs = `?accion=obtener_datos&perfilId=${encodeURIComponent(perfilCom.id)}&spreadsheetId=${encodeURIComponent(perfilCom.spreadsheetId || '')}&_t=${Date.now()}`;
-                    const resp = await fetchMovilSeguro(baseUrl + qs, { method: 'GET' }, 1);
-                    if (resp.ok) {
-                        const data = await resp.json();
-                        if (data && Array.isArray(data.activos)) {
-                            lista = data.activos;
-                            try {
-                                localStorage.setItem(STORAGE_COMODINES_CACHE_KEY, JSON.stringify({
-                                    perfilId: perfilCom.id,
-                                    updatedAt: Date.now(),
-                                    activos: lista.map(c => ({ identidad: c.identidad || '', nombre: c.nombre || '' }))
-                                }));
-                            } catch (e) {}
-                        }
-                    }
                 }
             } catch (e) {}
         }

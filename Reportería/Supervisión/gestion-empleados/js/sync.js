@@ -61,6 +61,76 @@ const PB_SYNC = {
         throw ultimoErr || new Error('No se pudo conectar con el servidor.');
     },
 
+    _obtenerGeFb() {
+        try {
+            if (window.PB_GE_FB) return window.PB_GE_FB;
+            if (window.parent && window.parent !== window && window.parent.PB_GE_FB) {
+                return window.parent.PB_GE_FB;
+            }
+        } catch (e) {}
+        return null;
+    },
+
+    _resolverDatosFoto(f) {
+        let identidad = String((f && f.identidad) || '').trim();
+        let nombre = String((f && f.nombre) || '').trim();
+        if ((!identidad || !nombre) && f && f.colaborador) {
+            try {
+                const colObj = typeof f.colaborador === 'string' ? JSON.parse(f.colaborador) : f.colaborador;
+                if (colObj && typeof colObj === 'object') {
+                    if (!identidad) identidad = String(colObj.identidad || '').trim();
+                    if (!nombre) nombre = String(colObj.nombre || '').trim();
+                }
+            } catch (e) {
+                if (!identidad && typeof f.colaborador === 'string') {
+                    identidad = f.colaborador.trim();
+                }
+            }
+        }
+        return {
+            identidad,
+            nombre: nombre || identidad || 'colaborador',
+            archivoBase64: (f && f.archivoBase64) || '',
+            nombreArchivo: (f && f.nombreArchivo) || `${identidad || 'foto'}.jpg`,
+            tipoMime: (f && f.tipoMime) || 'image/jpeg'
+        };
+    },
+
+    async _subirFotosADrive(fotos, envioBase, autorPayload) {
+        const mapaUrls = new Map();
+        if (!Array.isArray(fotos) || fotos.length === 0) return mapaUrls;
+
+        const perfilActivo = this._obtenerPerfilOError();
+        // Si el perfil actual aún no tiene hoja acompañante en Sheets, usar el spreadsheetId de cualquier perfil activo solo como puente para subir a Drive
+        let perfilDrive = perfilActivo;
+        if (!perfilActivo.spreadsheetId && window.PB_PERFILES && typeof window.PB_PERFILES.listarTodos === 'function') {
+            const conSheet = window.PB_PERFILES.listarTodos().find(p => p && p.spreadsheetId);
+            if (conSheet) {
+                perfilDrive = { ...perfilActivo, id: conSheet.id, spreadsheetId: conSheet.spreadsheetId };
+            }
+        }
+
+        for (let idx = 0; idx < fotos.length; idx++) {
+            const info = this._resolverDatosFoto(fotos[idx]);
+            if (!info.archivoBase64) continue;
+            const resp = await this._enviarPostServidor({
+                accion: 'subir_foto',
+                envioId: `${envioBase}_foto_${idx}`,
+                identidad: info.identidad,
+                nombre: info.nombre,
+                archivoBase64: info.archivoBase64,
+                nombreArchivo: info.nombreArchivo,
+                tipoMime: info.tipoMime,
+                ...autorPayload
+            }, perfilDrive);
+            const urlSubida = (resp && (resp.fotoUrl || resp.url)) ? String(resp.fotoUrl || resp.url).trim() : '';
+            if (urlSubida && info.identidad) {
+                mapaUrls.set(info.identidad, urlSubida);
+            }
+        }
+        return mapaUrls;
+    },
+
     async descargarDesdeServidor(mostrarOverlay = true) {
         if (!navigator.onLine) {
             if (mostrarOverlay && window.Swal) {
@@ -103,33 +173,37 @@ const PB_SYNC = {
         }
 
         try {
-            const baseUrl = this._obtenerUrlServidor();
-            const qs = `&perfilId=${encodeURIComponent(perfil.id)}&spreadsheetId=${encodeURIComponent(perfil.spreadsheetId || '')}&_t=${Date.now()}`;
-
-            const respPrincipal = await this._fetchSeguro(`${baseUrl}?accion=obtener_datos${qs}`, { method: 'GET' }, 2);
-            const respMensajeria = await this._fetchSeguro(`${baseUrl}?accion=obtener_mensajeria${qs}`, { method: 'GET' }, 1).catch(() => null);
-
-            if (!respPrincipal.ok) {
-                throw new Error(`El servidor respondió con estado HTTP ${respPrincipal.status}.`);
+            const geFb = this._obtenerGeFb();
+            if (!geFb || typeof geFb.descargarDatosPerfilSmart !== 'function') {
+                throw new Error('El motor de Firebase para Gestión de Empleados no está disponible.');
             }
-            const data = await respPrincipal.json();
-            if (!data || data.error) {
-                throw new Error((data && (data.mensaje || data.error)) || 'No se pudieron obtener los datos del perfil.');
-            }
+
+            // Leer caché local + versiones para descarga delta ultra-eficiente (solo buckets modificados)
+            const [cacheMetaReg, cacheBaseReg] = await Promise.all([
+                PB_DB.obtenerCache('principal_meta'),
+                PB_DB.obtenerCache('principal_servidor')
+            ]);
+
+            const resFb = await geFb.descargarDatosPerfilSmart(perfil, {
+                forzarTodos: false,
+                cacheMetaLocal: cacheMetaReg && cacheMetaReg.datos ? cacheMetaReg.datos : null,
+                cacheDatosLocal: cacheBaseReg && cacheBaseReg.datos ? cacheBaseReg.datos : null
+            });
 
             const normalizarLista = (arr) => (Array.isArray(arr) ? arr : []).map(item =>
                 typeof corregirFecha === 'function' ? corregirFecha({ ...item }) : { ...item }
             );
 
+            const d = (resFb && resFb.datos) || {};
             const datosLimpios = {
-                activos: normalizarLista(data.activos),
-                ingresos: normalizarLista(data.ingresos),
-                egresos: normalizarLista(data.egresos),
-                ausencias: normalizarLista(data.ausencias),
-                disciplina: normalizarLista(data.disciplina),
-                evaluaciones: normalizarLista(data.evaluaciones),
-                incidentes: normalizarLista(data.incidentes),
-                asistencia: normalizarLista(data.asistencia)
+                activos: normalizarLista(d.activos),
+                ingresos: normalizarLista(d.ingresos),
+                egresos: normalizarLista(d.egresos),
+                ausencias: normalizarLista(d.ausencias),
+                disciplina: normalizarLista(d.disciplina),
+                evaluaciones: normalizarLista(d.evaluaciones),
+                incidentes: normalizarLista(d.incidentes),
+                asistencia: normalizarLista(d.asistencia)
             };
 
             if (typeof PB_DB.guardarServidorBase === 'function') {
@@ -138,7 +212,14 @@ const PB_SYNC = {
                 await PB_DB.guardarCache('principal', datosLimpios);
             }
 
-            // Re-aplicar pendientes locales sobre la copia fresca si el usuario eligió "Solo actualizar"
+            if (resFb && resFb.bucketVersions) {
+                await PB_DB.guardarCache('principal_meta', {
+                    perfilId: perfil.id,
+                    bucketVersions: resFb.bucketVersions
+                });
+            }
+
+            // Re-aplicar pendientes locales sobre la copia fresca si existen
             const pendientesRestantes = await PB_DB.obtenerPendientes();
             if (pendientesRestantes.length > 0 && typeof PB_DB.aplicarOperacionEnCache === 'function') {
                 const copia = JSON.parse(JSON.stringify(datosLimpios));
@@ -148,18 +229,23 @@ const PB_SYNC = {
                 await PB_DB.guardarCache('principal', copia);
             }
 
-            // Guardar caché de Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas)
-            if (respMensajeria && respMensajeria.ok) {
-                try {
-                    const msgData = await respMensajeria.json();
-                    if (msgData && !msgData.error) {
-                        if (Array.isArray(msgData.sugerencias)) await PB_DB.guardarCache('sugerencias', msgData.sugerencias);
-                        if (Array.isArray(msgData.carnets)) await PB_DB.guardarCache('carnets', msgData.carnets);
-                        if (Array.isArray(msgData.permisos)) await PB_DB.guardarCache('permisos', msgData.permisos);
-                        if (Array.isArray(msgData.examenes)) await PB_DB.guardarCache('examenes', msgData.examenes);
-                        if (Array.isArray(msgData.encuestas)) await PB_DB.guardarCache('encuestas', msgData.encuestas);
-                    }
-                } catch (eMsg) {}
+            // Mensajería (Buzón, Carnets, Permisos, Exámenes, Encuestas) continúa en Google Sheets (PIBRISA-12)
+            const baseUrl = this._obtenerUrlServidor();
+            if (baseUrl && perfil.spreadsheetId) {
+                const qs = `&perfilId=${encodeURIComponent(perfil.id)}&spreadsheetId=${encodeURIComponent(perfil.spreadsheetId || '')}&_t=${Date.now()}`;
+                const respMensajeria = await this._fetchSeguro(`${baseUrl}?accion=obtener_mensajeria${qs}`, { method: 'GET' }, 1).catch(() => null);
+                if (respMensajeria && respMensajeria.ok) {
+                    try {
+                        const msgData = await respMensajeria.json();
+                        if (msgData && !msgData.error) {
+                            if (Array.isArray(msgData.sugerencias)) await PB_DB.guardarCache('sugerencias', msgData.sugerencias);
+                            if (Array.isArray(msgData.carnets)) await PB_DB.guardarCache('carnets', msgData.carnets);
+                            if (Array.isArray(msgData.permisos)) await PB_DB.guardarCache('permisos', msgData.permisos);
+                            if (Array.isArray(msgData.examenes)) await PB_DB.guardarCache('examenes', msgData.examenes);
+                            if (Array.isArray(msgData.encuestas)) await PB_DB.guardarCache('encuestas', msgData.encuestas);
+                        }
+                    } catch (eMsg) {}
+                }
             }
 
             PB_DB.notificarCambio('datos_actualizados', { perfilId: perfil.id });
@@ -185,9 +271,9 @@ const PB_SYNC = {
         }
     },
 
-    async _enviarPostServidor(paramsObj) {
+    async _enviarPostServidor(paramsObj, perfilOverride = null) {
         const url = this._obtenerUrlServidor();
-        const perfil = this._obtenerPerfilOError();
+        const perfil = perfilOverride || this._obtenerPerfilOError();
         const autor = this._obtenerAutor();
 
         const body = new URLSearchParams();
@@ -231,27 +317,7 @@ const PB_SYNC = {
         if (item.autorNombre) autorPayload.autorNombre = item.autorNombre;
         if (item.autorFoto) autorPayload.autorFoto = item.autorFoto;
 
-        // 1. Actualización masiva de fotos (se sube cada foto individualmente con su propio envioId)
-        if (item.accion === 'subir_fotos_masivo') {
-            const fotos = Array.isArray(item.fotos) ? item.fotos : [];
-            for (let idx = 0; idx < fotos.length; idx++) {
-                const f = fotos[idx];
-                if (!f || !f.archivoBase64) continue;
-                await this._enviarPostServidor({
-                    accion: 'subir_foto',
-                    envioId: `${envioBase}_f${idx}`,
-                    identidad: f.identidad || '',
-                    nombre: f.nombre || '',
-                    archivoBase64: f.archivoBase64,
-                    nombreArchivo: f.nombreArchivo || `${f.identidad || 'foto'}.jpg`,
-                    tipoMime: f.tipoMime || 'image/jpeg',
-                    ...autorPayload
-                });
-            }
-            return;
-        }
-
-        // 2. Permisos / Buzón / Carnets / Temas de Participación
+        // 1. Mensajería (Permisos / Buzón / Carnets) permanece en Google Sheets (PIBRISA-12)
         if (item.destino === 'permisos') {
             await this._enviarPostServidor({
                 accion: item.accion || 'actualizar_estado_permiso',
@@ -282,32 +348,19 @@ const PB_SYNC = {
             return;
         }
 
-        // 3. Operaciones principales
-        const payload = {
-            accion: item.accion,
-            envioId: envioBase,
-            ...(item.payload || {}),
-            ...autorPayload
-        };
-        await this._enviarPostServidor(payload);
-
-        // Si el registro incluía fotos adjuntas, subirlas después de crear/editar
-        if (Array.isArray(item.fotos) && item.fotos.length > 0) {
-            for (let idx = 0; idx < item.fotos.length; idx++) {
-                const f = item.fotos[idx];
-                if (!f || !f.archivoBase64) continue;
-                await this._enviarPostServidor({
-                    accion: 'subir_foto',
-                    envioId: `${envioBase}_foto_${idx}`,
-                    identidad: f.identidad || '',
-                    nombre: f.nombre || '',
-                    archivoBase64: f.archivoBase64,
-                    nombreArchivo: f.nombreArchivo || `${f.identidad || 'foto'}.jpg`,
-                    tipoMime: f.tipoMime || 'image/jpeg',
-                    ...autorPayload
-                });
-            }
+        // 2. Operaciones principales -> Firebase Firestore (solo fotos se suben primero a Google Drive vía PIBRISA-12)
+        const geFb = this._obtenerGeFb();
+        if (!geFb || typeof geFb.procesarOperacionPrincipalFirestore !== 'function') {
+            throw new Error('El motor de Firebase para Gestión de Empleados no está disponible.');
         }
+
+        const perfil = this._obtenerPerfilOError();
+        let mapaFotosUrls = new Map();
+        if (Array.isArray(item.fotos) && item.fotos.length > 0) {
+            mapaFotosUrls = await this._subirFotosADrive(item.fotos, envioBase, autorPayload);
+        }
+
+        await geFb.procesarOperacionPrincipalFirestore(perfil, item, mapaFotosUrls);
     },
 
     async sincronizarTodo(opciones = {}) {

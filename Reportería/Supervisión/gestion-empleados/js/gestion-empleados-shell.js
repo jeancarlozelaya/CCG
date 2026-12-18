@@ -794,21 +794,69 @@
             ov.style.display = 'none';
         }
 
+        function agruparPerfilesPorProyecto(lista) {
+            const grupos = new Map();
+            (Array.isArray(lista) ? lista : []).forEach((p) => {
+                if (!p || !p.id) return;
+                const nombre = String(p.proyecto || 'Proyecto').trim();
+                const clave = nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                if (!grupos.has(clave)) {
+                    grupos.set(clave, { clave, nombre, perfiles: [] });
+                }
+                grupos.get(clave).perfiles.push(p);
+            });
+            return Array.from(grupos.values())
+                .map((g) => ({
+                    ...g,
+                    perfiles: g.perfiles.sort((a, b) => String(a.ubicacion || '').localeCompare(String(b.ubicacion || ''), 'es'))
+                }))
+                .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+        }
+
+        function poblarSelectUbicacionShell(grupo, perfilActivoId) {
+            const wrapUbi = document.getElementById('wrap-ubicacion-activo');
+            const selUbi = document.getElementById('select-ubicacion-activo');
+            if (!wrapUbi || !selUbi) return null;
+
+            const lista = (grupo && Array.isArray(grupo.perfiles)) ? grupo.perfiles : [];
+            if (lista.length === 0) {
+                wrapUbi.style.display = 'none';
+                selUbi.innerHTML = '';
+                return null;
+            }
+
+            const tieneUbicaciones = lista.length > 1 || Boolean(String(lista[0].ubicacion || '').trim());
+            const elegido = lista.find((p) => p.id === perfilActivoId) || lista[0];
+
+            selUbi.innerHTML = lista.map((p) => {
+                const ubiLabel = String(p.ubicacion || '').trim() || 'General';
+                const sel = p.id === elegido.id ? ' selected' : '';
+                return `<option value="${escapeHtml(p.id)}"${sel}>${escapeHtml(ubiLabel)}</option>`;
+            }).join('');
+            selUbi.disabled = lista.length <= 1;
+            wrapUbi.style.display = tieneUbicaciones ? 'inline-flex' : 'none';
+            return elegido;
+        }
+
         function renderizarSelectorPerfiles() {
-            const select = document.getElementById('select-perfil-activo');
+            const selProyecto = document.getElementById('select-proyecto-activo');
+            const wrapUbi = document.getElementById('wrap-ubicacion-activo');
+            const selUbi = document.getElementById('select-ubicacion-activo');
             const sinPerfilView = document.getElementById('pb-sin-perfil-view');
             const workspace = document.getElementById('pb-workspace-container');
             const tituloVacio = document.getElementById('pb-sin-perfil-titulo');
             const descVacio = document.getElementById('pb-sin-perfil-desc');
-            if (!select) return;
+            if (!selProyecto) return;
 
             const esAdmin = window.PB_PERFILES.esAdmin();
             const visibles = window.PB_PERFILES.listarVisibles();
             const activo = window.PB_PERFILES.obtenerActivo();
 
             if (visibles.length === 0) {
-                select.innerHTML = '<option value="">Sin perfiles disponibles</option>';
-                select.disabled = true;
+                selProyecto.innerHTML = '<option value="">Sin proyectos disponibles</option>';
+                selProyecto.disabled = true;
+                if (wrapUbi) wrapUbi.style.display = 'none';
+                if (selUbi) selUbi.innerHTML = '';
                 if (workspace) workspace.style.display = 'none';
                 if (sinPerfilView) sinPerfilView.style.display = 'block';
                 if (tituloVacio) tituloVacio.textContent = esAdmin ? 'Aún no hay perfiles creados' : 'Sin proyectos asignados';
@@ -820,12 +868,16 @@
                 return;
             }
 
-            select.disabled = false;
-            select.innerHTML = visibles.map(p => {
-                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
-                const sel = (activo && activo.id === p.id) ? ' selected' : '';
-                return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
+            const grupos = agruparPerfilesPorProyecto(visibles);
+            const grupoActivo = grupos.find((g) => activo && g.perfiles.some((p) => p.id === activo.id)) || grupos[0];
+
+            selProyecto.disabled = false;
+            selProyecto.innerHTML = grupos.map((g) => {
+                const sel = (grupoActivo && g.clave === grupoActivo.clave) ? ' selected' : '';
+                return `<option value="${escapeHtml(g.clave)}"${sel}>${escapeHtml(g.nombre)}</option>`;
             }).join('');
+
+            poblarSelectUbicacionShell(grupoActivo, activo ? activo.id : '');
 
             if (sinPerfilView) sinPerfilView.style.display = 'none';
             if (workspace) workspace.style.display = 'block';
@@ -1370,11 +1422,27 @@
                 abrirSubpaginaInline(url, title, icon, $el, true);
             });
 
-            // Selector de perfil
-            const selPerfil = document.getElementById('select-perfil-activo');
-            if (selPerfil) {
-                selPerfil.addEventListener('change', async () => {
-                    const id = selPerfil.value;
+            // Selectores en cascada: Proyecto -> Ubicación
+            const selProyecto = document.getElementById('select-proyecto-activo');
+            const selUbi = document.getElementById('select-ubicacion-activo');
+            if (selProyecto) {
+                selProyecto.addEventListener('change', async () => {
+                    const clave = selProyecto.value;
+                    const visibles = window.PB_PERFILES.listarVisibles();
+                    const grupos = agruparPerfilesPorProyecto(visibles);
+                    const grupo = grupos.find((g) => g.clave === clave);
+                    if (!grupo || !grupo.perfiles.length) return;
+                    const activoActual = window.PB_PERFILES.obtenerActivo();
+                    const elegido = poblarSelectUbicacionShell(grupo, activoActual ? activoActual.id : '');
+                    if (elegido && elegido.id) {
+                        window.PB_PERFILES.seleccionarActivo(elegido.id);
+                        await activarPerfilYRecargar(false);
+                    }
+                });
+            }
+            if (selUbi) {
+                selUbi.addEventListener('change', async () => {
+                    const id = selUbi.value;
                     if (!id) return;
                     window.PB_PERFILES.seleccionarActivo(id);
                     await activarPerfilYRecargar(false);

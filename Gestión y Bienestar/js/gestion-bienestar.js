@@ -80,8 +80,10 @@
 
         async function inicializarSelectorProyectoBienestar() {
             const bar = document.getElementById('bienestar-proyecto-bar');
-            const sel = document.getElementById('bienestar-proyecto-select');
-            if (!bar || !sel || !window.PB_BIENESTAR_FB) return;
+            const selProy = document.getElementById('bienestar-proyecto-select');
+            const wrapUbi = document.getElementById('bienestar-ubicacion-wrap');
+            const selUbi = document.getElementById('bienestar-ubicacion-select');
+            if (!bar || !selProy || !window.PB_BIENESTAR_FB) return;
             try {
                 const cat = await window.PB_BIENESTAR_FB.obtenerCatalogoProyectos(false);
                 const proyectos = Array.isArray(cat && cat.proyectos) ? cat.proyectos : [];
@@ -89,23 +91,73 @@
                     bar.style.display = 'none';
                     return;
                 }
+
+                const gruposMap = new Map();
+                proyectos.forEach((p) => {
+                    if (!p || !p.id) return;
+                    const nombre = String(p.proyecto || 'Proyecto').trim();
+                    const clave = nombre.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                    if (!gruposMap.has(clave)) gruposMap.set(clave, { clave, nombre, perfiles: [] });
+                    gruposMap.get(clave).perfiles.push(p);
+                });
+                const grupos = Array.from(gruposMap.values())
+                    .map((g) => ({
+                        ...g,
+                        perfiles: g.perfiles.sort((a, b) => String(a.ubicacion || '').localeCompare(String(b.ubicacion || ''), 'es'))
+                    }))
+                    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+
                 const activo = await window.PB_BIENESTAR_FB.obtenerPerfilActivoBienestar(false);
-                sel.innerHTML = proyectos.map((p) => {
-                    const label = p.ubicacion ? `${p.proyecto} - ${p.ubicacion}` : p.proyecto;
-                    const selected = (activo && activo.id === p.id) ? 'selected' : '';
-                    return `<option value="${_pbEsc(p.id)}" ${selected}>${_pbEsc(label)}</option>`;
+                const grupoActivo = grupos.find((g) => activo && g.perfiles.some((p) => p.id === activo.id)) || grupos[0];
+
+                const poblarUbicaciones = (grupo, perfilIdPreferido) => {
+                    if (!wrapUbi || !selUbi || !grupo) return null;
+                    const lista = grupo.perfiles || [];
+                    if (!lista.length) {
+                        wrapUbi.style.display = 'none';
+                        return null;
+                    }
+                    const elegido = lista.find((p) => p.id === perfilIdPreferido) || lista[0];
+                    const mostrarUbi = lista.length > 1 || Boolean(String(lista[0].ubicacion || '').trim());
+                    selUbi.innerHTML = lista.map((p) => {
+                        const ubiLabel = String(p.ubicacion || '').trim() || 'General';
+                        const selected = p.id === elegido.id ? 'selected' : '';
+                        return `<option value="${_pbEsc(p.id)}" ${selected}>${_pbEsc(ubiLabel)}</option>`;
+                    }).join('');
+                    selUbi.disabled = lista.length <= 1;
+                    wrapUbi.style.display = mostrarUbi ? 'inline-flex' : 'none';
+                    return elegido;
+                };
+
+                selProy.innerHTML = grupos.map((g) => {
+                    const selected = (grupoActivo && g.clave === grupoActivo.clave) ? 'selected' : '';
+                    return `<option value="${_pbEsc(g.clave)}" ${selected}>${_pbEsc(g.nombre)}</option>`;
                 }).join('');
+                poblarUbicaciones(grupoActivo, activo ? activo.id : '');
                 bar.style.display = 'flex';
 
-                if (!sel.dataset.bound) {
-                    sel.dataset.bound = '1';
-                    sel.addEventListener('change', async () => {
-                        window.PB_BIENESTAR_FB.seleccionarPerfilBienestar(sel.value);
-                        datosActivosGlobal = null;
-                        nombresColaboradores = [];
-                        nombresColaboradoresCompletos = [];
-                        await cargarDatosActivos(true);
-                        verificarCumpleañosHoyAlCargar();
+                const aplicarPerfilSeleccionado = async (perfilId) => {
+                    if (!perfilId) return;
+                    window.PB_BIENESTAR_FB.seleccionarPerfilBienestar(perfilId);
+                    datosActivosGlobal = null;
+                    nombresColaboradores = [];
+                    nombresColaboradoresCompletos = [];
+                    await cargarDatosActivos(true);
+                    verificarCumpleañosHoyAlCargar();
+                };
+
+                if (!selProy.dataset.bound) {
+                    selProy.dataset.bound = '1';
+                    selProy.addEventListener('change', async () => {
+                        const grupo = grupos.find((g) => g.clave === selProy.value);
+                        const elegido = poblarUbicaciones(grupo, '');
+                        if (elegido && elegido.id) await aplicarPerfilSeleccionado(elegido.id);
+                    });
+                }
+                if (selUbi && !selUbi.dataset.bound) {
+                    selUbi.dataset.bound = '1';
+                    selUbi.addEventListener('change', async () => {
+                        await aplicarPerfilSeleccionado(selUbi.value);
                     });
                 }
             } catch (e) {

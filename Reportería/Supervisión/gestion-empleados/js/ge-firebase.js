@@ -241,6 +241,7 @@
                 activo: Boolean(temaRaw.activo)
             },
             directorioVersion: Math.max(0, Number(d.directorioVersion || 0)),
+            accesosVersion: Math.max(0, Number(d.accesosVersion || 0)),
             creadoEn: normalizarTexto(d.creadoEn || ''),
             actualizadoEn: normalizarTexto(d.actualizadoEn || ''),
             updatedBy: normalizarTexto(d.updatedBy || '')
@@ -276,17 +277,161 @@
             .slice(0, 2500);
     }
 
+    function normalizarIdentidadAcceso(identidad) {
+        return String(identidad || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    }
+
+    async function sha256Hex(texto) {
+        const enc = new TextEncoder().encode(String(texto || ''));
+        if (global.crypto && global.crypto.subtle && typeof global.crypto.subtle.digest === 'function') {
+            const buf = await global.crypto.subtle.digest('SHA-256', enc);
+            return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        }
+        throw new Error('Tu navegador no soporta cifrado Web Crypto (HTTPS requerido).');
+    }
+
+    async function calcularIdentidadAcceso(perfilId, identidad) {
+        const norm = normalizarIdentidadAcceso(identidad);
+        if (!perfilId || !norm) return null;
+        const idHash = await sha256Hex(norm);
+        return {
+            norm,
+            idHash,
+            accesoId: `${perfilId}__${idHash.slice(0, 32)}`
+        };
+    }
+
+    function construirPayloadAccesoBienestar(sdk, perfilId, accesoId, idHash, col, opciones = {}) {
+        const md = extraerMesDiaCumple((col && col.fechaNacimiento) || '');
+        const foto = normalizarTexto((col && col.fotoUrl) || '');
+        const payload = {
+            id: accesoId,
+            perfilId,
+            idHash,
+            nombre: truncar((col && col.nombre) || 'Colaborador', 140),
+            fotoUrl: foto.startsWith('data:') ? '' : truncar(foto, 500),
+            fechaInicio: truncar(normalizarFechaISO((col && col.fechaInicio) || ''), 20),
+            duracionContrato: truncar((col && col.duracionContrato) || '', 60),
+            cumpleMes: md.mes,
+            cumpleDia: md.dia,
+            activo: opciones.activo !== false,
+            passwordHash: typeof opciones.passwordHash === 'string' ? opciones.passwordHash : '',
+            updatedAt: sdk.serverTimestamp()
+        };
+        if (typeof opciones.passwordResetAt === 'string' && opciones.passwordResetAt) {
+            payload.passwordResetAt = truncar(opciones.passwordResetAt, 40);
+        }
+        return payload;
+    }
+
+    async function sincronizarAccesosColaboradoresFirestore(ctx, perfilId, cambios = []) {
+        if (!perfilId || !Array.isArray(cambios) || cambios.length === 0) return 0;
+        const { db, sdk } = ctx;
+        const porAccesoId = new Map();
+
+        for (const item of cambios) {
+            if (!item || !item.col) continue;
+            const info = await calcularIdentidadAcceso(perfilId, item.identidadOverride || item.col.identidad);
+            if (!info) continue;
+            porAccesoId.set(info.accesoId, {
+                info,
+                col: item.col,
+                activo: item.activo !== false,
+                forzarResetPwd: Boolean(item.forzarResetPwd)
+            });
+        }
+
+        const entradas = Array.from(porAccesoId.values());
+        if (entradas.length === 0) return 0;
+
+        let escritos = 0;
+        // Procesar en bloques controlados preservando passwordHash existente si no es un reset
+        for (let i = 0; i < entradas.length; i += 25) {
+            const slice = entradas.slice(i, i + 25);
+            const existentes = await Promise.all(slice.map(async (ent) => {
+                if (ent.forzarResetPwd) return null;
+                try {
+                    const snap = await sdk.getDoc(sdk.doc(db, 'ge_bienestar_accesos', ent.info.accesoId));
+                    return (snap && snap.exists()) ? (snap.data() || null) : null;
+                } catch (e) {
+                    return null;
+                }
+            }));
+
+            const batch = sdk.writeBatch(db);
+            slice.forEach((ent, idx) => {
+                const prev = existentes[idx];
+                const pwdHash = ent.forzarResetPwd ? '' : ((prev && typeof prev.passwordHash === 'string') ? prev.passwordHash : '');
+                const resetAt = ent.forzarResetPwd
+                    ? new Date().toISOString()
+                    : ((prev && typeof prev.passwordResetAt === 'string') ? prev.passwordResetAt : '');
+                const docData = construirPayloadAccesoBienestar(sdk, perfilId, ent.info.accesoId, ent.info.idHash, ent.col, {
+                    activo: ent.activo,
+                    passwordHash: pwdHash,
+                    passwordResetAt: resetAt
+                });
+                batch.set(sdk.doc(db, 'ge_bienestar_accesos', ent.info.accesoId), docData);
+                escritos++;
+            });
+            await batch.commit();
+        }
+        return escritos;
+    }
+
+    async function reiniciarContrasenaBienestarFirestore(perfil, colaborador) {
+        const ctx = await asegurarContextoFirebase();
+        const { db, sdk, fb } = ctx;
+        const perfilId = normalizarTexto(perfil && perfil.id);
+        if (!perfilId) throw new Error('Perfil no seleccionado.');
+        if (!colaborador || !normalizarTexto(colaborador.identidad)) {
+            throw new Error('El colaborador no tiene número de identidad registrado.');
+        }
+
+        const info = await calcularIdentidadAcceso(perfilId, colaborador.identidad);
+        if (!info) throw new Error('Identidad inválida.');
+
+        const ahoraIso = new Date().toISOString();
+        const docData = construirPayloadAccesoBienestar(sdk, perfilId, info.accesoId, info.idHash, colaborador, {
+            activo: true,
+            passwordHash: '',
+            passwordResetAt: ahoraIso
+        });
+
+        const path = `ge_bienestar_accesos/${info.accesoId}`;
+        try {
+            await sdk.setDoc(sdk.doc(db, 'ge_bienestar_accesos', info.accesoId), docData);
+        } catch (err) {
+            fb.handleFirestoreError(err, fb.OperationType.WRITE, path);
+        }
+
+        const etiqueta = perfil.ubicacion ? `${perfil.proyecto} - ${perfil.ubicacion}` : (perfil.proyecto || perfilId);
+        registrarHistorialFirestore({
+            perfilId,
+            perfilNombre: etiqueta,
+            modulo: 'Colaboradores',
+            tipoCambio: 'Editado',
+            accion: 'reiniciar_contrasena_bienestar',
+            detalle: `Reinició contraseña de Gestión y Bienestar para ${colaborador.nombre || ''} (${colaborador.identidad})`
+        });
+
+        return { ok: true, accesoId: info.accesoId };
+    }
+
     function escribirDirectorioBienestarEnBatch(batch, ctx, perfilObj, activos, nuevaVersion) {
         if (!perfilObj || !perfilObj.id) return;
         const { db, sdk } = ctx;
         const ver = Math.max(0, Number(nuevaVersion) || 0);
         const ref = sdk.doc(db, 'ge_bienestar_directorio', perfilObj.id);
+        const temaObj = (perfilObj.temaActivo && typeof perfilObj.temaActivo === 'object')
+            ? { tema: truncar(perfilObj.temaActivo.tema || '', 200), activo: Boolean(perfilObj.temaActivo.activo) }
+            : { tema: '', activo: false };
         batch.set(ref, {
             perfilId: perfilObj.id,
             proyecto: truncar(perfilObj.proyecto || 'Proyecto', 120),
             ubicacion: truncar(perfilObj.ubicacion || '', 160),
             version: ver,
             activos: construirDirectorioBienestar(activos),
+            temaActivo: temaObj,
             updatedAt: sdk.serverTimestamp()
         });
     }
@@ -1209,19 +1354,39 @@
             registrarAhorroCache(fb, bucketsOmitidos);
         }
 
-        // Control de asistencia automático diario y sincronización de directorio Bienestar (usuarios con escritura)
+        // Control de asistencia automático diario, directorio Bienestar y accesos activos (usuarios con escritura)
         const ses = obtenerSesionActual() || {};
         const esCH = (ses.role === 'capital_humano') || Boolean(ses.isCapitalHumano);
         if (!esCH && resultado.activos.length > 0) {
             const faltantes = calcularAsistenciaFaltante(resultado, obtenerHoyStrLocal());
             const necesitaDirectorio = Number(perfilNorm.directorioVersion || 0) < Number(remoteVersions.activos || 0);
-            if (faltantes.length > 0 || necesitaDirectorio) {
+            const necesitaAccesos = Number(perfilNorm.accesosVersion || 0) < Number(remoteVersions.activos || 0);
+            if (faltantes.length > 0 || necesitaDirectorio || necesitaAccesos) {
                 if (faltantes.length > 0) {
                     resultado.asistencia = [...resultado.asistencia, ...faltantes].sort((a, b) =>
                         String(a.fecha || '').localeCompare(String(b.fecha || ''))
                     );
                 }
                 try {
+                    if (necesitaAccesos) {
+                        const cambiosInit = [];
+                        const idsActivosSet = new Set();
+                        resultado.activos.forEach((c) => {
+                            const idNorm = normalizarIdentidadAcceso(c && c.identidad);
+                            if (idNorm) {
+                                idsActivosSet.add(idNorm);
+                                cambiosInit.push({ col: c, activo: true });
+                            }
+                        });
+                        (resultado.egresos || []).forEach((e) => {
+                            const idNorm = normalizarIdentidadAcceso(e && e.identidad);
+                            if (idNorm && !idsActivosSet.has(idNorm)) {
+                                cambiosInit.push({ col: e, activo: false });
+                            }
+                        });
+                        await sincronizarAccesosColaboradoresFirestore(ctx, perfilId, cambiosInit);
+                    }
+
                     const batch = sdk.writeBatch(db);
                     const autorNombre = truncar(ses.displayName || ses.supervisor || user.displayName || 'Sistema', 120);
                     const nextVersions = { ...remoteVersions };
@@ -1248,6 +1413,12 @@
                         escribirDirectorioBienestarEnBatch(batch, ctx, perfilNorm, resultado.activos, dirVer);
                         perfilUpdate.directorioVersion = dirVer;
                         perfilNorm.directorioVersion = dirVer;
+                    }
+
+                    if (necesitaAccesos) {
+                        const accVer = Math.max(1, Number(remoteVersions.activos || 1));
+                        perfilUpdate.accesosVersion = accVer;
+                        perfilNorm.accesosVersion = accVer;
                     }
 
                     batch.update(sdk.doc(db, 'ge_perfiles', perfilId), perfilUpdate);
@@ -1412,12 +1583,19 @@
             if (fechasExistentes.length > 0) rectificarFechas(fechasExistentes);
         };
 
+        const accesosBienestarCambios = [];
+
         switch (item.accion) {
             case 'subir_fotos_masivo': {
                 if (fotoUrlsPorIdentidad.size > 0) {
                     estado.activos = estado.activos.map((c) => {
                         const urlNueva = fotoUrlsPorIdentidad.get(normalizarTexto(c.identidad));
-                        return urlNueva ? { ...c, fotoUrl: urlNueva, ...autorMeta } : c;
+                        if (urlNueva) {
+                            const updated = { ...c, fotoUrl: urlNueva, ...autorMeta };
+                            accesosBienestarCambios.push({ col: updated, activo: true });
+                            return updated;
+                        }
+                        return c;
                     });
                     estado.ingresos = estado.ingresos.map((c) => {
                         const urlNueva = fotoUrlsPorIdentidad.get(normalizarTexto(c.identidad));
@@ -1438,6 +1616,7 @@
                     if (idxAct >= 0) estado.activos[idxAct] = { ...estado.activos[idxAct], ...reg };
                     else estado.activos.push(reg);
                     estado.ingresos.push({ ...reg });
+                    if (id) accesosBienestarCambios.push({ col: reg, activo: true });
                     if (reg.fechaInicio) fechas.push(reg.fechaInicio);
                 });
                 fechas.sort();
@@ -1449,15 +1628,24 @@
                 const nuevos = parseJsonSeguro(p.datosNuevos, {}) || {};
                 const idKey = normalizarTexto(nuevos.identidad || orig.identidad);
                 const fotoNueva = fotoUrlsPorIdentidad.get(idKey) || fotoUrlsPorIdentidad.get(normalizarTexto(orig.identidad));
-                const actualizar = (arr) => arr.map((c) => {
+                let colEditado = null;
+                const actualizar = (arr, esActivos = false) => arr.map((c) => {
                     if (c.identidad === orig.identidad && c.nombre === orig.nombre) {
                         const fotoFinal = fotoNueva || (nuevos.fotoUrl && !String(nuevos.fotoUrl).startsWith('data:') ? nuevos.fotoUrl : (c.fotoUrl || ''));
-                        return normalizarFechasItem({ ...c, ...nuevos, fotoUrl: fotoFinal, ...autorMeta });
+                        const res = normalizarFechasItem({ ...c, ...nuevos, fotoUrl: fotoFinal, ...autorMeta });
+                        if (esActivos) colEditado = res;
+                        return res;
                     }
                     return c;
                 });
-                estado.activos = actualizar(estado.activos);
-                estado.ingresos = actualizar(estado.ingresos);
+                estado.activos = actualizar(estado.activos, true);
+                estado.ingresos = actualizar(estado.ingresos, false);
+                if (colEditado) {
+                    if (orig.identidad && normalizarIdentidadAcceso(orig.identidad) !== normalizarIdentidadAcceso(colEditado.identidad)) {
+                        accesosBienestarCambios.push({ col: orig, identidadOverride: orig.identidad, activo: false });
+                    }
+                    accesosBienestarCambios.push({ col: colEditado, activo: true });
+                }
                 if (nuevos.fechaInicio && orig.fechaInicio && nuevos.fechaInicio !== orig.fechaInicio) {
                     rectificarDesde(nuevos.fechaInicio < orig.fechaInicio ? nuevos.fechaInicio : orig.fechaInicio);
                 }
@@ -1472,6 +1660,9 @@
                     razon: p.razon || '',
                     ...autorMeta
                 }));
+                if (col.identidad) {
+                    accesosBienestarCambios.push({ col, activo: false });
+                }
                 if (p.fechaEgreso) rectificarDesde(p.fechaEgreso);
                 break;
             }
@@ -1491,6 +1682,9 @@
                 delete nuevoActivo.razon;
                 estado.activos.push(nuevoActivo);
                 estado.ingresos.push({ ...nuevoActivo });
+                if (id) {
+                    accesosBienestarCambios.push({ col: nuevoActivo, activo: true });
+                }
                 if (fechaInicioNueva) rectificarDesde(fechaInicioNueva);
                 break;
             }
@@ -1669,6 +1863,9 @@
             const dirVer = Math.max(1, Number(nextVersions.activos || 1));
             escribirDirectorioBienestarEnBatch(batch, ctx, perfilNorm, estado.activos, dirVer);
             perfilUpdatePayload.directorioVersion = dirVer;
+            if (accesosBienestarCambios.length > 0 && Number(perfilNorm.accesosVersion || 0) >= Number(remoteVersions.activos || 0)) {
+                perfilUpdatePayload.accesosVersion = dirVer;
+            }
         }
 
         batch.update(perfilRef, perfilUpdatePayload);
@@ -1677,6 +1874,12 @@
             await batch.commit();
         } catch (err) {
             fb.handleFirestoreError(err, fb.OperationType.WRITE, `ge_perfiles/${perfilId}`);
+        }
+
+        if (accesosBienestarCambios.length > 0) {
+            await sincronizarAccesosColaboradoresFirestore(ctx, perfilId, accesosBienestarCambios).catch((errAcc) => {
+                console.warn('No se pudo actualizar acceso Bienestar:', errAcc && errAcc.message ? errAcc.message : errAcc);
+            });
         }
 
         // Si se actualizaron activos del perfil Comodines, invalidar caché local para que Registrar Ausencia vea los cambios al instante
@@ -1789,7 +1992,8 @@
         sugerencia: 'sugerencias',
         carnet: 'carnets',
         permiso: 'permisos',
-        encuesta: 'encuestas'
+        encuesta: 'encuestas',
+        examen: 'examenes'
     };
 
     function normalizarItemMensajeria(bucketName, raw, mapaIdentidadPorNombre) {
@@ -1996,7 +2200,7 @@
         const inboxCol = sdk.collection(db, 'ge_perfiles', perfilId, 'bienestar_inbox');
         const qInbox = esAdmin
             ? sdk.query(inboxCol, sdk.limit(100))
-            : sdk.query(inboxCol, sdk.where('tipo', 'in', ['sugerencia', 'permiso', 'carnet']), sdk.limit(100));
+            : sdk.query(inboxCol, sdk.where('tipo', 'in', ['sugerencia', 'permiso', 'carnet', 'examen']), sdk.limit(100));
 
         let snap;
         try {
@@ -2119,12 +2323,10 @@
         // Compactar bandeja entrante de Gestión y Bienestar si aplica
         let versionesActuales = { ...(perfilNorm.bucketVersions || bucketVersionsVacias()) };
         let itemsDesdeCompactacion = null;
-        if (bucketName !== 'examenes') {
-            const comp = await compactarInboxBienestar(ctx, perfilId, perfilNorm, opciones.activosLocal || null);
-            versionesActuales = comp.bucketVersions || versionesActuales;
-            if (comp.bucketsUpdated && Array.isArray(comp.bucketsUpdated[bucketName])) {
-                itemsDesdeCompactacion = comp.bucketsUpdated[bucketName];
-            }
+        const comp = await compactarInboxBienestar(ctx, perfilId, perfilNorm, opciones.activosLocal || null);
+        versionesActuales = comp.bucketVersions || versionesActuales;
+        if (comp.bucketsUpdated && Array.isArray(comp.bucketsUpdated[bucketName])) {
+            itemsDesdeCompactacion = comp.bucketsUpdated[bucketName];
         }
 
         const remVer = Number(versionesActuales[bucketName] || 0);
@@ -2445,6 +2647,10 @@
                 updatedBy: autorNombre,
                 updatedAt: sdk.serverTimestamp()
             });
+            await sdk.updateDoc(sdk.doc(db, 'ge_bienestar_directorio', perfilId), {
+                temaActivo: temaObj,
+                updatedAt: sdk.serverTimestamp()
+            }).catch(() => {});
         } catch (err) {
             fb.handleFirestoreError(err, fb.OperationType.UPDATE, `ge_perfiles/${perfilId}`);
         }
@@ -2899,6 +3105,7 @@
         obtenerVistaPreviaCCG,
         migrarDatosCCG,
         obtenerVistaPreviaMensajeriaCCG,
-        migrarMensajeriaCCG
+        migrarMensajeriaCCG,
+        reiniciarContrasenaBienestarFirestore
     };
 })(window);

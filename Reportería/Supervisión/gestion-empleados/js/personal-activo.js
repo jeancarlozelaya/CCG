@@ -39,6 +39,11 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 if (!isAdminMode()) return;
                 editarColaborador($(this).attr('data-identidad'));
             });
+            $(document).on('click', '.btn-reset-pwd', function(e) {
+                e.stopPropagation();
+                if (!isAdminMode()) return;
+                reiniciarContrasenaColaborador($(this).attr('data-identidad'));
+            });
             $(document).on('click', '.btn-delete', function(e) {
                 e.stopPropagation();
                 if (!isAdminMode()) return;
@@ -134,6 +139,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
                 const botonesAdmin = esAdmin
                     ? `<button class="btn btn-warning btn-sm btn-action btn-edit" data-identidad="${col.identidad}" title="Editar"><i class="fas fa-edit"></i></button>
+                       <button class="btn btn-info btn-sm btn-action btn-reset-pwd text-white" data-identidad="${col.identidad}" title="Reiniciar contraseña de Gestión y Bienestar"><i class="fas fa-key"></i></button>
                        <button class="btn btn-danger btn-sm btn-action btn-delete" data-identidad="${col.identidad}" title="Eliminar"><i class="fas fa-trash"></i></button>`
                     : '';
 
@@ -175,6 +181,72 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 const identidad = $item.find('p').text().toLowerCase();
                 $item.toggle(nombre.includes(texto) || identidad.includes(texto));
             });
+        }
+
+        async function reiniciarContrasenaColaborador(identidad) {
+            if (!isAdminMode()) return;
+            const col = colaboradoresActivos.find(c => c.identidad === identidad);
+            if (!col) return;
+
+            if (!navigator.onLine) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Sin conexión',
+                    text: 'Necesitas conexión a internet para reiniciar la contraseña del colaborador.'
+                });
+                return;
+            }
+
+            const conf = await Swal.fire({
+                title: 'Reiniciar contraseña',
+                icon: 'question',
+                html: `<div class="text-start small">
+                    <p class="mb-2">¿Deseas reiniciar la contraseña de acceso a <strong>Gestión y Bienestar</strong> para:</p>
+                    <div class="p-2 border rounded bg-light mb-2">
+                        <div class="fw-bold">${escaparHtml(col.nombre)}</div>
+                        <div class="text-muted">Identidad: ${escaparHtml(col.identidad)}</div>
+                    </div>
+                    <p class="mb-0 text-muted">La próxima vez que ingrese con su identidad, el portal le pedirá crear una contraseña nueva automáticamente.</p>
+                </div>`,
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-key me-1"></i>Sí, reiniciar',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#0ea5e9'
+            });
+            if (!conf.isConfirmed) return;
+
+            const geFb = window.PB_GE_FB || (window.parent && window.parent !== window ? window.parent.PB_GE_FB : null);
+            const perfilActivo = (window.PB_PERFILES && typeof window.PB_PERFILES.obtenerActivo === 'function')
+                ? window.PB_PERFILES.obtenerActivo()
+                : (typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null);
+
+            if (!geFb || typeof geFb.reiniciarContrasenaBienestarFirestore !== 'function') {
+                Swal.fire({ icon: 'error', title: 'No disponible', text: 'El servicio de Firebase no está listo. Recarga la página e intenta nuevamente.' });
+                return;
+            }
+            if (!perfilActivo || !perfilActivo.id) {
+                Swal.fire({ icon: 'warning', title: 'Sin perfil activo', text: 'Selecciona un proyecto primero.' });
+                return;
+            }
+
+            $('#overlay').css('display', 'flex');
+            try {
+                await geFb.reiniciarContrasenaBienestarFirestore(perfilActivo, col);
+                $('#overlay').hide();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Contraseña reiniciada',
+                    text: `${col.nombre} podrá crear una nueva contraseña en su próximo ingreso a Gestión y Bienestar.`,
+                    confirmButtonText: 'Entendido'
+                });
+            } catch (err) {
+                $('#overlay').hide();
+                Swal.fire({
+                    icon: 'error',
+                    title: 'No se pudo reiniciar',
+                    text: (err && err.message) || 'Ocurrió un error al reiniciar la contraseña.'
+                });
+            }
         }
 
         // ==================== VISOR DE FOTOS PANTALLA COMPLETA (ZOOM, GIRO Y GALERÍA) ====================

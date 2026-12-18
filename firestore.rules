@@ -538,7 +538,7 @@ service cloud.firestore {
           'id', 'proyecto', 'ubicacion', 'metaEmpleadosDiarios', 'fechaInicioIncidentes',
           'spreadsheetId', 'fotosFolderId', 'estado', 'esComodines', 'permiteComodinesExternos',
           'usuariosPermitidos', 'usuariosPermitidosNorm', 'bucketVersions', 'counts',
-          'temaActivo', 'directorioVersion',
+          'temaActivo', 'directorioVersion', 'accesosVersion',
           'creadoEn', 'actualizadoEn', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -561,6 +561,7 @@ service cloud.firestore {
         (!('counts' in data) || data.counts is map) &&
         (!('temaActivo' in data) || data.temaActivo is map) &&
         (!('directorioVersion' in data) || (data.directorioVersion is int && data.directorioVersion >= 0 && data.directorioVersion <= 10000000)) &&
+        (!('accesosVersion' in data) || (data.accesosVersion is int && data.accesosVersion >= 0 && data.accesosVersion <= 10000000)) &&
         (!('creadoEn' in data) || isValidString(data.creadoEn, 0, 40)) &&
         (!('actualizadoEn' in data) || isValidString(data.actualizadoEn, 0, 40)) &&
         (!('updatedBy' in data) || isValidString(data.updatedBy, 0, 120)) &&
@@ -603,9 +604,45 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidBienestarAccesoId(accesoId) {
+      return accesoId is string &&
+        accesoId.size() >= 36 &&
+        accesoId.size() <= 164 &&
+        accesoId.matches('^[a-zA-Z0-9_\\-]+__[a-f0-9]{32}$');
+    }
+
+    function isValidBienestarPasswordHash(val) {
+      return val is string && (
+        val == '' ||
+        (val.size() >= 80 && val.size() <= 220 && val.matches('^pbkdf2\\$[0-9]{5,7}\\$[a-f0-9]{16,64}\\$[a-f0-9]{64}$'))
+      );
+    }
+
+    function isValidGeBienestarAcceso(data) {
+      return data.keys().hasAll(['id', 'perfilId', 'idHash', 'nombre', 'activo', 'passwordHash', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'perfilId', 'idHash', 'nombre', 'fotoUrl',
+          'fechaInicio', 'duracionContrato', 'cumpleMes', 'cumpleDia',
+          'activo', 'passwordHash', 'passwordResetAt', 'updatedAt'
+        ]) &&
+        isValidBienestarAccesoId(data.id) &&
+        isValidId(data.perfilId) &&
+        data.idHash is string && data.idHash.size() == 64 && data.idHash.matches('^[a-f0-9]{64}$') &&
+        isValidString(data.nombre, 1, 140) &&
+        (!('fotoUrl' in data) || (isValidString(data.fotoUrl, 0, 500) && !data.fotoUrl.matches('.*data:image/.*'))) &&
+        isOptionalBoundedString(data, 'fechaInicio', 20) &&
+        isOptionalBoundedString(data, 'duracionContrato', 60) &&
+        (!('cumpleMes' in data) || (data.cumpleMes is int && data.cumpleMes >= 0 && data.cumpleMes <= 12)) &&
+        (!('cumpleDia' in data) || (data.cumpleDia is int && data.cumpleDia >= 0 && data.cumpleDia <= 31)) &&
+        data.activo is bool &&
+        isValidBienestarPasswordHash(data.passwordHash) &&
+        isOptionalBoundedString(data, 'passwordResetAt', 40) &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidGeBienestarDirectorio(data) {
       return data.keys().hasAll(['perfilId', 'proyecto', 'ubicacion', 'version', 'activos', 'updatedAt']) &&
-        data.keys().hasOnly(['perfilId', 'proyecto', 'ubicacion', 'version', 'activos', 'updatedAt']) &&
+        data.keys().hasOnly(['perfilId', 'proyecto', 'ubicacion', 'version', 'activos', 'temaActivo', 'updatedAt']) &&
         isValidId(data.perfilId) &&
         isValidString(data.proyecto, 1, 120) &&
         isValidString(data.ubicacion, 0, 160) &&
@@ -614,6 +651,7 @@ service cloud.firestore {
         data.version <= 10000000 &&
         data.activos is list &&
         data.activos.size() <= 2500 &&
+        (!('temaActivo' in data) || data.temaActivo is map) &&
         data.updatedAt is timestamp;
     }
 
@@ -622,7 +660,7 @@ service cloud.firestore {
         data.keys().hasOnly(['id', 'perfilId', 'tipo', 'payload', 'createdAt']) &&
         isValidId(data.id) &&
         isValidId(data.perfilId) &&
-        data.tipo in ['sugerencia', 'permiso', 'carnet', 'encuesta'] &&
+        data.tipo in ['sugerencia', 'permiso', 'carnet', 'encuesta', 'examen'] &&
         data.payload is map &&
         data.payload.size() >= 1 &&
         data.payload.size() <= 45 &&
@@ -1239,7 +1277,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isActiveUser() &&
-            resource.data.tipo in ['sugerencia', 'permiso', 'carnet'] &&
+            resource.data.tipo in ['sugerencia', 'permiso', 'carnet', 'examen'] &&
             exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
             userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data)
           )
@@ -1318,7 +1356,49 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isAdmin() && isValidId(perfilId);
     }
 
-    // 17. Gestión y Bienestar — Permission Status Tracking by Unique Code (no list)
+    // 17. Gestión y Bienestar — Hashed Active Collaborator Access & Password Reset (strict no-list, no-PII, one-time password init)
+    match /ge_bienestar_accesos/{accesoId} {
+      allow get: if isValidBienestarAccesoId(accesoId);
+      allow list: if false;
+      allow create: if isValidBienestarAccesoId(accesoId) &&
+        isValidGeBienestarAcceso(incoming()) &&
+        incoming().id == accesoId &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/ge_perfiles/$(incoming().perfilId)) &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isActiveUser() &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(incoming().perfilId)).data) &&
+            get(/databases/$(database)/documents/ge_perfiles/$(incoming().perfilId)).data.estado == 'Activo'
+          )
+        );
+      allow update: if isValidBienestarAccesoId(accesoId) &&
+        isValidGeBienestarAcceso(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().perfilId == existing().perfilId &&
+        incoming().idHash == existing().idHash &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && isAdmin()) ||
+          (
+            isActiveUser() &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)) &&
+            userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)).data) &&
+            get(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)).data.estado == 'Activo'
+          ) ||
+          (
+            existing().activo == true &&
+            incoming().activo == true &&
+            existing().passwordHash == '' &&
+            incoming().passwordHash != '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['passwordHash', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerifiedUser() && isAdmin() && isValidBienestarAccesoId(accesoId);
+    }
+
+    // 18. Gestión y Bienestar — Permission Status Tracking by Unique Code (no list)
     match /ge_permisos_estado/{codigo} {
       allow get: if isValidPermisoCodigo(codigo);
       allow list: if false;

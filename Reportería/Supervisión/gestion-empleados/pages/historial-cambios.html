@@ -78,10 +78,10 @@
         .modo-oscuro .badge-tipo-eliminado { background: rgba(220, 38, 38, 0.24); color: #fca5a5; }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.14.5/dist/sweetalert2.all.min.js" defer></script>
-    <script src="../../../../js/endpoints.js?v=3.6.5" defer></script>
+    <script src="../../../../js/endpoints.js?v=3.6.18" defer></script>
     <script src="../../../../js/pibrisa-core.js" defer></script>
-    <script src="../js/perfiles.js?v=3.6.5" defer></script>
-    <script src="../js/config.js?v=3.6.5" defer></script>
+    <script src="../js/perfiles.js?v=3.6.18" defer></script>
+    <script src="../js/config.js?v=3.6.18" defer></script>
 </head>
 <body>
     <div id="gate-solo-admin" class="text-center py-5" style="display: none;">
@@ -96,9 +96,14 @@
                 <h5 class="fw-bold mb-0"><i class="fas fa-shield-alt text-primary me-2"></i>Historial Global de Cambios</h5>
                 <div class="text-muted small">Registro de altas, ediciones y eliminaciones en todos los proyectos y ubicaciones.</div>
             </div>
-            <button type="button" class="btn btn-primary btn-sm fw-semibold" id="btn-recargar-auditoria">
-                <i class="fas fa-sync-alt me-1"></i>Actualizar del Servidor
-            </button>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <button type="button" class="btn btn-outline-danger btn-sm fw-semibold" id="btn-borrar-historial" title="Eliminar todo el historial de cambios">
+                    <i class="fas fa-trash-alt me-1"></i>Borrar Historial
+                </button>
+                <button type="button" class="btn btn-primary btn-sm fw-semibold" id="btn-recargar-auditoria">
+                    <i class="fas fa-sync-alt me-1"></i>Actualizar del Servidor
+                </button>
+            </div>
         </div>
 
         <div class="row g-2 mb-3">
@@ -340,6 +345,116 @@
             }
         }
 
+        async function borrarHistorialConConfirmacion() {
+            if (!esSesionAdmin()) return;
+            if (!navigator.onLine) {
+                Swal.fire({ icon: 'warning', title: 'Sin conexión', text: 'Necesitas conexión a internet para borrar el historial.' });
+                return;
+            }
+            const geFb = (window.parent && window.parent !== window && window.parent.PB_GE_FB)
+                ? window.parent.PB_GE_FB
+                : window.PB_GE_FB;
+            const fb = (window.parent && window.parent !== window && window.parent.SUPERVISION_FB)
+                ? window.parent.SUPERVISION_FB
+                : window.SUPERVISION_FB;
+
+            if (!geFb || typeof geFb.borrarHistorialFirestore !== 'function') {
+                Swal.fire({ icon: 'error', title: 'No disponible', text: 'Recarga la página principal para habilitar esta opción.' });
+                return;
+            }
+
+            const usaPassword = Boolean(fb && typeof fb.tieneMetodoPasswordActual === 'function' && fb.tieneMetodoPasswordActual());
+            const conf = await Swal.fire({
+                icon: 'warning',
+                title: '¿Borrar todo el historial de cambios?',
+                html: usaPassword
+                    ? `
+                        <p class="small text-muted mb-3">Esta acción eliminará permanentemente todos los registros del historial global de cambios. Por seguridad, ingresa tu <strong>contraseña de administrador</strong> para confirmar.</p>
+                        <div class="input-group">
+                            <input type="password" id="swal-del-hist-pass" class="form-control" placeholder="Contraseña del administrador" autocomplete="current-password">
+                            <button type="button" class="btn btn-outline-secondary" id="btn-toggle-hist-pass" tabindex="-1" title="Mostrar u ocultar contraseña">
+                                <i class="fas fa-eye"></i>
+                            </button>
+                        </div>`
+                    : `
+                        <p class="small text-muted mb-2">Esta acción eliminará permanentemente todos los registros del historial global de cambios.</p>
+                        <p class="small text-muted mb-0">Tu cuenta de administrador inició sesión con Google. Al continuar se solicitará reconfirmar tu identidad con Google.</p>`,
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                confirmButtonText: usaPassword ? '<i class="fas fa-trash-alt me-1"></i>Verificar y borrar' : '<i class="fab fa-google me-1"></i>Verificar con Google y borrar',
+                cancelButtonText: 'Cancelar',
+                didOpen: (delPopup) => {
+                    const inp = delPopup.querySelector('#swal-del-hist-pass');
+                    const btnEye = delPopup.querySelector('#btn-toggle-hist-pass');
+                    if (inp) setTimeout(() => inp.focus(), 60);
+                    if (btnEye && inp) {
+                        btnEye.addEventListener('click', () => {
+                            const esPwd = inp.type === 'password';
+                            inp.type = esPwd ? 'text' : 'password';
+                            const ic = btnEye.querySelector('i');
+                            if (ic) ic.className = esPwd ? 'fas fa-eye-slash' : 'fas fa-eye';
+                        });
+                    }
+                },
+                preConfirm: async () => {
+                    if (!fb) {
+                        Swal.showValidationMessage('No se pudo conectar con Firebase Auth para verificar tu identidad.');
+                        return false;
+                    }
+                    try {
+                        if (usaPassword) {
+                            const docRef = (window.parent && window.parent !== window && window.parent.document) ? window.parent.document : document;
+                            const inp = docRef.getElementById('swal-del-hist-pass') || document.getElementById('swal-del-hist-pass');
+                            const pass = (inp && inp.value) || '';
+                            if (!pass.trim()) {
+                                Swal.showValidationMessage('Debes ingresar tu contraseña de administrador.');
+                                return false;
+                            }
+                            await fb.verificarPasswordActual(pass);
+                        } else {
+                            await fb.reautenticarConGoogleActual();
+                        }
+                        return true;
+                    } catch (authErr) {
+                        Swal.showValidationMessage((authErr && authErr.message) || 'Contraseña incorrecta o verificación cancelada.');
+                        return false;
+                    }
+                }
+            });
+
+            if (!conf.isConfirmed) return;
+
+            const btnBorrar = document.getElementById('btn-borrar-historial');
+            if (btnBorrar) {
+                btnBorrar.disabled = true;
+                btnBorrar.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Borrando...';
+            }
+            try {
+                await geFb.borrarHistorialFirestore();
+                historialCompleto = [];
+                poblarFiltrosDinamicos();
+                renderizarTabla();
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Historial eliminado',
+                    text: 'Se eliminó todo el historial global de cambios correctamente.',
+                    timer: 1800,
+                    showConfirmButton: false
+                });
+            } catch (err) {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'No se pudo borrar',
+                    text: (err && err.message) || 'Ocurrió un error al eliminar el historial.'
+                });
+            } finally {
+                if (btnBorrar) {
+                    btnBorrar.disabled = false;
+                    btnBorrar.innerHTML = '<i class="fas fa-trash-alt me-1"></i>Borrar Historial';
+                }
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
             if (!esSesionAdmin()) {
                 document.getElementById('gate-solo-admin').style.display = 'block';
@@ -347,6 +462,8 @@
             }
             document.getElementById('panel-auditoria').style.display = 'block';
             document.getElementById('btn-recargar-auditoria').addEventListener('click', cargarHistorialDesdeServidor);
+            const btnBorrar = document.getElementById('btn-borrar-historial');
+            if (btnBorrar) btnBorrar.addEventListener('click', borrarHistorialConConfirmacion);
             ['filtro-perfil', 'filtro-modulo', 'filtro-tipo', 'filtro-desde', 'filtro-texto'].forEach(id => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener(el.tagName === 'INPUT' && el.type === 'text' ? 'input' : 'change', renderizarTabla);

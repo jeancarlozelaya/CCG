@@ -313,14 +313,16 @@
         if (!geFb || typeof geFb.crearPerfilFirestore !== 'function') {
             throw new Error('Firebase no está disponible para crear el perfil.');
         }
+        const proyectoLimpio = normalizarTexto(datos.proyecto || '');
+        const esComodines = Boolean(datos.esComodines) || normalizarClave(proyectoLimpio).includes('comodin');
         const perfilCreado = await geFb.crearPerfilFirestore({
-            proyecto: normalizarTexto(datos.proyecto || ''),
+            proyecto: proyectoLimpio,
             ubicacion: normalizarTexto(datos.ubicacion || ''),
             metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            permiteComodinesExternos: Boolean(datos.permiteComodinesExternos),
-            esComodines: false
+            permiteComodinesExternos: esComodines ? false : Boolean(datos.permiteComodinesExternos),
+            esComodines
         });
         await sincronizarDesdeServidor();
         if (perfilCreado && perfilCreado.id) {
@@ -335,15 +337,17 @@
         if (!geFb || typeof geFb.editarPerfilFirestore !== 'function') {
             throw new Error('Firebase no está disponible para editar el perfil.');
         }
+        const proyectoLimpio = normalizarTexto(datos.proyecto);
+        const esComodines = Boolean(datos.esComodines) || normalizarClave(proyectoLimpio).includes('comodin');
         const perfilEditado = await geFb.editarPerfilFirestore({
             id: normalizarTexto(datos.id),
-            proyecto: normalizarTexto(datos.proyecto),
+            proyecto: proyectoLimpio,
             ubicacion: normalizarTexto(datos.ubicacion || ''),
             metaEmpleadosDiarios: Math.max(1, parseInt(datos.metaEmpleadosDiarios, 10) || 15),
             fechaInicioIncidentes: normalizarTexto(datos.fechaInicioIncidentes || ''),
             usuariosPermitidos: normalizarUsuariosPermitidos(datos.usuariosPermitidos),
-            permiteComodinesExternos: Boolean(datos.permiteComodinesExternos),
-            esComodines: false
+            permiteComodinesExternos: esComodines ? false : Boolean(datos.permiteComodinesExternos),
+            esComodines
         });
         await sincronizarDesdeServidor();
         return perfilEditado || null;

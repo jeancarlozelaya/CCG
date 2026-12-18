@@ -995,8 +995,7 @@
                         metaEmpleadosDiarios: meta,
                         fechaInicioIncidentes: fechaInc || hoy,
                         usuariosPermitidos,
-                        permiteComodinesExternos,
-                        esComodines: false
+                        permiteComodinesExternos
                     };
                 }
             });
@@ -1156,15 +1155,21 @@
             });
         }
 
-        // ==================== MIGRADOR SOLO-LECTURA DESDE CCG (SOLO ADMIN) ====================
+        // ==================== MIGRADOR SOLO-LECTURA DE MENSAJERÍA CCG (SOLO ADMIN) ====================
         async function abrirModalMigrarCCG() {
             if (!window.PB_PERFILES || !window.PB_PERFILES.esAdmin()) return;
-            if (!window.PB_GE_FB || typeof window.PB_GE_FB.obtenerVistaPreviaCCG !== 'function') {
-                Swal.fire({ icon: 'error', title: 'Módulo no disponible', text: 'Recarga la página para habilitar el migrador de Firebase.' });
+            if (!window.PB_GE_FB || typeof window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG !== 'function' || typeof window.PB_GE_FB.migrarMensajeriaCCG !== 'function') {
+                Swal.fire({ icon: 'error', title: 'Módulo no disponible', text: 'Recarga la página para habilitar el migrador de Mensajería.' });
                 return;
             }
             if (!navigator.onLine) {
-                Swal.fire({ icon: 'warning', title: 'Sin conexión', text: 'Necesitas conexión a internet para copiar los datos desde el CCG.' });
+                Swal.fire({ icon: 'warning', title: 'Sin conexión', text: 'Necesitas conexión a internet para copiar la Mensajería desde el CCG.' });
+                return;
+            }
+
+            const existentes = (window.PB_PERFILES.listarTodos() || []);
+            if (existentes.length === 0) {
+                Swal.fire({ icon: 'warning', title: 'Sin perfiles destino', text: 'Primero crea un perfil de proyecto para poder copiar la Mensajería del CCG.' });
                 return;
             }
 
@@ -1173,17 +1178,13 @@
             $('#overlay').css('display', 'flex');
 
             let vistaPrevia = null;
-            let supervisores = [];
             try {
-                [vistaPrevia, supervisores] = await Promise.all([
-                    window.PB_GE_FB.obtenerVistaPreviaCCG(),
-                    window.PB_PERFILES.obtenerListaSupervisores().catch(() => [])
-                ]);
+                vistaPrevia = await window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG();
             } catch (err) {
                 $('#overlay').hide();
                 Swal.fire({
                     icon: 'error',
-                    title: 'No se pudo leer el CCG',
+                    title: 'No se pudo leer la Mensajería del CCG',
                     text: err.message || 'Verifica tu conexión e intenta nuevamente.'
                 });
                 return;
@@ -1191,178 +1192,87 @@
             $('#overlay').hide();
 
             const conteos = vistaPrevia.conteos || {};
-            const existentes = (window.PB_PERFILES.listarTodos() || []);
-            const hoy = typeof getHoyStr === 'function' ? getHoyStr() : new Date().toISOString().slice(0, 10);
+            const errores = Array.isArray(vistaPrevia.errores) ? vistaPrevia.errores : [];
+            const activoActual = window.PB_PERFILES.obtenerActivo();
 
             const resumenItems = [
-                { lbl: 'Activos', val: conteos.activos || 0, icon: 'fa-user-check', color: '#2563eb' },
-                { lbl: 'Ingresos', val: conteos.ingresos || 0, icon: 'fa-user-plus', color: '#059669' },
-                { lbl: 'Egresos', val: conteos.egresos || 0, icon: 'fa-user-slash', color: '#dc2626' },
-                { lbl: 'Ausencias', val: conteos.ausencias || 0, icon: 'fa-calendar-times', color: '#d97706' },
-                { lbl: 'Disciplina', val: conteos.disciplina || 0, icon: 'fa-gavel', color: '#7c3aed' },
-                { lbl: 'Evaluaciones', val: conteos.evaluaciones || 0, icon: 'fa-chart-bar', color: '#0284c7' },
-                { lbl: 'Incidentes', val: conteos.incidentes || 0, icon: 'fa-exclamation-triangle', color: '#ea580c' },
-                { lbl: 'Asistencia', val: conteos.asistencia || 0, icon: 'fa-clipboard-check', color: '#0d9488' }
+                { lbl: 'Sugerencias', val: conteos.sugerencias || 0, icon: 'fa-comment-dots', color: '#2563eb' },
+                { lbl: 'Carnets', val: conteos.carnets || 0, icon: 'fa-id-badge', color: '#059669' },
+                { lbl: 'Permisos', val: conteos.permisos || 0, icon: 'fa-file-alt', color: '#d97706' },
+                { lbl: 'Participación', val: conteos.examenes || 0, icon: 'fa-graduation-cap', color: '#7c3aed' },
+                { lbl: 'Encuestas', val: conteos.encuestas || 0, icon: 'fa-clipboard-list', color: '#0284c7' }
             ];
 
             const gridResumen = resumenItems.map(it => `
-                <div class="col-6 col-sm-3">
+                <div class="col-6 col-sm-4">
                     <div class="border rounded p-2 text-center h-100" style="background:rgba(148,163,184,0.06);">
                         <div class="small text-muted"><i class="fas ${it.icon} me-1" style="color:${it.color};"></i>${it.lbl}</div>
                         <div class="fw-bold fs-6">${it.val}</div>
                     </div>
                 </div>`).join('');
 
+            const ccgMatch = existentes.find(p => /ccg/i.test(p.proyecto || ''));
+            const idPreseleccionado = (ccgMatch && ccgMatch.id) || (activoActual && activoActual.id) || (existentes[0] && existentes[0].id) || '';
+
             const opcionesExistentes = existentes.map(p => {
                 const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
-                const esCcg = /ccg/i.test(p.proyecto || '') ? ' selected' : '';
-                return `<option value="${escapeHtml(p.id)}"${esCcg}>${et}</option>`;
+                const sel = p.id === idPreseleccionado ? ' selected' : '';
+                return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
             }).join('');
 
-            const checklistSup = supervisores.length > 0
-                ? supervisores.map((s, idx) => `
-                    <label class="d-flex align-items-center gap-2 p-1 px-2 border rounded mb-1" style="cursor:pointer;">
-                        <input class="form-check-input mt-0 pb-chk-ccg-sup" type="checkbox" value="${escapeHtml(s.valor)}" id="chk-ccg-sup-${idx}">
-                        <span class="small fw-semibold text-truncate">${escapeHtml(s.nombre)}</span>
-                        ${s.email ? `<span class="text-muted ms-auto" style="font-size:0.7rem;">${escapeHtml(s.email)}</span>` : ''}
-                    </label>`).join('')
-                : '<div class="small text-muted p-1">Puedes asignar supervisores después desde "Gestionar".</div>';
+            const alertaErroresHtml = errores.length > 0
+                ? `<div class="alert alert-warning py-2 px-3 small mb-3">
+                       <i class="fas fa-exclamation-triangle me-1"></i>
+                       <strong>Aviso en algunos módulos:</strong><br>${errores.map(e => escapeHtml(e)).join('<br>')}
+                   </div>`
+                : '';
 
             const res = await Swal.fire({
-                title: 'Copiar datos de Gestión de Empleados CCG',
-                width: '680px',
+                title: 'Migrar Mensajería desde CCG',
+                width: '650px',
                 html: `
                     <div class="text-start">
                         <div class="alert alert-info py-2 px-3 small mb-3">
                             <i class="fas fa-shield-alt me-1"></i>
-                            <strong>Solo lectura en CCG:</strong> El script y el Google Sheets original del CCG <strong>no se modifican</strong>. Se copiará todo su contenido (<b>${vistaPrevia.total}</b> registros en total, conservando enlaces de fotos) a Firebase.
+                            <strong>Solo lectura en CCG:</strong> El script y las hojas originales del CCG <strong>no se modifican</strong>. Se copiará únicamente la <strong>Mensajería</strong> (<b>${vistaPrevia.total}</b> registros encontrados, conservando enlaces de fotos/PDF en Google Drive y sin firmas) hacia Firebase.
                         </div>
-
-                        <div class="row g-2 mb-3">${gridResumen}</div>
+                        ${alertaErroresHtml}
+                        <div class="row g-2 mb-3 justify-content-center">${gridResumen}</div>
 
                         <div class="mb-3">
-                            <label class="form-label fw-bold small mb-1">¿Dónde deseas copiar esta información?</label>
-                            <div class="d-flex flex-wrap gap-3">
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="ccgModoPerfil" id="ccg-modo-nuevo" value="nuevo" checked>
-                                    <label class="form-check-label small fw-semibold" for="ccg-modo-nuevo">Crear nuevo perfil (recomendado)</label>
-                                </div>
-                                ${existentes.length > 0 ? `
-                                <div class="form-check">
-                                    <input class="form-check-input" type="radio" name="ccgModoPerfil" id="ccg-modo-existente" value="existente">
-                                    <label class="form-check-label small fw-semibold" for="ccg-modo-existente">Copiar a un perfil existente</label>
-                                </div>` : ''}
-                            </div>
+                            <label class="form-label fw-bold small mb-1">Perfil destino en Firebase *</label>
+                            <select id="ccg-perfil-destino" class="form-select form-select-sm">${opcionesExistentes}</select>
                         </div>
 
-                        <div id="ccg-wrap-nuevo">
-                            <div class="row g-2 mb-2">
-                                <div class="col-md-6">
-                                    <label class="form-label fw-bold small mb-1">Nombre del Proyecto *</label>
-                                    <input type="text" id="ccg-proyecto" class="form-control form-control-sm" value="CCG" placeholder="Ej: CCG">
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-bold small mb-1">Ubicación (opcional)</label>
-                                    <input type="text" id="ccg-ubicacion" class="form-control form-control-sm" value="" placeholder="Ej: Centro Cívico Gubernamental">
-                                </div>
+                        <div class="mb-1">
+                            <label class="form-label fw-bold small mb-1">Modo de copia</label>
+                            <div class="d-flex flex-column gap-1 small">
+                                <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
+                                    <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="combinar" checked>
+                                    <span><strong>Combinar sin duplicados</strong> (conserva los registros ya existentes y agrega los del CCG)</span>
+                                </label>
+                                <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
+                                    <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="reemplazar">
+                                    <span><strong>Reemplazar Mensajería</strong> (sobrescribe solo las 5 bandejas de Mensajería del perfil destino)</span>
+                                </label>
                             </div>
-                            <div class="row g-2 mb-2">
-                                <div class="col-md-6">
-                                    <label class="form-label fw-bold small mb-1">Meta de Empleados Diarios *</label>
-                                    <input type="number" id="ccg-meta" class="form-control form-control-sm" min="1" max="5000" value="${Math.max(1, conteos.activos || 15)}">
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label fw-bold small mb-1">Fecha Inicio Incidentes</label>
-                                    <input type="date" id="ccg-fecha-inc" class="form-control form-control-sm" value="${escapeHtml(hoy)}">
-                                </div>
-                            </div>
-                            <div class="mb-1">
-                                <label class="form-label fw-bold small mb-1"><i class="fas fa-user-shield text-primary me-1"></i>Supervisores con acceso (opcional)</label>
-                                <div style="max-height: 130px; overflow-y: auto;">${checklistSup}</div>
-                            </div>
-                        </div>
-
-                        <div id="ccg-wrap-existente" style="display:none;">
-                            <div class="mb-2">
-                                <label class="form-label fw-bold small mb-1">Perfil destino *</label>
-                                <select id="ccg-perfil-destino" class="form-select form-select-sm">${opcionesExistentes}</select>
-                            </div>
-                            <div class="mb-1">
-                                <label class="form-label fw-bold small mb-1">Modo de copia</label>
-                                <div class="d-flex flex-column gap-1 small">
-                                    <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
-                                        <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="combinar" checked>
-                                        <span><strong>Combinar sin duplicados</strong> (conserva registros ya existentes y agrega los del CCG)</span>
-                                    </label>
-                                    <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
-                                        <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="reemplazar">
-                                        <span><strong>Reemplazar contenido</strong> (sobrescribe las listas del perfil destino con los datos del CCG)</span>
-                                    </label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="form-check form-switch mt-3 p-2 border rounded" style="padding-left:2.8rem !important; background: rgba(44,115,210,0.05);">
-                            <input class="form-check-input" type="checkbox" role="switch" id="ccg-incluir-mensajeria" checked>
-                            <label class="form-check-label fw-bold small" for="ccg-incluir-mensajeria">
-                                <i class="fas fa-envelope-open-text text-primary me-1"></i>Incluir también Mensajería del CCG (Buzón, Carnets, Permisos, Participación y Encuestas)
-                            </label>
-                            <div class="form-text mt-0" style="font-size:0.73rem;">Copia solo lectura conservando las fotos en Google Drive.</div>
                         </div>
                     </div>`,
                 showCancelButton: true,
-                confirmButtonText: '<i class="fas fa-cloud-upload-alt me-1"></i>Copiar a Firebase',
+                confirmButtonText: '<i class="fas fa-cloud-upload-alt me-1"></i>Copiar Mensajería a Firebase',
                 cancelButtonText: 'Cancelar',
-                didOpen: (popup) => {
-                    const toggleModo = () => {
-                        const modo = (popup.querySelector('input[name="ccgModoPerfil"]:checked') || {}).value || 'nuevo';
-                        const wn = popup.querySelector('#ccg-wrap-nuevo');
-                        const we = popup.querySelector('#ccg-wrap-existente');
-                        if (wn) wn.style.display = modo === 'nuevo' ? '' : 'none';
-                        if (we) we.style.display = modo === 'existente' ? '' : 'none';
-                    };
-                    popup.querySelectorAll('input[name="ccgModoPerfil"]').forEach(r => r.addEventListener('change', toggleModo));
-                },
                 preConfirm: () => {
-                    const modoPerfil = (document.querySelector('input[name="ccgModoPerfil"]:checked') || {}).value || 'nuevo';
-                    const incluirMensajeria = Boolean(document.getElementById('ccg-incluir-mensajeria') && document.getElementById('ccg-incluir-mensajeria').checked);
-                    if (modoPerfil === 'nuevo') {
-                        const nuevoProyecto = (document.getElementById('ccg-proyecto').value || '').trim();
-                        const nuevaUbicacion = (document.getElementById('ccg-ubicacion').value || '').trim();
-                        const meta = parseInt(document.getElementById('ccg-meta').value, 10);
-                        const fechaInicioIncidentes = (document.getElementById('ccg-fecha-inc').value || '').trim() || hoy;
-                        if (!nuevoProyecto) {
-                            Swal.showValidationMessage('Escribe el nombre del proyecto.');
-                            return false;
-                        }
-                        if (!meta || meta < 1) {
-                            Swal.showValidationMessage('La meta diaria debe ser mayor o igual a 1.');
-                            return false;
-                        }
-                        const seleccionados = Array.from(document.querySelectorAll('.pb-chk-ccg-sup:checked')).map(c => c.value);
-                        return {
-                            modoPerfil: 'nuevo',
-                            nuevoProyecto,
-                            nuevaUbicacion,
-                            metaEmpleadosDiarios: meta,
-                            fechaInicioIncidentes,
-                            usuariosPermitidos: window.PB_PERFILES.normalizarUsuariosPermitidos(seleccionados),
-                            modoEscritura: 'reemplazar',
-                            incluirMensajeria
-                        };
-                    }
                     const perfilDestinoId = (document.getElementById('ccg-perfil-destino') && document.getElementById('ccg-perfil-destino').value) || '';
                     const modoEscritura = (document.querySelector('input[name="ccgModoEscritura"]:checked') || {}).value || 'combinar';
                     if (!perfilDestinoId) {
                         Swal.showValidationMessage('Selecciona un perfil destino.');
                         return false;
                     }
-                    return {
-                        modoPerfil: 'existente',
-                        perfilDestinoId,
-                        modoEscritura,
-                        incluirMensajeria
-                    };
+                    if (!vistaPrevia || vistaPrevia.total === 0) {
+                        Swal.showValidationMessage('No se encontraron registros de Mensajería para copiar desde el CCG.');
+                        return false;
+                    }
+                    return { perfilDestinoId, modoEscritura };
                 }
             });
 
@@ -1373,43 +1283,53 @@
             $('#overlay').css('display', 'flex');
 
             try {
-                const { incluirMensajeria, ...datosMigBase } = res.value;
-                const migRes = await window.PB_GE_FB.migrarDatosCCG({
-                    datosCCG: vistaPrevia.datos,
-                    ...datosMigBase
+                const { perfilDestinoId, modoEscritura } = res.value;
+                const migMens = await window.PB_GE_FB.migrarMensajeriaCCG({
+                    perfilDestinoId,
+                    datosMensajeria: vistaPrevia.datos,
+                    modoEscritura
                 });
-                let totalMensajeriaCopiados = 0;
-                if (incluirMensajeria && migRes && migRes.perfil && migRes.perfil.id &&
-                    typeof window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG === 'function' &&
-                    typeof window.PB_GE_FB.migrarMensajeriaCCG === 'function') {
-                    try {
-                        const prevMens = await window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG();
-                        if (prevMens && prevMens.datos) {
-                            const migMens = await window.PB_GE_FB.migrarMensajeriaCCG({
-                                perfilDestinoId: migRes.perfil.id,
-                                datosMensajeria: prevMens.datos,
-                                modoEscritura: datosMigBase.modoEscritura || 'combinar'
-                            });
-                            totalMensajeriaCopiados = Number((migMens && migMens.totalCopiados) || 0);
-                        }
-                    } catch (mensErr) {
-                        console.warn('No se pudo migrar Mensajería del CCG:', mensErr);
-                    }
-                }
                 await window.PB_PERFILES.sincronizarDesdeServidor();
-                if (migRes && migRes.perfil && migRes.perfil.id) {
-                    window.PB_PERFILES.seleccionarActivo(migRes.perfil.id);
-                    await PB_DB.cerrar();
-                    await PB_DB.guardarCache('principal_meta', null);
+                window.PB_PERFILES.seleccionarActivo(perfilDestinoId);
+                await PB_DB.cerrar();
+                await Promise.all([
+                    PB_DB.guardarCache('principal_meta', null),
+                    PB_DB.guardarCache('sugerencias', null),
+                    PB_DB.guardarCache('carnets', null),
+                    PB_DB.guardarCache('permisos', null),
+                    PB_DB.guardarCache('examenes', null),
+                    PB_DB.guardarCache('encuestas', null)
+                ]).catch(() => {});
+
+                if (window.PB_GE_FB && typeof window.PB_GE_FB.sincronizarMensajeriaDeltaSmart === 'function') {
+                    try {
+                        const perfilObj = window.PB_PERFILES.obtenerActivo();
+                        const syncMens = await window.PB_GE_FB.sincronizarMensajeriaDeltaSmart(perfilObj, { forzarTodos: true });
+                        if (syncMens && syncMens.ok && syncMens.datos) {
+                            const guardarOps = [];
+                            ['sugerencias', 'carnets', 'permisos', 'examenes', 'encuestas'].forEach((b) => {
+                                if (Array.isArray(syncMens.datos[b])) {
+                                    guardarOps.push(PB_DB.guardarCache(b, {
+                                        datos: syncMens.datos[b],
+                                        version: Number((syncMens.bucketVersions && syncMens.bucketVersions[b]) || 0),
+                                        updatedAt: Date.now()
+                                    }));
+                                }
+                            });
+                            await Promise.all(guardarOps);
+                        }
+                    } catch (eSync) {}
                 }
+
                 $('#overlay').hide();
-                await activarPerfilYRecargar(true);
+                await activarPerfilYRecargar(false);
+                await cargarVistaDesdeIndexedDB();
+                notificarIframeActualizado();
+
                 Swal.fire({
                     icon: 'success',
-                    title: 'Migración completada',
-                    text: totalMensajeriaCopiados > 0
-                        ? `Se copiaron ${migRes.totalCopiados} registro(s) principales y ${totalMensajeriaCopiados} registro(s) de Mensajería a Firebase sin modificar el CCG original.`
-                        : `Se copiaron ${migRes.totalCopiados} registro(s) a Firebase sin modificar el CCG original.`,
+                    title: 'Mensajería migrada',
+                    text: `Se copiaron ${Number((migMens && migMens.totalCopiados) || 0)} registro(s) de Mensajería del CCG a Firebase sin modificar el CCG original.`,
                     confirmButtonText: 'Entendido'
                 });
             } catch (err) {
@@ -1417,7 +1337,7 @@
                 Swal.fire({
                     icon: 'error',
                     title: 'Error durante la copia',
-                    text: err.message || 'No se pudieron copiar los datos del CCG.'
+                    text: err.message || 'No se pudo copiar la Mensajería del CCG.'
                 });
             }
         }

@@ -525,6 +525,37 @@
         return todos.slice(0, 1200);
     }
 
+    async function borrarHistorialFirestore() {
+        const ctx = await asegurarContextoFirebase();
+        const { db, sdk, fb } = ctx;
+        const ses = obtenerSesionActual() || {};
+        if (normalizarTexto(ses.role || '').toLowerCase() !== 'admin') {
+            throw new Error('Solo los administradores pueden borrar el historial de cambios.');
+        }
+
+        let snap;
+        try {
+            snap = await sdk.getDocs(sdk.query(sdk.collection(db, 'ge_historial'), sdk.limit(120)));
+        } catch (err) {
+            fb.handleFirestoreError(err, fb.OperationType.LIST, 'ge_historial');
+        }
+
+        const docs = (snap && Array.isArray(snap.docs)) ? snap.docs : [];
+        if (docs.length === 0) return { ok: true, eliminados: 0 };
+
+        for (let i = 0; i < docs.length; i += 200) {
+            const chunk = docs.slice(i, i + 200);
+            const batch = sdk.writeBatch(db);
+            chunk.forEach((d) => batch.delete(d.ref));
+            try {
+                await batch.commit();
+            } catch (err) {
+                fb.handleFirestoreError(err, fb.OperationType.DELETE, 'ge_historial');
+            }
+        }
+        return { ok: true, eliminados: docs.length };
+    }
+
     // ==================== PUENTE CON PIBRISA-12 (SOLO PARA MENSAJERÍA + CARPETA FOTOS) ====================
     async function crearHojaAcompananteSheets(datosPerfil) {
         const url = obtenerEndpoints().EMPLEADOS_GLOBAL || '';
@@ -711,10 +742,14 @@
         const mapa = new Map();
 
         if (esAdmin || esCH) {
+            let existeComodinesEnDb = false;
             try {
                 const snap = await sdk.getDocs(sdk.query(sdk.collection(db, 'ge_perfiles'), sdk.limit(100)));
                 snap.docs.forEach((d) => {
                     const p = normalizarPerfilDesdeDoc(d.id, d.data());
+                    if (p.id && (p.esComodines || normalizarSinAcentos(p.proyecto).includes('comodin'))) {
+                        existeComodinesEnDb = true;
+                    }
                     if (p.id && p.estado !== 'Inactivo') mapa.set(p.id, p);
                 });
             } catch (err) {
@@ -724,7 +759,50 @@
             // Si es Admin y aún no hay ningún perfil en Firestore, importar automáticamente los existentes de PIBRISA-12
             if (esAdmin && mapa.size === 0) {
                 const migrados = await importarPerfilesExistentesDesdeSheetsSiVacio(ctx);
-                migrados.forEach((p) => { if (p && p.id) mapa.set(p.id, p); });
+                migrados.forEach((p) => {
+                    if (p && p.id) {
+                        if (p.esComodines || normalizarSinAcentos(p.proyecto).includes('comodin')) {
+                            existeComodinesEnDb = true;
+                        }
+                        mapa.set(p.id, p);
+                    }
+                });
+            }
+
+            // Asegurar perfil estándar "Comodines" para cobertura de ausencias si nunca ha sido creado
+            if (esAdmin && !existeComodinesEnDb) {
+                try {
+                    const autorNombre = truncar(ses.displayName || ses.supervisor || user.displayName || user.email || 'Administrador', 120);
+                    const ahoraIso = new Date().toISOString();
+                    const comId = 'perfil_comodines';
+                    const comPayload = {
+                        id: comId,
+                        proyecto: 'Comodines',
+                        ubicacion: '',
+                        metaEmpleadosDiarios: 1,
+                        fechaInicioIncidentes: obtenerHoyStrLocal(),
+                        spreadsheetId: '',
+                        fotosFolderId: '',
+                        estado: 'Activo',
+                        esComodines: true,
+                        permiteComodinesExternos: false,
+                        usuariosPermitidos: [],
+                        usuariosPermitidosNorm: [],
+                        bucketVersions: bucketVersionsVacias(),
+                        counts: {},
+                        temaActivo: { tema: '', activo: false },
+                        directorioVersion: 0,
+                        creadoEn: ahoraIso,
+                        actualizadoEn: ahoraIso,
+                        updatedBy: autorNombre,
+                        createdAt: sdk.serverTimestamp(),
+                        updatedAt: sdk.serverTimestamp()
+                    };
+                    await sdk.setDoc(sdk.doc(db, 'ge_perfiles', comId), comPayload);
+                    mapa.set(comId, normalizarPerfilDesdeDoc(comId, comPayload));
+                } catch (errCom) {
+                    console.warn('No se pudo crear perfil Comodines inicial:', errCom && errCom.message ? errCom.message : errCom);
+                }
             }
         } else {
             // Supervisor: consultas estrictamente acotadas a sus perfiles asignados + perfil Comodines
@@ -787,7 +865,8 @@
 
         const meta = Math.max(1, Math.min(5000, parseInt(datos.metaEmpleadosDiarios, 10) || 15));
         const fechaInc = truncar(normalizarFechaISO(datos.fechaInicioIncidentes) || obtenerHoyStrLocal(), 20);
-        const permiteComodinesExternos = Boolean(datos.permiteComodinesExternos);
+        const esComodines = Boolean(datos.esComodines) || normalizarSinAcentos(proyecto).includes('comodin');
+        const permiteComodinesExternos = esComodines ? false : Boolean(datos.permiteComodinesExternos);
         const perfilId = datos.id ? sanitizarId(datos.id) : generarPerfilId();
 
         // Validar duplicado en caché/Firestore
@@ -816,7 +895,7 @@
                 metaEmpleadosDiarios: meta,
                 fechaInicioIncidentes: fechaInc,
                 usuariosPermitidos: permInfo.usuariosPermitidos,
-                esComodines: false
+                esComodines
             });
             spreadsheetId = truncar(comp.spreadsheetId || '', 160);
             fotosFolderId = truncar(comp.fotosFolderId || '', 160);
@@ -835,7 +914,7 @@
             spreadsheetId,
             fotosFolderId,
             estado: 'Activo',
-            esComodines: false,
+            esComodines,
             permiteComodinesExternos,
             usuariosPermitidos: permInfo.usuariosPermitidos,
             usuariosPermitidosNorm: permInfo.usuariosPermitidosNorm,
@@ -896,7 +975,8 @@
         const ubicacion = truncar(datos.ubicacion !== undefined ? datos.ubicacion : (actual.ubicacion || ''), 160);
         const meta = Math.max(1, Math.min(5000, parseInt(datos.metaEmpleadosDiarios, 10) || Number(actual.metaEmpleadosDiarios) || 15));
         const fechaInc = truncar(normalizarFechaISO(datos.fechaInicioIncidentes || actual.fechaInicioIncidentes) || obtenerHoyStrLocal(), 20);
-        const permiteComodinesExternos = Boolean(
+        const esComodines = Boolean(datos.esComodines) || normalizarSinAcentos(proyecto).includes('comodin');
+        const permiteComodinesExternos = esComodines ? false : Boolean(
             datos.permiteComodinesExternos !== undefined ? datos.permiteComodinesExternos : actual.permiteComodinesExternos
         );
 
@@ -919,7 +999,7 @@
             ubicacion,
             metaEmpleadosDiarios: meta,
             fechaInicioIncidentes: fechaInc,
-            esComodines: false,
+            esComodines,
             permiteComodinesExternos,
             usuariosPermitidos: permInfo.usuariosPermitidos,
             usuariosPermitidosNorm: permInfo.usuariosPermitidosNorm,
@@ -1599,6 +1679,14 @@
             fb.handleFirestoreError(err, fb.OperationType.WRITE, `ge_perfiles/${perfilId}`);
         }
 
+        // Si se actualizaron activos del perfil Comodines, invalidar caché local para que Registrar Ausencia vea los cambios al instante
+        if (bucketsEditados.has('activos') && (perfilNorm.esComodines || normalizarSinAcentos(perfilNorm.proyecto).includes('comodin'))) {
+            try {
+                localStorage.removeItem(STORAGE_COMODINES_V2_KEY);
+                localStorage.removeItem('pb_sup_ge_comodines_activos_v1');
+            } catch (e) {}
+        }
+
         // 4. Registrar auditoría global (0 lecturas, 1 escritura append-only)
         const aud = describirAuditoriaAccion(item);
         const etiqueta = perfilNorm.ubicacion ? `${perfilNorm.proyecto} - ${perfilNorm.ubicacion}` : perfilNorm.proyecto;
@@ -1800,6 +1888,7 @@
             const clean = { ...d };
             delete clean.firma;
             delete clean.firmaUrl;
+            const enlace = normalizarTexto(d.enlace || d.pdfUrl || d.url || '');
             return limpiarValorFirestore({
                 ...clean,
                 id: normalizarTexto(d.id) || ('exa_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)),
@@ -1811,7 +1900,8 @@
                 tema: normalizarTexto(d.tema || ''),
                 nota: d.nota !== undefined && d.nota !== null ? d.nota : '',
                 resultado: normalizarTexto(d.resultado || ''),
-                comentario: normalizarTexto(d.comentario || '')
+                comentario: normalizarTexto(d.comentario || ''),
+                enlace
             });
         }
 
@@ -1858,13 +1948,28 @@
 
     function claveUnicaMensajeria(bucketName, item) {
         if (!item || typeof item !== 'object') return '';
-        if (bucketName === 'permisos') return normalizarTexto(item.codigo || '').toUpperCase();
-        if (item.id) return normalizarTexto(item.id);
-        if (bucketName === 'sugerencias') return normalizarSinAcentos(`${item.fecha}||${item.nombre}||${item.mensaje}`);
-        if (bucketName === 'carnets') return normalizarSinAcentos(`${item.fechaSolicitud || item.fecha}||${item.colaborador || item.nombre}||${item.motivo}`);
-        if (bucketName === 'examenes') return normalizarSinAcentos(`${item.fecha}||${item.hora}||${item.identidad || item.nombre}||${item.tema}`);
-        if (bucketName === 'encuestas') return normalizarSinAcentos(`${item.fecha}||${item.nombre}||${item.identidad}`);
-        return '';
+        if (bucketName === 'permisos') {
+            const cod = normalizarTexto(item.codigo || '').toUpperCase();
+            if (cod) return cod;
+            return normalizarSinAcentos(`${item.fechaSolicitud || ''}||${item.colaborador || item.nombre || ''}||${item.fechaPermiso || item.fechaInicio || ''}||${item.motivo || ''}`);
+        }
+        if (bucketName === 'sugerencias') {
+            const nat = normalizarSinAcentos(`${item.fecha || ''}||${item.nombre || ''}||${item.mensaje || ''}`);
+            return nat.replace(/\|/g, '') ? nat : normalizarTexto(item.id || '');
+        }
+        if (bucketName === 'carnets') {
+            const nat = normalizarSinAcentos(`${item.fechaSolicitud || item.fecha || ''}||${item.colaborador || item.nombre || ''}||${item.motivo || ''}||${item.observaciones || ''}`);
+            return nat.replace(/\|/g, '') ? nat : normalizarTexto(item.id || '');
+        }
+        if (bucketName === 'examenes') {
+            const nat = normalizarSinAcentos(`${item.fecha || ''}||${item.hora || ''}||${item.identidad || item.nombre || ''}||${item.tema || ''}||${item.nota !== undefined ? item.nota : ''}`);
+            return nat.replace(/\|/g, '') ? nat : normalizarTexto(item.id || '');
+        }
+        if (bucketName === 'encuestas') {
+            const nat = normalizarSinAcentos(`${item.fecha || ''}||${item.identidad || ''}||${item.nombre || ''}||${item.area || ''}`);
+            return nat.replace(/\|/g, '') ? nat : normalizarTexto(item.id || '');
+        }
+        return normalizarTexto(item.id || '');
     }
 
     function construirMapaIdentidades(activos) {
@@ -2360,16 +2465,19 @@
     // ==================== MIGRADOR SOLO-LECTURA DE MENSAJERÍA CCG ====================
     async function obtenerVistaPreviaMensajeriaCCG() {
         const eps = obtenerEndpoints();
-        const fetchJsonSeguro = async (url) => {
-            if (!url) return null;
+        const fetchJsonSeguro = async (url, nombreModulo) => {
+            if (!url) return { ok: false, raw: null, error: `${nombreModulo}: URL no configurada` };
             const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-            const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 25000) : null;
+            const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, 35000) : null;
             try {
                 const resp = await fetch(url, { method: 'GET', credentials: 'omit', redirect: 'follow', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
-                if (!resp.ok) return null;
-                return await resp.json().catch(() => null);
+                if (!resp.ok) return { ok: false, raw: null, error: `${nombreModulo}: HTTP ${resp.status}` };
+                const json = await resp.json().catch(() => null);
+                if (!json) return { ok: false, raw: null, error: `${nombreModulo}: respuesta vacía o inválida` };
+                if (json.error) return { ok: false, raw: json, error: `${nombreModulo}: ${json.mensaje || json.error}` };
+                return { ok: true, raw: json, error: '' };
             } catch (e) {
-                return null;
+                return { ok: false, raw: null, error: `${nombreModulo}: ${(e && e.message) || 'tiempo de espera agotado'}` };
             } finally {
                 if (timer) clearTimeout(timer);
             }
@@ -2377,12 +2485,12 @@
 
         const sep = (u) => u.includes('?') ? '&' : '?';
         const ts = Date.now();
-        const [rawSug, rawCar, rawPer, rawExa, rawEnc] = await Promise.all([
-            eps.BUZON_SUGERENCIAS ? fetchJsonSeguro(`${eps.BUZON_SUGERENCIAS}${sep(eps.BUZON_SUGERENCIAS)}t=${ts}`) : null,
-            eps.SOLICITUD_CARNETS ? fetchJsonSeguro(`${eps.SOLICITUD_CARNETS}${sep(eps.SOLICITUD_CARNETS)}t=${ts}`) : null,
-            eps.GESTION_PERMISOS ? fetchJsonSeguro(`${eps.GESTION_PERMISOS}${sep(eps.GESTION_PERMISOS)}accion=obtener&t=${ts}`) : null,
-            eps.EXAMENES_ADMIN ? fetchJsonSeguro(`${eps.EXAMENES_ADMIN}${sep(eps.EXAMENES_ADMIN)}t=${ts}`) : null,
-            eps.ENCUESTAS_ADMIN ? fetchJsonSeguro(`${eps.ENCUESTAS_ADMIN}${sep(eps.ENCUESTAS_ADMIN)}t=${ts}`) : null
+        const [resSug, resCar, resPer, resExa, resEnc] = await Promise.all([
+            fetchJsonSeguro(eps.BUZON_SUGERENCIAS ? `${eps.BUZON_SUGERENCIAS}${sep(eps.BUZON_SUGERENCIAS)}accion=listar_buzon&t=${ts}` : '', 'Buzón de Sugerencias'),
+            fetchJsonSeguro(eps.SOLICITUD_CARNETS ? `${eps.SOLICITUD_CARNETS}${sep(eps.SOLICITUD_CARNETS)}accion=listar_carnets&t=${ts}` : '', 'Solicitud de Carnets'),
+            fetchJsonSeguro(eps.GESTION_PERMISOS ? `${eps.GESTION_PERMISOS}${sep(eps.GESTION_PERMISOS)}accion=listar_permisos&t=${ts}` : '', 'Gestión de Permisos'),
+            fetchJsonSeguro(eps.EXAMENES_ADMIN ? `${eps.EXAMENES_ADMIN}${sep(eps.EXAMENES_ADMIN)}modulo=historial&t=${ts}` : '', 'Registro de Participación'),
+            fetchJsonSeguro(eps.ENCUESTAS_ADMIN ? `${eps.ENCUESTAS_ADMIN}${sep(eps.ENCUESTAS_ADMIN)}accion=listar_encuestas&t=${ts}` : '', 'Registro de Encuestas')
         ]);
 
         const extraerArr = (raw, keys) => {
@@ -2396,12 +2504,16 @@
         };
 
         const datos = {
-            sugerencias: extraerArr(rawSug, ['sugerencias', 'datos', 'items']).map((x) => normalizarItemMensajeria('sugerencias', x)),
-            carnets: extraerArr(rawCar, ['solicitudes', 'carnets', 'datos', 'items']).map((x) => normalizarItemMensajeria('carnets', x)),
-            permisos: extraerArr(rawPer, ['permisos', 'datos', 'items']).map((x) => normalizarItemMensajeria('permisos', x)),
-            examenes: extraerArr(rawExa, ['registros', 'examenes', 'datos', 'items']).map((x) => normalizarItemMensajeria('examenes', x)),
-            encuestas: extraerArr(rawEnc, ['encuestas', 'datos', 'items']).map((x) => normalizarItemMensajeria('encuestas', x))
+            sugerencias: extraerArr(resSug.raw, ['sugerencias', 'datos', 'items']).map((x) => normalizarItemMensajeria('sugerencias', x)),
+            carnets: extraerArr(resCar.raw, ['solicitudes', 'carnets', 'datos', 'items']).map((x) => normalizarItemMensajeria('carnets', x)),
+            permisos: extraerArr(resPer.raw, ['solicitudes', 'permisos', 'datos', 'items']).map((x) => normalizarItemMensajeria('permisos', x)),
+            examenes: extraerArr(resExa.raw, ['examenes', 'registros', 'datos', 'items']).map((x) => normalizarItemMensajeria('examenes', x)),
+            encuestas: extraerArr(resEnc.raw, ['encuestas', 'datos', 'items']).map((x) => normalizarItemMensajeria('encuestas', x))
         };
+
+        const errores = [resSug, resCar, resPer, resExa, resEnc]
+            .filter((r) => !r.ok && r.error)
+            .map((r) => r.error);
 
         const conteos = {};
         let total = 0;
@@ -2410,7 +2522,7 @@
             total += datos[b].length;
         });
 
-        return { datos, conteos, total };
+        return { datos, conteos, total, errores };
     }
 
     async function migrarMensajeriaCCG({ perfilDestinoId, datosMensajeria, modoEscritura = 'combinar' } = {}) {
@@ -2506,22 +2618,32 @@
             chunk.forEach((p) => {
                 const cod = normalizarTexto(p.codigo).toUpperCase();
                 const ev = normalizarTexto(p.fotos || p.evidencias || '');
-                const fIni = truncar(p.fechaPermiso || p.fechaInicio || ahoraIso.slice(0, 10), 20);
+                const evLimpia = /data:image\//i.test(ev) ? '' : truncar(ev, 2000);
+                const fSolRaw = truncar(p.fechaSolicitud || ahoraIso, 40);
+                const fSol = fSolRaw.length >= 4 ? fSolRaw : ahoraIso;
+                const nomRaw = truncar(p.colaborador || p.nombre || 'Colaborador', 140);
+                const nom = nomRaw.length >= 2 ? nomRaw : 'Colaborador';
+                const fIniRaw = truncar(p.fechaPermiso || p.fechaInicio || ahoraIso.slice(0, 10), 20);
+                const fIni = fIniRaw.length >= 4 ? fIniRaw : ahoraIso.slice(0, 10);
+                const fFinRaw = truncar(p.fechaFin || fIni, 40);
+                const fFin = fFinRaw.length >= 4 ? fFinRaw : fIni;
+                const motRaw = truncar(p.motivo || 'Permiso', 2000);
+                const mot = motRaw.length >= 1 ? motRaw : 'Permiso';
                 bChunk.set(sdk.doc(db, 'ge_permisos_estado', cod), {
                     codigo: cod,
                     perfilId: pId,
-                    fechaSolicitud: truncar(p.fechaSolicitud || ahoraIso, 40),
-                    nombre: truncar(p.colaborador || p.nombre || 'Colaborador', 140),
+                    fechaSolicitud: fSol,
+                    nombre: nom,
                     fechaInicio: fIni,
-                    fechaFin: truncar(p.fechaFin || fIni, 40),
+                    fechaFin: fFin,
                     tipoPermiso: truncar(p.tipoPermiso || 'dias', 20),
                     cantidadDias: truncar(p.cantidadDias || '', 20),
                     horasPermiso: truncar(p.horasPermiso || '', 60),
                     telefono: truncar(p.telefono || '', 30),
-                    motivo: truncar(p.motivo || 'Permiso', 2000),
-                    justificacion: truncar(p.justificacion || p.motivo || '', 2000),
+                    motivo: mot,
+                    justificacion: truncar(p.justificacion || mot, 2000),
                     estado: ['Pendiente', 'Aprobado', 'Rechazado'].includes(p.estado) ? p.estado : 'Pendiente',
-                    evidencias: ev.startsWith('data:') ? '' : truncar(ev, 2000),
+                    evidencias: evLimpia,
                     comentarioAdmin: truncar(p.motivoRechazo || p.comentarioAdmin || '', 1000),
                     updatedAt: sdk.serverTimestamp()
                 });
@@ -2773,6 +2895,7 @@
         actualizarTemaActivoFirestore,
         registrarHistorialFirestore,
         obtenerHistorialFirestore,
+        borrarHistorialFirestore,
         obtenerVistaPreviaCCG,
         migrarDatosCCG,
         obtenerVistaPreviaMensajeriaCCG,

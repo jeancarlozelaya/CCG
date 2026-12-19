@@ -383,7 +383,11 @@ const PB_SYNC = {
             } else {
                 claves = [p];
             }
-            await geFb.marcarVistasMensajeriaFirestore(perfil, 'carnets', claves);
+            if (item.accion === 'eliminar_carnets') {
+                await geFb.eliminarMensajeriaItemsFirestore(perfil, 'carnets', claves);
+            } else {
+                await geFb.marcarVistasMensajeriaFirestore(perfil, 'carnets', claves);
+            }
             return;
         }
 

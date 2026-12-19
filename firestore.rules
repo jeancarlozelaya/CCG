@@ -276,13 +276,14 @@ service cloud.firestore {
           'email', 'nombre', 'puesto', 'estado', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'email', 'nombre', 'puesto', 'estado', 'linkedUid', 'createdAt', 'updatedAt'
+          'email', 'nombre', 'puesto', 'estado', 'linkedUid', 'photoUrl', 'createdAt', 'updatedAt'
         ]) &&
         isValidEmailId(data.email) &&
         isValidString(data.nombre, 2, 100) &&
         isValidString(data.puesto, 0, 120) &&
         data.estado in ['Activo', 'Deshabilitado'] &&
         (!('linkedUid' in data) || isValidString(data.linkedUid, 0, 128)) &&
+        (!('photoUrl' in data) || isValidString(data.photoUrl, 0, 500)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1169,8 +1170,17 @@ service cloud.firestore {
             request.auth.token.email is string &&
             authEmailLower() == email &&
             existing().estado == 'Activo' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
-            incoming().linkedUid == request.auth.uid
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'updatedAt']) &&
+                incoming().linkedUid == request.auth.uid
+              ) ||
+              incoming().diff(existing()).affectedKeys().hasOnly(['photoUrl', 'updatedAt']) ||
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['linkedUid', 'photoUrl', 'updatedAt']) &&
+                incoming().linkedUid == request.auth.uid
+              )
+            )
           )
         );
       allow delete: if isVerifiedUser() && isAdmin() && isValidEmailId(email);

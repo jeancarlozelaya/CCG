@@ -65,6 +65,11 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 await marcarUnaComoVista(key, $(this));
             });
 
+            $(document).on('click', '.btn-eliminar-carnet', async function() {
+                const key = $(this).data('key');
+                await eliminarSolicitudCarnet(key, $(this));
+            });
+
             $(document).on('click', '.carnet-avatar-click', function() {
                 const identidad = $(this).attr('data-identidad') || '';
                 const nombre = $(this).attr('data-nombre') || '';
@@ -294,26 +299,41 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         }
 
         async function aplicarPendientesLocales(lista) {
-            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets' && (p.accion === 'marcar_vista_carnets' || p.accion === 'marcar_vista'));
+            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'carnets');
             if (pendientes.length === 0) return lista;
 
-            const idsPend = new Set();
-            const filasPend = new Set();
-            const fechasPend = new Set();
+            const idsVista = new Set();
+            const filasVista = new Set();
+            const fechasVista = new Set();
+            const idsElim = new Set();
+            const filasElim = new Set();
+            const fechasElim = new Set();
+
             pendientes.forEach(p => {
-                (p.payload.items || []).forEach(it => {
-                    if (it.id) idsPend.add(String(it.id));
-                    if (it.fila) filasPend.add(Number(it.fila));
-                    if (it.fechaSolicitud) fechasPend.add(String(it.fechaSolicitud));
-                });
+                const items = (p.payload && p.payload.items) || [];
+                if (p.accion === 'eliminar_carnets') {
+                    items.forEach(it => {
+                        if (it.id) idsElim.add(String(it.id));
+                        if (it.fila) filasElim.add(Number(it.fila));
+                        if (it.fechaSolicitud) fechasElim.add(String(it.fechaSolicitud));
+                    });
+                } else if (p.accion === 'marcar_vista_carnets' || p.accion === 'marcar_vista') {
+                    items.forEach(it => {
+                        if (it.id) idsVista.add(String(it.id));
+                        if (it.fila) filasVista.add(Number(it.fila));
+                        if (it.fechaSolicitud) fechasVista.add(String(it.fechaSolicitud));
+                    });
+                }
             });
 
-            return lista.map(s => {
-                if ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fechaSolicitud && fechasPend.has(String(s.fechaSolicitud)))) {
-                    return { ...s, vista: true };
-                }
-                return s;
-            });
+            return lista
+                .filter(s => !((s.id && idsElim.has(String(s.id))) || (s.fila && filasElim.has(Number(s.fila))) || (s.fechaSolicitud && fechasElim.has(String(s.fechaSolicitud)))))
+                .map(s => {
+                    if ((s.id && idsVista.has(String(s.id))) || (s.fila && filasVista.has(Number(s.fila))) || (s.fechaSolicitud && fechasVista.has(String(s.fechaSolicitud)))) {
+                        return { ...s, vista: true };
+                    }
+                    return s;
+                });
         }
 
         async function cargarSolicitudes(forzarRed = false) {
@@ -476,6 +496,11 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     : `<button type="button" class="btn btn-outline-success btn-sm btn-marcar-vista" data-key="${keyAttr}">
                            <i class="fas fa-check me-1"></i>Marcar como vista
                        </button>`;
+                const botonEliminar = !puedeEditar
+                    ? ''
+                    : `<button type="button" class="btn btn-outline-danger btn-sm btn-eliminar-carnet" data-key="${keyAttr}" title="Eliminar solicitud">
+                           <i class="fas fa-trash-alt me-1"></i>Eliminar
+                       </button>`;
 
                 const urlsFotos = extraerUrls(sol.fotos);
 
@@ -505,7 +530,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                 </span>
                                 ${horaFormateada ? `<span style="font-size: 0.78rem; color: #6c757d;"><i class="fas fa-clock me-1"></i>${horaFormateada}</span>` : ''}
                             </div>
-                            <div>${botonMarcar}</div>
+                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">${botonMarcar}${botonEliminar}</div>
                         </div>
                         <div class="carnet-card-body">
                             <div style="display: flex; gap: 18px; align-items: flex-start;">
@@ -627,6 +652,82 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             $btn.prop('disabled', true);
             await marcarComoVistasLista(noVistas, 'Todas marcadas como vistas');
             $btn.prop('disabled', false);
+        }
+
+        async function enviarEliminacionCarnets(items, descripcion) {
+            if (navigator.onLine) {
+                try {
+                    const geFb = _obtenerGeFb();
+                    const perfil = _obtenerPerfilActivoGE();
+                    if (!geFb || !perfil || !perfil.id) throw new Error('Firebase no disponible');
+                    const resFb = await geFb.eliminarMensajeriaItemsFirestore(perfil, 'carnets', items);
+                    if (resFb && resFb.bucketVersions) {
+                        await _guardarBucketVersionsLocal(perfil.id, resFb.bucketVersions);
+                    }
+                    return { online: true };
+                } catch (err) {
+                    console.warn('Fallo eliminación inmediata en carnets (Firebase), encolando offline:', err);
+                }
+            }
+
+            await PB_DB.agregarPendiente({
+                envioId: typeof generarEnvioId === 'function' ? generarEnvioId('carnet_del') : ('env_carnet_del_' + Date.now()),
+                autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
+                titulo: 'Eliminar Solicitud de Carnet',
+                detalle: descripcion,
+                destino: 'carnets',
+                accion: 'eliminar_carnets',
+                payload: { items }
+            });
+            return { online: false };
+        }
+
+        async function eliminarSolicitudCarnet(key, $btn) {
+            if (typeof isAdminMode === 'function' && !isAdminMode()) return;
+            const sol = listaSolicitudes.find(s => obtenerClave(s) === key);
+            if (!sol) return;
+
+            const nombre = sol.colaborador || sol.nombre || 'Colaborador';
+            const conf = await Swal.fire({
+                title: '¿Eliminar solicitud de carnet?',
+                html: `Se eliminará la solicitud de <strong>${escapeHtml(nombre)}</strong> (${escapeHtml(formatearFecha(sol.fechaSolicitud))}).<br><small class="text-muted">Esta acción no se puede deshacer.</small>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonText: 'Sí, eliminar',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#dc3545'
+            });
+            if (!conf.isConfirmed) return;
+
+            if ($btn) {
+                $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Eliminando...');
+            }
+
+            const itemPayload = [{
+                id: sol.id || '',
+                fila: sol.fila || 0,
+                fechaSolicitud: sol.fechaSolicitud || '',
+                colaborador: nombre
+            }];
+
+            listaSolicitudes = listaSolicitudes.filter(s => obtenerClave(s) !== key);
+            seleccionadasKeys.delete(key);
+            await PB_DB.guardarCache('carnets', listaSolicitudes);
+            renderSolicitudes();
+
+            const desc = `${nombre} (${formatearFecha(sol.fechaSolicitud)})`;
+            const res = await enviarEliminacionCarnets(itemPayload, desc);
+            PB_DB.notificarCambio('carnets_actualizados');
+
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: res.online ? 'success' : 'info',
+                title: res.online ? 'Solicitud eliminada' : 'Eliminada localmente (pendiente de sincronizar)',
+                showConfirmButton: false,
+                timer: 2200
+            });
         }
 
         function cargarScriptExterno(src) {

@@ -816,7 +816,7 @@ window.SUPERVISION_FB = (function () {
             displayName: nombreFinal,
             puesto: truncar((accesoCH && accesoCH.puesto) || '', 120),
             email: normalizarEmail((user && user.email) || (accesoCH && accesoCH.email) || ''),
-            photoUrl: truncar((user && user.photoURL) || '', 500),
+            photoUrl: truncar((accesoCH && accesoCH.photoUrl) || (user && user.photoURL) || '', 500),
             token: `fb:${user.uid}`
         };
     }
@@ -5943,13 +5943,30 @@ window.SUPERVISION_FB = (function () {
         const user = await waitForAuthReady();
         if (!user) throw new Error('Debes iniciar sesión para actualizar tu foto de perfil.');
         const urlLimpia = truncar(photoUrl || '', 500);
-        const path = `sup_usuarios/${user.uid}`;
+        let path = `sup_usuarios/${user.uid}`;
         try {
-            const ref = sdk.doc(db, 'sup_usuarios', user.uid);
-            await sdk.updateDoc(ref, {
-                photoUrl: urlLimpia,
-                updatedAt: sdk.serverTimestamp()
-            });
+            const supRef = sdk.doc(db, 'sup_usuarios', user.uid);
+            const supSnap = await sdk.getDoc(supRef).catch(() => null);
+            if (supSnap && supSnap.exists()) {
+                await sdk.updateDoc(supRef, {
+                    photoUrl: urlLimpia,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            } else {
+                const emailLimpio = normalizarEmail(user.email);
+                const chRef = esEmailValido(emailLimpio)
+                    ? sdk.doc(db, 'sup_capital_humano_accesos', emailLimpio)
+                    : null;
+                const chSnap = chRef ? await sdk.getDoc(chRef).catch(() => null) : null;
+                if (!chSnap || !chSnap.exists()) {
+                    throw new Error('No se encontró tu perfil de usuario para actualizar la foto.');
+                }
+                path = `sup_capital_humano_accesos/${emailLimpio}`;
+                await sdk.updateDoc(chRef, {
+                    photoUrl: urlLimpia,
+                    updatedAt: sdk.serverTimestamp()
+                });
+            }
             try {
                 await sdk.updateProfile(user, { photoURL: urlLimpia });
             } catch (eAuth) {}
@@ -6438,6 +6455,7 @@ window.SUPERVISION_FB = (function () {
             puesto: truncar(x.puesto || '', 120),
             estado: x.estado === 'Deshabilitado' ? 'Deshabilitado' : 'Activo',
             linkedUid: truncar(x.linkedUid || '', 128),
+            photoUrl: truncar(x.photoUrl || '', 500),
             updatedAtMs: extraerUpdatedAtMs(x.updatedAt) || extraerUpdatedAtMs(x.createdAt) || 0
         };
     }
@@ -6561,8 +6579,11 @@ window.SUPERVISION_FB = (function () {
 
             const batch = sdk.writeBatch(db);
             if (nuevoNorm !== viejoNorm) {
-                batch.delete(sdk.doc(db, 'sup_capital_humano_accesos', viejoNorm));
-                batch.set(sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm), {
+                const viejoRef = sdk.doc(db, 'sup_capital_humano_accesos', viejoNorm);
+                const viejoSnap = await sdk.getDoc(viejoRef).catch(() => null);
+                const prevPhoto = viejoSnap && viejoSnap.exists() ? truncar(viejoSnap.data()?.photoUrl || '', 500) : '';
+                batch.delete(viejoRef);
+                const nuevoDoc = {
                     email: nuevoNorm,
                     nombre: nombreLimpio,
                     puesto: puestoLimpio,
@@ -6570,7 +6591,9 @@ window.SUPERVISION_FB = (function () {
                     linkedUid: (provisionRes && provisionRes.uid) || '',
                     createdAt: sdk.serverTimestamp(),
                     updatedAt: sdk.serverTimestamp()
-                });
+                };
+                if (prevPhoto) nuevoDoc.photoUrl = prevPhoto;
+                batch.set(sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm), nuevoDoc);
             } else {
                 const ref = sdk.doc(db, 'sup_capital_humano_accesos', nuevoNorm);
                 const snap = await sdk.getDoc(ref);

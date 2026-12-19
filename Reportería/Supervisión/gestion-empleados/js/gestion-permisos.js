@@ -25,12 +25,18 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
         let evaluaciones = [];
         let incidentes = [];
         let solicitudesPermisos = [];
+        let paginaActualPermisos = 1;
+        let permisosPorPagina = 10;
+        let ultimosPermisosFiltrados = [];
 
         $(document).ready(async function() {
             await cargarDatosBase();
             await cargarPermisos(false);
 
-            $('#buscador-permisos').on('input', filtrarYMostrarPermisos);
+            $('#buscador-permisos').on('input', function() {
+                paginaActualPermisos = 1;
+                filtrarYMostrarPermisos();
+            });
             $('#btn-refrescar-permisos').on('click', () => cargarPermisos(true));
 
             if (syncChannel) {
@@ -158,6 +164,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             else if (estado === 'Pendiente') $('#tab-pendiente').addClass('active');
             else if (estado === 'Aprobado') $('#tab-aprobado').addClass('active');
             else if (estado === 'Rechazado') $('#tab-rechazado').addClass('active');
+            paginaActualPermisos = 1;
             filtrarYMostrarPermisos();
         }
 
@@ -187,9 +194,54 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             mostrarPermisosFiltrados(filtrados);
         }
 
+        function cambiarPaginaPermisos(nuevaPagina) {
+            const total = ultimosPermisosFiltrados.length;
+            const totalPaginas = Math.max(1, Math.ceil(total / permisosPorPagina));
+            const destino = Math.min(Math.max(1, Number(nuevaPagina) || 1), totalPaginas);
+            if (destino === paginaActualPermisos) return;
+            paginaActualPermisos = destino;
+            mostrarPermisosFiltrados(ultimosPermisosFiltrados);
+            const cont = document.getElementById('contenedor-permisos');
+            if (cont && typeof cont.scrollIntoView === 'function') {
+                cont.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
+        function cambiarTamanoPaginaPermisos(nuevoTamano) {
+            const val = parseInt(nuevoTamano, 10);
+            if (![10, 20, 50].includes(val)) return;
+            permisosPorPagina = val;
+            paginaActualPermisos = 1;
+            mostrarPermisosFiltrados(ultimosPermisosFiltrados);
+        }
+
+        function construirBotonesPaginasPermisos(paginaActual, totalPaginas) {
+            const paginas = [];
+            if (totalPaginas <= 7) {
+                for (let i = 1; i <= totalPaginas; i++) paginas.push(i);
+            } else {
+                paginas.push(1);
+                const inicio = Math.max(2, paginaActual - 1);
+                const fin = Math.min(totalPaginas - 1, paginaActual + 1);
+                if (inicio > 2) paginas.push('...');
+                for (let i = inicio; i <= fin; i++) paginas.push(i);
+                if (fin < totalPaginas - 1) paginas.push('...');
+                paginas.push(totalPaginas);
+            }
+            return paginas.map((p) => {
+                if (p === '...') {
+                    return '<span class="permisos-pag-ellipsis">…</span>';
+                }
+                const activa = p === paginaActual ? ' active' : '';
+                return `<button type="button" class="permisos-pag-btn${activa}" onclick="cambiarPaginaPermisos(${p})" ${p === paginaActual ? 'aria-current="page"' : ''}>${p}</button>`;
+            }).join('');
+        }
+
         function mostrarPermisosFiltrados(permisos) {
             const container = $('#contenedor-permisos');
             if (!permisos || permisos.length === 0) {
+                ultimosPermisosFiltrados = [];
+                paginaActualPermisos = 1;
                 container.html(`
                     <div class="text-center p-5">
                         <i class="fas fa-inbox" style="font-size: 4rem; color: #bdc3c7; display: block; margin-bottom: 15px;"></i>
@@ -205,9 +257,19 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                 return new Date(b.fechaSolicitud) - new Date(a.fechaSolicitud);
             });
 
-            let html = `<div style="max-height: 600px; overflow-y: auto; padding-right: 5px;">`;
+            ultimosPermisosFiltrados = ordenados;
+            const totalFiltrados = ordenados.length;
+            const totalPaginas = Math.max(1, Math.ceil(totalFiltrados / permisosPorPagina));
+            if (paginaActualPermisos > totalPaginas) paginaActualPermisos = totalPaginas;
+            if (paginaActualPermisos < 1) paginaActualPermisos = 1;
 
-            ordenados.forEach((permiso) => {
+            const inicioIdx = (paginaActualPermisos - 1) * permisosPorPagina;
+            const finIdx = Math.min(inicioIdx + permisosPorPagina, totalFiltrados);
+            const paginaItems = ordenados.slice(inicioIdx, finIdx);
+
+            let html = `<div class="permisos-lista-paginada">`;
+
+            paginaItems.forEach((permiso) => {
                 let estadoClass = 'estado-rechazado-bg', estadoColor = '#e74c3c';
                 if (permiso.estado === 'Pendiente') { estadoClass = 'estado-pendiente-bg'; estadoColor = '#f39c12'; }
                 else if (permiso.estado === 'Aprobado') { estadoClass = 'estado-aprobado-bg'; estadoColor = '#2ecc71'; }
@@ -308,7 +370,36 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                     </div>`;
             });
 
-            html += `</div><div class="text-muted small text-center mt-3">Mostrando <strong>${permisos.length}</strong> de <strong>${solicitudesPermisos.length}</strong> solicitudes</div>`;
+            const botonesPaginas = construirBotonesPaginasPermisos(paginaActualPermisos, totalPaginas);
+            html += `</div>
+                <div class="permisos-paginacion-bar">
+                    <div class="permisos-pag-info">
+                        Mostrando <strong>${inicioIdx + 1}–${finIdx}</strong> de <strong>${totalFiltrados}</strong> solicitudes
+                    </div>
+                    <div class="permisos-pag-controls">
+                        <label class="permisos-pag-size">
+                            <span>Por página:</span>
+                            <select class="permisos-pag-select" onchange="cambiarTamanoPaginaPermisos(this.value)" aria-label="Solicitudes por página">
+                                <option value="10" ${permisosPorPagina === 10 ? 'selected' : ''}>10</option>
+                                <option value="20" ${permisosPorPagina === 20 ? 'selected' : ''}>20</option>
+                                <option value="50" ${permisosPorPagina === 50 ? 'selected' : ''}>50</option>
+                            </select>
+                        </label>
+                        ${totalPaginas > 1 ? `
+                            <div class="permisos-pag-nav" role="navigation" aria-label="Paginación de permisos">
+                                <button type="button" class="permisos-pag-btn" onclick="cambiarPaginaPermisos(${paginaActualPermisos - 1})" ${paginaActualPermisos <= 1 ? 'disabled' : ''}>
+                                    <i class="fas fa-chevron-left"></i>
+                                    <span>Anterior</span>
+                                </button>
+                                ${botonesPaginas}
+                                <button type="button" class="permisos-pag-btn" onclick="cambiarPaginaPermisos(${paginaActualPermisos + 1})" ${paginaActualPermisos >= totalPaginas ? 'disabled' : ''}>
+                                    <span>Siguiente</span>
+                                    <i class="fas fa-chevron-right"></i>
+                                </button>
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>`;
             container.html(html);
         }
 

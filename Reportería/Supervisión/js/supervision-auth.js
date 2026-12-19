@@ -2183,11 +2183,16 @@ window.SUPERVISION_AUTH = (function () {
                             </div>
                         ` : '';
 
+                        const fotoChUrl = (c.photoUrl && /^https?:\/\//i.test(String(c.photoUrl).trim())) ? escapeHtml(String(c.photoUrl).trim()) : '';
+                        const avatarChHtml = fotoChUrl
+                            ? `<img src="${fotoChUrl}" alt="${nombreEsc}" onerror="this.remove();"><span class="pb-sup-avatar-initials">${iniciales}</span>`
+                            : `<span class="pb-sup-avatar-initials">${iniciales}</span>`;
+
                         return `
                             <div class="pb-sup-row">
                                 <div class="pb-sup-row-main">
                                     <div class="pb-sup-person">
-                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'}"><span class="pb-sup-avatar-initials">${iniciales}</span></span>
+                                        <span class="pb-sup-avatar ${activo ? '' : 'is-disabled'} ${fotoChUrl ? 'has-photo' : ''}">${avatarChHtml}</span>
                                         <div class="pb-sup-person-info">
                                             <div class="pb-sup-person-top">
                                                 <span class="pb-sup-person-name ${activo ? '' : 'is-disabled'}">${nombreEsc}</span>

@@ -2580,6 +2580,98 @@
         return { ok: true, updated: modificados, items: actualizada, version: nuevaVer, bucketVersions: nextVersions };
     }
 
+    async function eliminarMensajeriaItemsFirestore(perfil, bucketName, claves = []) {
+        if (!['sugerencias', 'carnets'].includes(bucketName)) {
+            throw new Error('Bucket no soportado para eliminar registros.');
+        }
+        const ctx = await asegurarContextoFirebase();
+        const { db, sdk, fb, user } = ctx;
+        const perfilId = normalizarTexto(perfil && perfil.id);
+        if (!perfilId) throw new Error('Perfil no seleccionado.');
+
+        const perfilRef = sdk.doc(db, 'ge_perfiles', perfilId);
+        const perfilSnap = await sdk.getDoc(perfilRef);
+        if (!perfilSnap || !perfilSnap.exists()) throw new Error('El perfil no existe.');
+        const perfilNorm = normalizarPerfilDesdeDoc(perfilId, perfilSnap.data());
+        const remoteVersions = { ...(perfilNorm.bucketVersions || bucketVersionsVacias()) };
+        const remVer = Number(remoteVersions[bucketName] || 0);
+        if (remVer === 0) return { ok: true, deleted: 0, items: [] };
+
+        const res = await leerBucketCompleto(ctx, perfilId, bucketName, Number(remoteVersions[`${bucketName}_shards`] || 1));
+        const lista = Array.isArray(res.items) ? res.items : [];
+        const listaClaves = Array.isArray(claves) ? claves : [claves];
+
+        const coincide = (item, target) => {
+            if (!target) return false;
+            if (typeof target === 'string') {
+                return normalizarTexto(item.id) === normalizarTexto(target) ||
+                    normalizarTexto(item.fecha || item.fechaSolicitud) === normalizarTexto(target);
+            }
+            if (target.id && item.id && normalizarTexto(item.id) === normalizarTexto(target.id)) return true;
+            if (target.fila && item.fila && String(item.fila) === String(target.fila)) return true;
+            const tFecha = normalizarTexto(target.fecha || target.fechaSolicitud || '');
+            const iFecha = normalizarTexto(item.fecha || item.fechaSolicitud || '');
+            const tNom = normalizarSinAcentos(target.nombre || target.colaborador || '');
+            const iNom = normalizarSinAcentos(item.nombre || item.colaborador || '');
+            if (tFecha && iFecha && tFecha === iFecha) {
+                if (!tNom || tNom === iNom) return true;
+            }
+            return false;
+        };
+
+        const eliminados = [];
+        const restante = [];
+        lista.forEach((it) => {
+            if (it && listaClaves.some((c) => coincide(it, c))) {
+                eliminados.push(it);
+            } else {
+                restante.push(it);
+            }
+        });
+
+        if (eliminados.length === 0) return { ok: true, deleted: 0, items: restante };
+
+        const ses = obtenerSesionActual() || {};
+        const autorNombre = truncar(ses.displayName || ses.supervisor || user.displayName || 'Usuario', 120);
+        const nuevaVer = remVer + 1;
+        const batch = sdk.writeBatch(db);
+        const info = escribirBucketEnBatch(batch, ctx, perfilId, bucketName, restante, nuevaVer, autorNombre);
+
+        const nextVersions = { ...remoteVersions, [bucketName]: nuevaVer };
+        if (info.shardCount > 1) nextVersions[`${bucketName}_shards`] = info.shardCount;
+        else delete nextVersions[`${bucketName}_shards`];
+        const nextCounts = { ...(perfilNorm.counts || {}), [bucketName]: info.totalCount };
+
+        batch.update(perfilRef, {
+            bucketVersions: nextVersions,
+            counts: nextCounts,
+            actualizadoEn: new Date().toISOString(),
+            updatedBy: autorNombre,
+            updatedAt: sdk.serverTimestamp()
+        });
+
+        try {
+            await batch.commit();
+        } catch (err) {
+            fb.handleFirestoreError(err, fb.OperationType.WRITE, `ge_perfiles/${perfilId}/datos/${bucketName}`);
+        }
+
+        const etiqueta = perfilNorm.ubicacion ? `${perfilNorm.proyecto} - ${perfilNorm.ubicacion}` : perfilNorm.proyecto;
+        const detalleElim = eliminados.length === 1
+            ? `Eliminó solicitud de ${eliminados[0].colaborador || eliminados[0].nombre || 'colaborador'} en ${bucketName}`
+            : `Eliminó ${eliminados.length} registro(s) de ${bucketName}`;
+        registrarHistorialFirestore({
+            perfilId,
+            perfilNombre: etiqueta,
+            modulo: bucketName === 'sugerencias' ? 'Buzón' : 'Carnets',
+            tipoCambio: 'Eliminado',
+            accion: `eliminar_${bucketName}`,
+            detalle: detalleElim
+        });
+
+        return { ok: true, deleted: eliminados.length, items: restante, version: nuevaVer, bucketVersions: nextVersions };
+    }
+
     async function actualizarEstadoPermisoFirestore(perfil, { codigo, estado, comentarioAdmin = '', motivoRechazo = '' } = {}) {
         const codLimpio = normalizarTexto(codigo).toUpperCase();
         if (!codLimpio) throw new Error('Código de permiso inválido.');
@@ -3158,6 +3250,7 @@
         obtenerMensajeriaBucketSmart,
         sincronizarMensajeriaDeltaSmart,
         marcarVistasMensajeriaFirestore,
+        eliminarMensajeriaItemsFirestore,
         actualizarEstadoPermisoFirestore,
         actualizarTemaActivoFirestore,
         registrarHistorialFirestore,

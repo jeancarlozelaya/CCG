@@ -130,7 +130,7 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
     <script src="../../../../js/endpoints.js"></script>
-    <script src="../js/perfiles.js"></script>
+    <script src="../js/perfiles.js?v=3.6.23"></script>
     <script src="../js/config.js"></script>
     <script src="../js/db.js"></script>
     <script>
@@ -155,6 +155,13 @@
                 const idx = parseInt($(this).data('index'), 10);
                 if (!isNaN(idx)) {
                     await marcarUnaComoVista(idx, $(this));
+                }
+            });
+
+            $(document).on('click', '.btn-eliminar-sugerencia', async function() {
+                const idx = parseInt($(this).data('index'), 10);
+                if (!isNaN(idx)) {
+                    await eliminarSugerencia(idx, $(this));
                 }
             });
 
@@ -253,6 +260,21 @@
             return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
         }
 
+        function _puedeEliminarSugerencias() {
+            try {
+                if (window.PB_PERFILES && typeof window.PB_PERFILES.puedeEliminarPermisosYBuzon === 'function') {
+                    return window.PB_PERFILES.puedeEliminarPermisosYBuzon();
+                }
+                const auth = (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH)
+                    ? window.parent.SUPERVISION_AUTH
+                    : window.SUPERVISION_AUTH;
+                const ses = auth && typeof auth.getSession === 'function' ? auth.getSession() : null;
+                return Boolean(ses && ses.role === 'admin' && String(ses.email || '').trim().toLowerCase() === 'jromero@grupomacdel.com');
+            } catch (e) {
+                return false;
+            }
+        }
+
         async function _guardarBucketVersionsLocal(perfilId, bucketVersions) {
             if (!perfilId || !bucketVersions) return;
             try {
@@ -332,26 +354,38 @@
         }
 
         async function aplicarPendientesLocales(lista) {
-            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon' && (p.accion === 'marcar_vista' || p.accion === 'marcar_vista_buzon'));
+            const pendientes = (await PB_DB.obtenerPendientes()).filter(p => p.destino === 'buzon');
             if (pendientes.length === 0) return lista;
 
-            const idsPend = new Set();
-            const filasPend = new Set();
-            const fechasPend = new Set();
+            const idsVista = new Set();
+            const filasVista = new Set();
+            const fechasVista = new Set();
+            const idsElim = new Set();
+            const filasElim = new Set();
+            const fechasElim = new Set();
             pendientes.forEach(p => {
-                (p.payload.items || []).forEach(it => {
-                    if (it.id) idsPend.add(String(it.id));
-                    if (it.fila) filasPend.add(Number(it.fila));
-                    if (it.fecha) fechasPend.add(String(it.fecha));
+                const esElim = p.accion === 'eliminar_sugerencias';
+                ((p.payload && p.payload.items) || []).forEach(it => {
+                    if (esElim) {
+                        if (it.id) idsElim.add(String(it.id));
+                        if (it.fila) filasElim.add(Number(it.fila));
+                        if (it.fecha) fechasElim.add(String(it.fecha));
+                    } else {
+                        if (it.id) idsVista.add(String(it.id));
+                        if (it.fila) filasVista.add(Number(it.fila));
+                        if (it.fecha) fechasVista.add(String(it.fecha));
+                    }
                 });
             });
 
-            return lista.map(s => {
-                if ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fecha && fechasPend.has(String(s.fecha)))) {
-                    return { ...s, vista: true };
-                }
-                return s;
-            });
+            return lista
+                .filter(s => !((s.id && idsElim.has(String(s.id))) || (s.fila && filasElim.has(Number(s.fila))) || (s.fecha && fechasElim.has(String(s.fecha)))))
+                .map(s => {
+                    if ((s.id && idsVista.has(String(s.id))) || (s.fila && filasVista.has(Number(s.fila))) || (s.fecha && fechasVista.has(String(s.fecha)))) {
+                        return { ...s, vista: true };
+                    }
+                    return s;
+                });
         }
 
         async function cargarSugerencias(forzarRed = false) {
@@ -469,6 +503,12 @@
                            <i class="fas fa-check me-1"></i>Marcar como vista
                        </button>`;
 
+                const botonEliminar = _puedeEliminarSugerencias()
+                    ? `<button type="button" class="btn btn-outline-danger btn-sm btn-eliminar-sugerencia" data-index="${idx}" title="Eliminar sugerencia">
+                           <i class="fas fa-trash-alt me-1"></i>Eliminar
+                       </button>`
+                    : '';
+
                 html += `
                     <div class="sugerencia-card-modern ${esVista ? '' : 'no-vista'}">
                         <div class="card-header-modern">
@@ -482,7 +522,7 @@
                                 </span>
                                 ${horaFormateada ? `<span style="font-size: 0.75rem; color: #6c757d;"><i class="fas fa-clock me-1"></i>${horaFormateada}</span>` : ''}
                             </div>
-                            <div>${botonMarcar}</div>
+                            <div class="d-flex align-items-center gap-2 flex-wrap">${botonMarcar}${botonEliminar}</div>
                         </div>
                         <div class="card-body-modern">
                             <div style="display: flex; gap: 15px; align-items: flex-start;">
@@ -586,6 +626,90 @@
                 position: 'top-end',
                 icon: res.online ? 'success' : 'info',
                 title: res.online ? 'Todas marcadas como vistas' : 'Guardado en cola para sincronizar',
+                showConfirmButton: false,
+                timer: 2200
+            });
+        }
+
+        async function enviarEliminacionSugerencias(items, descripcion) {
+            if (navigator.onLine) {
+                try {
+                    const geFb = _obtenerGeFb();
+                    const perfil = _obtenerPerfilActivoGE();
+                    if (!geFb || !perfil || !perfil.id || typeof geFb.eliminarMensajeriaItemsFirestore !== 'function') {
+                        throw new Error('Firebase no disponible');
+                    }
+                    const resFb = await geFb.eliminarMensajeriaItemsFirestore(perfil, 'sugerencias', items);
+                    if (resFb && resFb.bucketVersions) {
+                        await _guardarBucketVersionsLocal(perfil.id, resFb.bucketVersions);
+                    }
+                    return { online: true };
+                } catch (err) {
+                    const msg = (err && err.message) || '';
+                    if (/Solo el administrador principal|permission|denied/i.test(msg)) {
+                        throw err;
+                    }
+                    console.warn('Fallo eliminación inmediata de sugerencia en Firebase, encolando offline:', err);
+                }
+            }
+
+            await PB_DB.agregarPendiente({
+                envioId: typeof generarEnvioId === 'function' ? generarEnvioId('buzon_del') : ('env_buzon_del_' + Date.now()),
+                autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
+                titulo: 'Eliminar Sugerencia del Buzón',
+                detalle: descripcion,
+                destino: 'buzon',
+                accion: 'eliminar_sugerencias',
+                payload: { items }
+            });
+            return { online: false };
+        }
+
+        async function eliminarSugerencia(idx, $btn) {
+            if (!_puedeEliminarSugerencias()) return;
+            const sug = listaSugerencias[idx];
+            if (!sug) return;
+
+            const nombreMostrar = sug.nombre || 'Anónimo';
+            const conf = await Swal.fire({
+                title: '¿Eliminar sugerencia?',
+                html: `<p class="mb-1">Se eliminará permanentemente esta sugerencia enviada por <strong>${escapeHtml(nombreMostrar)}</strong>.</p>
+                       <p class="small text-muted mb-0">Esta acción no se puede deshacer.</p>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                confirmButtonText: '<i class="fas fa-trash-alt me-1"></i>Sí, eliminar',
+                cancelButtonText: 'Cancelar'
+            });
+            if (!conf.isConfirmed) return;
+
+            if ($btn) {
+                $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Eliminando...');
+            }
+
+            const item = [{ id: sug.id || '', fila: sug.fila || 0, fecha: sug.fecha || '', nombre: sug.nombre || '' }];
+            let res;
+            try {
+                res = await enviarEliminacionSugerencias(item, `${nombreMostrar} (${formatearFecha(sug.fecha)})`);
+            } catch (err) {
+                if ($btn) {
+                    $btn.prop('disabled', false).html('<i class="fas fa-trash-alt me-1"></i>Eliminar');
+                }
+                Swal.fire('Sin permiso', (err && err.message) || 'No tienes permiso para eliminar esta sugerencia.', 'error');
+                return;
+            }
+
+            listaSugerencias.splice(idx, 1);
+            await PB_DB.guardarCache('sugerencias', listaSugerencias);
+            renderSugerencias(listaSugerencias);
+            PB_DB.notificarCambio('sugerencias_actualizadas');
+
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: res.online ? 'success' : 'info',
+                title: res.online ? 'Sugerencia eliminada' : 'Eliminación guardada (pendiente de sincronizar)',
                 showConfirmButton: false,
                 timer: 2200
             });

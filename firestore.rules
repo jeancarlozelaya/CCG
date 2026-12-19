@@ -56,6 +56,12 @@ service cloud.firestore {
         ];
     }
 
+    function isPrimaryOwnerAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        authEmailLower() == 'jromero@grupomacdel.com';
+    }
+
     function isDesignatedAdmin() {
       return isVerifiedUser() &&
         request.auth.token.email is string &&
@@ -169,6 +175,10 @@ service cloud.firestore {
 
     function isEncuestasBucket(bucketId) {
       return bucketId is string && bucketId.matches('^encuestas(_[2-9])?$');
+    }
+
+    function isPermisosOrSugerenciasBucket(bucketId) {
+      return bucketId is string && bucketId.matches('^(permisos|sugerencias)(_[2-9])?$');
     }
 
     function isValidPermisoCodigo(codigo) {
@@ -1224,19 +1234,16 @@ service cloud.firestore {
       match /datos/{bucketId} {
         allow get: if isValidId(perfilId) && isValidGeBucketId(bucketId) && (
           isAdmin() ||
+          isAuthorizedCapitalHumano() ||
           (
-            !isEncuestasBucket(bucketId) && (
-              isAuthorizedCapitalHumano() ||
+            !isEncuestasBucket(bucketId) &&
+            isActiveUser() &&
+            exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
+            (
+              userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) ||
               (
-                isActiveUser() &&
-                exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
-                (
-                  userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) ||
-                  (
-                    isComodinesPerfilData(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
-                    bucketId.matches('^activos(_[2-9])?$')
-                  )
-                )
+                isComodinesPerfilData(get(/databases/$(database)/documents/ge_perfiles/$(perfilId)).data) &&
+                bucketId.matches('^activos(_[2-9])?$')
               )
             )
           )
@@ -1263,6 +1270,11 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/ge_perfiles/$(perfilId)) &&
           (
+            !isPermisosOrSugerenciasBucket(bucketId) ||
+            isPrimaryOwnerAdmin() ||
+            (incoming().items.size() >= existing().items.size() && incoming().count >= existing().count)
+          ) &&
+          (
             (isVerifiedUser() && isAdmin()) ||
             (
               !isEncuestasBucket(bucketId) &&
@@ -1276,6 +1288,7 @@ service cloud.firestore {
       match /bienestar_inbox/{itemId} {
         allow get: if isValidId(perfilId) && isValidId(itemId) && (
           isAdmin() ||
+          isAuthorizedCapitalHumano() ||
           (
             isActiveUser() &&
             existing().tipo != 'encuesta' &&
@@ -1285,6 +1298,7 @@ service cloud.firestore {
         );
         allow list: if isValidId(perfilId) && (
           isAdmin() ||
+          isAuthorizedCapitalHumano() ||
           (
             isActiveUser() &&
             resource.data.tipo in ['sugerencia', 'permiso', 'carnet', 'examen'] &&
@@ -1435,7 +1449,7 @@ service cloud.firestore {
             userAllowedInGePerfil(get(/databases/$(database)/documents/ge_perfiles/$(existing().perfilId)).data)
           )
         );
-      allow delete: if isVerifiedUser() && isAdmin() && isValidPermisoCodigo(codigo);
+      allow delete: if isValidPermisoCodigo(codigo) && isPrimaryOwnerAdmin();
     }
   }
 }

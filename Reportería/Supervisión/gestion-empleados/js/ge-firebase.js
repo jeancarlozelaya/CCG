@@ -2248,18 +2248,39 @@
         return mapa;
     }
 
+    const EMAIL_ADMIN_ELIMINACION_EXCLUSIVA = 'jromero@grupomacdel.com';
+
+    function esAdminEliminacionExclusiva(user) {
+        const ses = obtenerSesionActual() || {};
+        const rol = normalizarTexto(ses.role || '').toLowerCase();
+        const email = normalizarTexto((user && user.email) || ses.email || '').toLowerCase();
+        return rol === 'admin' && email === EMAIL_ADMIN_ELIMINACION_EXCLUSIVA;
+    }
+
+    function combinarPendientesLecturaBucket(bucketName, itemsBase, pendientesRaw, mapaIdentidad) {
+        const base = Array.isArray(itemsBase) ? [...itemsBase] : [];
+        if (!Array.isArray(pendientesRaw) || pendientesRaw.length === 0) return base;
+        const claves = new Set(base.map((it) => claveUnicaMensajeria(bucketName, it)).filter(Boolean));
+        pendientesRaw.forEach((entry) => {
+            const itemNorm = normalizarItemMensajeria(bucketName, entry.payload, mapaIdentidad);
+            const k = claveUnicaMensajeria(bucketName, itemNorm);
+            if (!k || !claves.has(k)) {
+                if (k) claves.add(k);
+                base.unshift(itemNorm);
+            }
+        });
+        return base;
+    }
+
     async function compactarInboxBienestar(ctx, perfilId, perfilNorm, activosLocal = null) {
         const { db, sdk, user } = ctx;
         const ses = obtenerSesionActual() || {};
         const rol = normalizarTexto(ses.role || 'supervisor').toLowerCase();
         const esAdmin = rol === 'admin';
         const esCH = rol === 'capital_humano' || Boolean(ses.isCapitalHumano);
-        if (esCH) {
-            return { compacted: 0, bucketsUpdated: {}, bucketVersions: perfilNorm.bucketVersions };
-        }
 
         const inboxCol = sdk.collection(db, 'ge_perfiles', perfilId, 'bienestar_inbox');
-        const qInbox = esAdmin
+        const qInbox = (esAdmin || esCH)
             ? sdk.query(inboxCol, sdk.limit(100))
             : sdk.query(inboxCol, sdk.where('tipo', 'in', ['sugerencia', 'permiso', 'carnet', 'examen']), sdk.limit(100));
 
@@ -2284,7 +2305,7 @@
             const tipo = normalizarTexto(d.tipo).toLowerCase();
             const bucketDest = TIPO_INBOX_A_BUCKET[tipo];
             if (!bucketDest) return;
-            if (bucketDest === 'encuestas' && !esAdmin) return;
+            if (bucketDest === 'encuestas' && !esAdmin && !esCH) return;
             const payload = (d.payload && typeof d.payload === 'object') ? { ...d.payload } : {};
             if (!payload.id && bucketDest !== 'permisos') payload.id = docSnap.id;
             if (!payload.identidad && payload.nombre) necesitaActivos = true;
@@ -2304,6 +2325,17 @@
                 const resAct = await leerBucketCompleto(ctx, perfilId, 'activos', Number((perfilNorm.bucketVersions || {}).activos_shards || 1));
                 mapaIdentidad = construirMapaIdentidades(resAct.items || []);
             } catch (e) {}
+        }
+
+        // Capital Humano es de solo lectura: fusionar pendientes en memoria sin escribir ni borrar inbox
+        if (esCH) {
+            return {
+                compacted: 0,
+                bucketsUpdated: {},
+                pendingByBucket: porBucket,
+                mapaIdentidad,
+                bucketVersions: perfilNorm.bucketVersions
+            };
         }
 
         const remoteVersions = { ...(perfilNorm.bucketVersions || bucketVersionsVacias()) };
@@ -2365,9 +2397,11 @@
             throw new Error(`Bucket de mensajería inválido: ${bucketName}`);
         }
         const ses = obtenerSesionActual() || {};
-        const esAdmin = normalizarTexto(ses.role || '').toLowerCase() === 'admin';
-        if (bucketName === 'encuestas' && !esAdmin) {
-            throw new Error('Acceso restringido: solo administradores pueden consultar Registro de Encuestas.');
+        const rol = normalizarTexto(ses.role || '').toLowerCase();
+        const esAdmin = rol === 'admin';
+        const esCH = rol === 'capital_humano' || Boolean(ses.isCapitalHumano);
+        if (bucketName === 'encuestas' && !esAdmin && !esCH) {
+            throw new Error('Acceso restringido: solo administradores y Capital Humano pueden consultar Registro de Encuestas.');
         }
 
         const ctx = await asegurarContextoFirebase();
@@ -2381,11 +2415,14 @@
         }
         const perfilNorm = normalizarPerfilDesdeDoc(perfilId, perfilSnap.data());
 
-        // Compactar bandeja entrante de Gestión y Bienestar si aplica
+        // Compactar bandeja entrante de Gestión y Bienestar si aplica (o fusionar en lectura para Capital Humano)
         let versionesActuales = { ...(perfilNorm.bucketVersions || bucketVersionsVacias()) };
         let itemsDesdeCompactacion = null;
         const comp = await compactarInboxBienestar(ctx, perfilId, perfilNorm, opciones.activosLocal || null);
         versionesActuales = comp.bucketVersions || versionesActuales;
+        const pendientesLectura = (comp.pendingByBucket && Array.isArray(comp.pendingByBucket[bucketName]))
+            ? comp.pendingByBucket[bucketName]
+            : null;
         if (comp.bucketsUpdated && Array.isArray(comp.bucketsUpdated[bucketName])) {
             itemsDesdeCompactacion = comp.bucketsUpdated[bucketName];
         }
@@ -2402,8 +2439,11 @@
         }
 
         if (remVer === 0) {
+            const mergedVacio = pendientesLectura
+                ? combinarPendientesLecturaBucket(bucketName, [], pendientesLectura, comp.mapaIdentidad)
+                : [];
             return {
-                items: [],
+                items: mergedVacio,
                 version: 0,
                 temaActivo: perfilNorm.temaActivo,
                 bucketVersions: versionesActuales,
@@ -2416,18 +2456,24 @@
             : -1;
         if (!opciones.forzarRed && Array.isArray(opciones.cacheLocal) && locVer === remVer) {
             registrarAhorroCache(fb, 1);
+            const itemsCache = pendientesLectura
+                ? combinarPendientesLecturaBucket(bucketName, opciones.cacheLocal, pendientesLectura, comp.mapaIdentidad)
+                : opciones.cacheLocal;
             return {
-                items: opciones.cacheLocal,
+                items: itemsCache,
                 version: remVer,
                 temaActivo: perfilNorm.temaActivo,
                 bucketVersions: versionesActuales,
-                fromCache: true
+                fromCache: !pendientesLectura
             };
         }
 
         const res = await leerBucketCompleto(ctx, perfilId, bucketName, Number(versionesActuales[`${bucketName}_shards`] || 1));
+        const itemsFinales = pendientesLectura
+            ? combinarPendientesLecturaBucket(bucketName, res.items || [], pendientesLectura, comp.mapaIdentidad)
+            : (res.items || []);
         return {
-            items: res.items || [],
+            items: itemsFinales,
             version: remVer,
             temaActivo: perfilNorm.temaActivo,
             bucketVersions: versionesActuales,
@@ -2442,8 +2488,10 @@
         if (!perfilId) return { ok: false };
 
         const ses = obtenerSesionActual() || {};
-        const esAdmin = normalizarTexto(ses.role || '').toLowerCase() === 'admin';
-        const bucketsPermitidos = esAdmin
+        const rol = normalizarTexto(ses.role || '').toLowerCase();
+        const esAdmin = rol === 'admin';
+        const esCH = rol === 'capital_humano' || Boolean(ses.isCapitalHumano);
+        const bucketsPermitidos = (esAdmin || esCH)
             ? MENSAJERIA_BUCKETS
             : ['sugerencias', 'carnets', 'permisos', 'examenes'];
 
@@ -2460,6 +2508,7 @@
         let omitidos = 0;
 
         await Promise.all(bucketsPermitidos.map(async (b) => {
+            const pendLect = (comp.pendingByBucket && Array.isArray(comp.pendingByBucket[b])) ? comp.pendingByBucket[b] : null;
             if (comp.bucketsUpdated && Array.isArray(comp.bucketsUpdated[b])) {
                 resultado[b] = comp.bucketsUpdated[b];
                 descargados++;
@@ -2468,18 +2517,24 @@
             const remVer = Number(remoteVersions[b] || 0);
             const locVer = Number(localVersions[b] !== undefined ? localVersions[b] : -1);
             if (remVer === 0) {
-                resultado[b] = [];
+                resultado[b] = pendLect
+                    ? combinarPendientesLecturaBucket(b, [], pendLect, comp.mapaIdentidad)
+                    : [];
                 omitidos++;
                 return;
             }
             if (!opciones.forzarTodos && locVer === remVer && opciones.cacheLocal && Array.isArray(opciones.cacheLocal[b])) {
-                resultado[b] = opciones.cacheLocal[b];
+                resultado[b] = pendLect
+                    ? combinarPendientesLecturaBucket(b, opciones.cacheLocal[b], pendLect, comp.mapaIdentidad)
+                    : opciones.cacheLocal[b];
                 omitidos++;
                 return;
             }
             descargados++;
             const res = await leerBucketCompleto(ctx, perfilId, b, Number(remoteVersions[`${b}_shards`] || 1));
-            resultado[b] = res.items || [];
+            resultado[b] = pendLect
+                ? combinarPendientesLecturaBucket(b, res.items || [], pendLect, comp.mapaIdentidad)
+                : (res.items || []);
         }));
 
         if (omitidos > 0) registrarAhorroCache(fb, omitidos);
@@ -2586,6 +2641,9 @@
         }
         const ctx = await asegurarContextoFirebase();
         const { db, sdk, fb, user } = ctx;
+        if (bucketName === 'sugerencias' && !esAdminEliminacionExclusiva(user)) {
+            throw new Error('Solo el administrador principal (jromero@grupomacdel.com) puede eliminar sugerencias del buzón.');
+        }
         const perfilId = normalizarTexto(perfil && perfil.id);
         if (!perfilId) throw new Error('Perfil no seleccionado.');
 
@@ -2657,8 +2715,9 @@
         }
 
         const etiqueta = perfilNorm.ubicacion ? `${perfilNorm.proyecto} - ${perfilNorm.ubicacion}` : perfilNorm.proyecto;
+        const tipoTexto = bucketName === 'sugerencias' ? 'sugerencia' : 'solicitud';
         const detalleElim = eliminados.length === 1
-            ? `Eliminó solicitud de ${eliminados[0].colaborador || eliminados[0].nombre || 'colaborador'} en ${bucketName}`
+            ? `Eliminó ${tipoTexto} de ${eliminados[0].colaborador || eliminados[0].nombre || 'colaborador'} en ${bucketName}`
             : `Eliminó ${eliminados.length} registro(s) de ${bucketName}`;
         registrarHistorialFirestore({
             perfilId,
@@ -2670,6 +2729,83 @@
         });
 
         return { ok: true, deleted: eliminados.length, items: restante, version: nuevaVer, bucketVersions: nextVersions };
+    }
+
+    async function eliminarPermisoFirestore(perfil, codigo) {
+        const codLimpio = normalizarTexto(codigo).toUpperCase();
+        if (!codLimpio) throw new Error('Código de permiso inválido.');
+
+        const ctx = await asegurarContextoFirebase();
+        const { db, sdk, fb, user } = ctx;
+        if (!esAdminEliminacionExclusiva(user)) {
+            throw new Error('Solo el administrador principal (jromero@grupomacdel.com) puede eliminar solicitudes de permiso.');
+        }
+        const perfilId = normalizarTexto(perfil && perfil.id);
+        if (!perfilId) throw new Error('Perfil no seleccionado.');
+
+        const perfilRef = sdk.doc(db, 'ge_perfiles', perfilId);
+        const perfilSnap = await sdk.getDoc(perfilRef);
+        if (!perfilSnap || !perfilSnap.exists()) throw new Error('El perfil no existe.');
+        const perfilNorm = normalizarPerfilDesdeDoc(perfilId, perfilSnap.data());
+        const remoteVersions = { ...(perfilNorm.bucketVersions || bucketVersionsVacias()) };
+        const remVer = Number(remoteVersions.permisos || 0);
+        if (remVer === 0) return { ok: true, deleted: 0, items: [] };
+
+        const res = await leerBucketCompleto(ctx, perfilId, 'permisos', Number(remoteVersions.permisos_shards || 1));
+        const lista = Array.isArray(res.items) ? res.items : [];
+
+        let eliminado = null;
+        const restante = [];
+        lista.forEach((p) => {
+            if (p && normalizarTexto(p.codigo).toUpperCase() === codLimpio) {
+                eliminado = p;
+            } else {
+                restante.push(p);
+            }
+        });
+
+        if (!eliminado) return { ok: true, deleted: 0, items: restante };
+
+        const ses = obtenerSesionActual() || {};
+        const autorNombre = truncar(ses.displayName || ses.supervisor || user.displayName || 'Usuario', 120);
+        const nuevaVer = remVer + 1;
+        const batch = sdk.writeBatch(db);
+        const info = escribirBucketEnBatch(batch, ctx, perfilId, 'permisos', restante, nuevaVer, autorNombre);
+
+        const nextVersions = { ...remoteVersions, permisos: nuevaVer };
+        if (info.shardCount > 1) nextVersions.permisos_shards = info.shardCount;
+        else delete nextVersions.permisos_shards;
+        const nextCounts = { ...(perfilNorm.counts || {}), permisos: info.totalCount };
+
+        batch.update(perfilRef, {
+            bucketVersions: nextVersions,
+            counts: nextCounts,
+            actualizadoEn: new Date().toISOString(),
+            updatedBy: autorNombre,
+            updatedAt: sdk.serverTimestamp()
+        });
+
+        if (/^[A-Z0-9-]{5,16}$/.test(codLimpio)) {
+            batch.delete(sdk.doc(db, 'ge_permisos_estado', codLimpio));
+        }
+
+        try {
+            await batch.commit();
+        } catch (err) {
+            fb.handleFirestoreError(err, fb.OperationType.DELETE, `ge_perfiles/${perfilId}/datos/permisos`);
+        }
+
+        const etiqueta = perfilNorm.ubicacion ? `${perfilNorm.proyecto} - ${perfilNorm.ubicacion}` : perfilNorm.proyecto;
+        registrarHistorialFirestore({
+            perfilId,
+            perfilNombre: etiqueta,
+            modulo: 'Permisos',
+            tipoCambio: 'Eliminado',
+            accion: 'eliminar_permiso',
+            detalle: `Eliminó permiso ${codLimpio} (${eliminado.colaborador || eliminado.nombre || 'colaborador'})`
+        });
+
+        return { ok: true, deleted: 1, items: restante, version: nuevaVer, bucketVersions: nextVersions };
     }
 
     async function actualizarEstadoPermisoFirestore(perfil, { codigo, estado, comentarioAdmin = '', motivoRechazo = '' } = {}) {
@@ -3251,6 +3387,7 @@
         sincronizarMensajeriaDeltaSmart,
         marcarVistasMensajeriaFirestore,
         eliminarMensajeriaItemsFirestore,
+        eliminarPermisoFirestore,
         actualizarEstadoPermisoFirestore,
         actualizarTemaActivoFirestore,
         registrarHistorialFirestore,

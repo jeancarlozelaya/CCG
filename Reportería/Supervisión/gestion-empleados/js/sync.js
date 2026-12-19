@@ -352,12 +352,16 @@ const PB_SYNC = {
         // 1. Mensajería (Permisos / Buzón / Carnets) -> Firebase Firestore
         if (item.destino === 'permisos') {
             const p = item.payload || {};
-            await geFb.actualizarEstadoPermisoFirestore(perfil, {
-                codigo: p.codigo,
-                estado: p.estado,
-                motivoRechazo: p.motivoRechazo || p.comentarioAdmin || '',
-                comentarioAdmin: p.comentarioAdmin || p.motivoRechazo || ''
-            });
+            if (item.accion === 'eliminar_permiso') {
+                await geFb.eliminarPermisoFirestore(perfil, p.codigo);
+            } else {
+                await geFb.actualizarEstadoPermisoFirestore(perfil, {
+                    codigo: p.codigo,
+                    estado: p.estado,
+                    motivoRechazo: p.motivoRechazo || p.comentarioAdmin || '',
+                    comentarioAdmin: p.comentarioAdmin || p.motivoRechazo || ''
+                });
+            }
             return;
         }
 
@@ -370,7 +374,11 @@ const PB_SYNC = {
             } else {
                 claves = [p];
             }
-            await geFb.marcarVistasMensajeriaFirestore(perfil, 'sugerencias', claves);
+            if (item.accion === 'eliminar_sugerencias') {
+                await geFb.eliminarMensajeriaItemsFirestore(perfil, 'sugerencias', claves);
+            } else {
+                await geFb.marcarVistasMensajeriaFirestore(perfil, 'sugerencias', claves);
+            }
             return;
         }
 

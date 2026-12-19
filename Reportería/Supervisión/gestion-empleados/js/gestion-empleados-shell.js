@@ -616,17 +616,29 @@
                 if (Array.isArray(res.datos.sugerencias)) {
                     let lista = res.datos.sugerencias;
                     if (pendBuzon.length > 0) {
-                        const idsPend = new Set();
-                        const filasPend = new Set();
-                        const fechasPend = new Set();
+                        const idsVista = new Set();
+                        const filasVista = new Set();
+                        const fechasVista = new Set();
+                        const idsElim = new Set();
+                        const filasElim = new Set();
+                        const fechasElim = new Set();
                         pendBuzon.forEach(p => {
+                            const esElim = p.accion === 'eliminar_sugerencias';
                             (p.payload && p.payload.items || []).forEach(it => {
-                                if (it.id) idsPend.add(String(it.id));
-                                if (it.fila) filasPend.add(Number(it.fila));
-                                if (it.fecha) fechasPend.add(String(it.fecha));
+                                if (esElim) {
+                                    if (it.id) idsElim.add(String(it.id));
+                                    if (it.fila) filasElim.add(Number(it.fila));
+                                    if (it.fecha) fechasElim.add(String(it.fecha));
+                                } else {
+                                    if (it.id) idsVista.add(String(it.id));
+                                    if (it.fila) filasVista.add(Number(it.fila));
+                                    if (it.fecha) fechasVista.add(String(it.fecha));
+                                }
                             });
                         });
-                        lista = lista.map(s => ((s.id && idsPend.has(String(s.id))) || (s.fila && filasPend.has(Number(s.fila))) || (s.fecha && fechasPend.has(String(s.fecha)))) ? { ...s, vista: true } : s);
+                        lista = lista
+                            .filter(s => !((s.id && idsElim.has(String(s.id))) || (s.fila && filasElim.has(Number(s.fila))) || (s.fecha && fechasElim.has(String(s.fecha)))))
+                            .map(s => ((s.id && idsVista.has(String(s.id))) || (s.fila && filasVista.has(Number(s.fila))) || (s.fecha && fechasVista.has(String(s.fecha)))) ? { ...s, vista: true } : s);
                     }
                     await PB_DB.guardarCache('sugerencias', lista);
                     sugerenciasBuzon = lista;
@@ -765,7 +777,7 @@
             const btnCrearPrimero = document.getElementById('btn-crear-primer-perfil');
             if (adminActions) adminActions.style.display = (esAdmin && !esCH) ? 'flex' : 'none';
             if (navAudit) navAudit.style.display = esAdmin ? '' : 'none';
-            if (navEncuestas) navEncuestas.style.display = esAdmin ? '' : 'none';
+            if (navEncuestas) navEncuestas.style.display = (esAdmin || esCH) ? '' : 'none';
             if (btnCrearPrimero) btnCrearPrimero.style.display = (esAdmin && !esCH) ? 'inline-flex' : 'none';
 
             document.body.classList.toggle('pb-ch-view', Boolean(esCH));
@@ -1235,193 +1247,6 @@
             });
         }
 
-        // ==================== MIGRADOR SOLO-LECTURA DE MENSAJERÍA CCG (SOLO ADMIN) ====================
-        async function abrirModalMigrarCCG() {
-            if (!window.PB_PERFILES || !window.PB_PERFILES.esAdmin()) return;
-            if (!window.PB_GE_FB || typeof window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG !== 'function' || typeof window.PB_GE_FB.migrarMensajeriaCCG !== 'function') {
-                Swal.fire({ icon: 'error', title: 'Módulo no disponible', text: 'Recarga la página para habilitar el migrador de Mensajería.' });
-                return;
-            }
-            if (!navigator.onLine) {
-                Swal.fire({ icon: 'warning', title: 'Sin conexión', text: 'Necesitas conexión a internet para copiar la Mensajería desde el CCG.' });
-                return;
-            }
-
-            const existentes = (window.PB_PERFILES.listarTodos() || []);
-            if (existentes.length === 0) {
-                Swal.fire({ icon: 'warning', title: 'Sin perfiles destino', text: 'Primero crea un perfil de proyecto para poder copiar la Mensajería del CCG.' });
-                return;
-            }
-
-            $('#loadingMessage h4').text('Por favor espera un momento...');
-            $('#loadingMessage p').text('');
-            $('#overlay').css('display', 'flex');
-
-            let vistaPrevia = null;
-            try {
-                vistaPrevia = await window.PB_GE_FB.obtenerVistaPreviaMensajeriaCCG();
-            } catch (err) {
-                $('#overlay').hide();
-                Swal.fire({
-                    icon: 'error',
-                    title: 'No se pudo leer la Mensajería del CCG',
-                    text: err.message || 'Verifica tu conexión e intenta nuevamente.'
-                });
-                return;
-            }
-            $('#overlay').hide();
-
-            const conteos = vistaPrevia.conteos || {};
-            const errores = Array.isArray(vistaPrevia.errores) ? vistaPrevia.errores : [];
-            const activoActual = window.PB_PERFILES.obtenerActivo();
-
-            const resumenItems = [
-                { lbl: 'Sugerencias', val: conteos.sugerencias || 0, icon: 'fa-comment-dots', color: '#2563eb' },
-                { lbl: 'Carnets', val: conteos.carnets || 0, icon: 'fa-id-badge', color: '#059669' },
-                { lbl: 'Permisos', val: conteos.permisos || 0, icon: 'fa-file-alt', color: '#d97706' },
-                { lbl: 'Participación', val: conteos.examenes || 0, icon: 'fa-graduation-cap', color: '#7c3aed' },
-                { lbl: 'Encuestas', val: conteos.encuestas || 0, icon: 'fa-clipboard-list', color: '#0284c7' }
-            ];
-
-            const gridResumen = resumenItems.map(it => `
-                <div class="col-6 col-sm-4">
-                    <div class="border rounded p-2 text-center h-100" style="background:rgba(148,163,184,0.06);">
-                        <div class="small text-muted"><i class="fas ${it.icon} me-1" style="color:${it.color};"></i>${it.lbl}</div>
-                        <div class="fw-bold fs-6">${it.val}</div>
-                    </div>
-                </div>`).join('');
-
-            const ccgMatch = existentes.find(p => /ccg/i.test(p.proyecto || ''));
-            const idPreseleccionado = (ccgMatch && ccgMatch.id) || (activoActual && activoActual.id) || (existentes[0] && existentes[0].id) || '';
-
-            const opcionesExistentes = existentes.map(p => {
-                const et = escapeHtml(window.PB_PERFILES.formatearEtiqueta(p));
-                const sel = p.id === idPreseleccionado ? ' selected' : '';
-                return `<option value="${escapeHtml(p.id)}"${sel}>${et}</option>`;
-            }).join('');
-
-            const alertaErroresHtml = errores.length > 0
-                ? `<div class="alert alert-warning py-2 px-3 small mb-3">
-                       <i class="fas fa-exclamation-triangle me-1"></i>
-                       <strong>Aviso en algunos módulos:</strong><br>${errores.map(e => escapeHtml(e)).join('<br>')}
-                   </div>`
-                : '';
-
-            const res = await Swal.fire({
-                title: 'Migrar Mensajería desde CCG',
-                width: '650px',
-                html: `
-                    <div class="text-start">
-                        <div class="alert alert-info py-2 px-3 small mb-3">
-                            <i class="fas fa-shield-alt me-1"></i>
-                            <strong>Solo lectura en CCG:</strong> El script y las hojas originales del CCG <strong>no se modifican</strong>. Se copiará únicamente la <strong>Mensajería</strong> (<b>${vistaPrevia.total}</b> registros encontrados, conservando enlaces de fotos/PDF en Google Drive y sin firmas) hacia Firebase.
-                        </div>
-                        ${alertaErroresHtml}
-                        <div class="row g-2 mb-3 justify-content-center">${gridResumen}</div>
-
-                        <div class="mb-3">
-                            <label class="form-label fw-bold small mb-1">Perfil destino en Firebase *</label>
-                            <select id="ccg-perfil-destino" class="form-select form-select-sm">${opcionesExistentes}</select>
-                        </div>
-
-                        <div class="mb-1">
-                            <label class="form-label fw-bold small mb-1">Modo de copia</label>
-                            <div class="d-flex flex-column gap-1 small">
-                                <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
-                                    <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="combinar" checked>
-                                    <span><strong>Combinar sin duplicados</strong> (conserva los registros ya existentes y agrega los del CCG)</span>
-                                </label>
-                                <label class="d-flex align-items-center gap-2" style="cursor:pointer;">
-                                    <input class="form-check-input mt-0" type="radio" name="ccgModoEscritura" value="reemplazar">
-                                    <span><strong>Reemplazar Mensajería</strong> (sobrescribe solo las 5 bandejas de Mensajería del perfil destino)</span>
-                                </label>
-                            </div>
-                        </div>
-                    </div>`,
-                showCancelButton: true,
-                confirmButtonText: '<i class="fas fa-cloud-upload-alt me-1"></i>Copiar Mensajería a Firebase',
-                cancelButtonText: 'Cancelar',
-                preConfirm: () => {
-                    const perfilDestinoId = (document.getElementById('ccg-perfil-destino') && document.getElementById('ccg-perfil-destino').value) || '';
-                    const modoEscritura = (document.querySelector('input[name="ccgModoEscritura"]:checked') || {}).value || 'combinar';
-                    if (!perfilDestinoId) {
-                        Swal.showValidationMessage('Selecciona un perfil destino.');
-                        return false;
-                    }
-                    if (!vistaPrevia || vistaPrevia.total === 0) {
-                        Swal.showValidationMessage('No se encontraron registros de Mensajería para copiar desde el CCG.');
-                        return false;
-                    }
-                    return { perfilDestinoId, modoEscritura };
-                }
-            });
-
-            if (!res.isConfirmed || !res.value) return;
-
-            $('#loadingMessage h4').text('Por favor espera un momento...');
-            $('#loadingMessage p').text('');
-            $('#overlay').css('display', 'flex');
-
-            try {
-                const { perfilDestinoId, modoEscritura } = res.value;
-                const migMens = await window.PB_GE_FB.migrarMensajeriaCCG({
-                    perfilDestinoId,
-                    datosMensajeria: vistaPrevia.datos,
-                    modoEscritura
-                });
-                await window.PB_PERFILES.sincronizarDesdeServidor();
-                window.PB_PERFILES.seleccionarActivo(perfilDestinoId);
-                await PB_DB.cerrar();
-                await Promise.all([
-                    PB_DB.guardarCache('principal_meta', null),
-                    PB_DB.guardarCache('sugerencias', null),
-                    PB_DB.guardarCache('carnets', null),
-                    PB_DB.guardarCache('permisos', null),
-                    PB_DB.guardarCache('examenes', null),
-                    PB_DB.guardarCache('encuestas', null)
-                ]).catch(() => {});
-
-                if (window.PB_GE_FB && typeof window.PB_GE_FB.sincronizarMensajeriaDeltaSmart === 'function') {
-                    try {
-                        const perfilObj = window.PB_PERFILES.obtenerActivo();
-                        const syncMens = await window.PB_GE_FB.sincronizarMensajeriaDeltaSmart(perfilObj, { forzarTodos: true });
-                        if (syncMens && syncMens.ok && syncMens.datos) {
-                            const guardarOps = [];
-                            ['sugerencias', 'carnets', 'permisos', 'examenes', 'encuestas'].forEach((b) => {
-                                if (Array.isArray(syncMens.datos[b])) {
-                                    guardarOps.push(PB_DB.guardarCache(b, {
-                                        datos: syncMens.datos[b],
-                                        version: Number((syncMens.bucketVersions && syncMens.bucketVersions[b]) || 0),
-                                        updatedAt: Date.now()
-                                    }));
-                                }
-                            });
-                            await Promise.all(guardarOps);
-                        }
-                    } catch (eSync) {}
-                }
-
-                $('#overlay').hide();
-                await activarPerfilYRecargar(false);
-                await cargarVistaDesdeIndexedDB();
-                notificarIframeActualizado();
-
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Mensajería migrada',
-                    text: `Se copiaron ${Number((migMens && migMens.totalCopiados) || 0)} registro(s) de Mensajería del CCG a Firebase sin modificar el CCG original.`,
-                    confirmButtonText: 'Entendido'
-                });
-            } catch (err) {
-                $('#overlay').hide();
-                Swal.fire({
-                    icon: 'error',
-                    title: 'Error durante la copia',
-                    text: err.message || 'No se pudo copiar la Mensajería del CCG.'
-                });
-            }
-        }
-
         function configurarEventos() {
             window.addEventListener('online', actualizarEstadoConexion);
             window.addEventListener('offline', actualizarEstadoConexion);
@@ -1482,11 +1307,9 @@
             const btnPrimero = document.getElementById('btn-crear-primer-perfil');
             const btnGestionar = document.getElementById('btn-gestionar-perfiles');
             const btnExcel = document.getElementById('btn-importar-excel');
-            const btnMigrarCcg = document.getElementById('btn-migrar-ccg');
             if (btnNuevo) btnNuevo.addEventListener('click', () => abrirModalFormularioPerfil(null));
             if (btnPrimero) btnPrimero.addEventListener('click', () => abrirModalFormularioPerfil(null));
             if (btnGestionar) btnGestionar.addEventListener('click', () => abrirModalGestionarPerfiles());
-            if (btnMigrarCcg) btnMigrarCcg.addEventListener('click', () => abrirModalMigrarCCG());
             if (btnExcel) btnExcel.addEventListener('click', () => {
                 if (window.PB_IMPORTAR) {
                     window.PB_IMPORTAR.abrirModalImportarExcel(async () => {

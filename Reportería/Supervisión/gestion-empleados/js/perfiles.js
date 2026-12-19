@@ -65,12 +65,19 @@
         };
     }
 
+    const EMAIL_ADMIN_ELIMINACION_EXCLUSIVA = 'jromero@grupomacdel.com';
+
     function esAdmin() {
         return Boolean(obtenerUsuarioActual().esAdmin);
     }
 
     function esCapitalHumano() {
         return Boolean(obtenerUsuarioActual().esCapitalHumano);
+    }
+
+    function puedeEliminarPermisosYBuzon() {
+        const u = obtenerUsuarioActual();
+        return Boolean(u && u.esAdmin && normalizarTexto(u.email).toLowerCase() === EMAIL_ADMIN_ELIMINACION_EXCLUSIVA);
     }
 
     function obtenerScriptUrl() {
@@ -520,6 +527,7 @@
         obtenerUsuarioActual,
         esAdmin,
         esCapitalHumano,
+        puedeEliminarPermisosYBuzon,
         esPerfilComodines,
         perfilPermiteComodinesExternos,
         obtenerPerfilComodines,

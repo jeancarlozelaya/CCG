@@ -93,6 +93,34 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
             return typeof obtenerPerfilActivoSeguro === 'function' ? obtenerPerfilActivoSeguro() : null;
         }
 
+        function _puedeEliminarPermisos() {
+            try {
+                if (window.PB_PERFILES && typeof window.PB_PERFILES.puedeEliminarPermisosYBuzon === 'function') {
+                    return window.PB_PERFILES.puedeEliminarPermisosYBuzon();
+                }
+                const auth = (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH)
+                    ? window.parent.SUPERVISION_AUTH
+                    : window.SUPERVISION_AUTH;
+                const ses = auth && typeof auth.getSession === 'function' ? auth.getSession() : null;
+                return Boolean(ses && ses.role === 'admin' && String(ses.email || '').trim().toLowerCase() === 'jromero@grupomacdel.com');
+            } catch (e) {
+                return false;
+            }
+        }
+
+        async function _guardarBucketVersionsPermisos(perfilId, bucketVersions) {
+            if (!perfilId || !bucketVersions) return;
+            try {
+                const metaCache = await PB_DB.obtenerCache('principal_meta');
+                const meta = (metaCache && metaCache.datos) ? metaCache.datos : {};
+                const prev = (meta.perfilId === perfilId && meta.bucketVersions) ? meta.bucketVersions : {};
+                await PB_DB.guardarCache('principal_meta', Object.assign({}, meta, {
+                    perfilId,
+                    bucketVersions: Object.assign({}, prev, bucketVersions)
+                }));
+            } catch (e) {}
+        }
+
         async function _cargarBucketMensajeriaGE(bucket, forzarRed, cacheLocal) {
             const geFb = _obtenerGeFb();
             const perfil = _obtenerPerfilActivoGE();
@@ -321,6 +349,12 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                        </div>`
                     : '';
 
+                const botonEliminar = _puedeEliminarPermisos()
+                    ? `<button type="button" class="btn btn-outline-danger btn-sm" onclick="eliminarPermiso('${codigoEscapado}')" title="Eliminar solicitud de permiso" style="border-radius: 30px; padding: 5px 12px; font-weight: 600; font-size: 0.7rem; margin-left: 6px;">
+                           <i class="fas fa-trash-alt me-1"></i>Eliminar
+                       </button>`
+                    : '';
+
                 html += `
                     <div class="permiso-card-modern">
                         <div class="card-header-modern">
@@ -337,6 +371,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                                 </span>
                                 ${badgePendSync}
                                 ${botonPDF}
+                                ${botonEliminar}
                             </div>
                             ${(typeof isAdminMode !== 'function' || isAdminMode()) ? `<div class="permiso-acciones">
                                 <span class="permiso-acciones-label">Cambiar estado a:</span>
@@ -487,6 +522,79 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                            ${esRechazo ? `<p class="small text-muted mt-2 mb-0"><strong>Motivo:</strong> ${escaparHtml(motivoRechazo)}</p>` : ''}`,
                     timer: 2200
                 });
+            });
+        }
+
+        // ==================== ELIMINACIÓN EXCLUSIVA (jromero@grupomacdel.com) ====================
+        async function eliminarPermiso(codigo) {
+            if (!_puedeEliminarPermisos()) return;
+            const codNorm = String(codigo || '').trim().toUpperCase();
+            if (!codNorm) return;
+
+            const solicitud = solicitudesPermisos.find(p => String(p.codigo || '').trim().toUpperCase() === codNorm);
+            const nombreColaborador = (solicitud && (solicitud.colaborador || solicitud.nombre)) || 'el colaborador';
+
+            const conf = await Swal.fire({
+                title: '¿Eliminar solicitud de permiso?',
+                html: `<p class="mb-1">Se eliminará permanentemente la solicitud <strong>#${escaparHtml(codNorm)}</strong> de <strong>${escaparHtml(nombreColaborador)}</strong>.</p>
+                       <p class="small text-muted mb-0">Esta acción no se puede deshacer.</p>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                confirmButtonText: '<i class="fas fa-trash-alt me-1"></i>Sí, eliminar',
+                cancelButtonText: 'Cancelar'
+            });
+            if (!conf.isConfirmed) return;
+
+            let eliminadoOnline = false;
+            if (navigator.onLine) {
+                try {
+                    const geFb = _obtenerGeFb();
+                    const perfil = _obtenerPerfilActivoGE();
+                    if (!geFb || !perfil || !perfil.id || typeof geFb.eliminarPermisoFirestore !== 'function') {
+                        throw new Error('Firebase no disponible');
+                    }
+                    const resFb = await geFb.eliminarPermisoFirestore(perfil, codNorm);
+                    if (resFb && resFb.bucketVersions) {
+                        await _guardarBucketVersionsPermisos(perfil.id, resFb.bucketVersions);
+                    }
+                    eliminadoOnline = true;
+                } catch (err) {
+                    const msg = (err && err.message) || '';
+                    if (/Solo el administrador principal|permission|denied/i.test(msg)) {
+                        Swal.fire('Sin permiso', msg || 'No tienes permiso para eliminar esta solicitud.', 'error');
+                        return;
+                    }
+                    console.warn('Fallo eliminación inmediata de permiso en Firebase, encolando offline:', err);
+                }
+            }
+
+            if (!eliminadoOnline) {
+                await PB_DB.agregarPendiente({
+                    envioId: typeof generarEnvioId === 'function' ? generarEnvioId('perm_del') : ('env_perm_del_' + Date.now()),
+                    autorNombre: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().nombre : ''),
+                    autorFoto: (typeof obtenerUsuarioActualSup === 'function' ? obtenerUsuarioActualSup().foto : ''),
+                    titulo: `Eliminar Permiso #${codNorm}`,
+                    detalle: nombreColaborador,
+                    destino: 'permisos',
+                    accion: 'eliminar_permiso',
+                    payload: { codigo: codNorm }
+                });
+            }
+
+            solicitudesPermisos = solicitudesPermisos.filter(p => String(p.codigo || '').trim().toUpperCase() !== codNorm);
+            await PB_DB.guardarCache('permisos', solicitudesPermisos);
+            PB_DB.notificarCambio('permisos_actualizado');
+            actualizarContadoresPermisos();
+            filtrarYMostrarPermisos();
+
+            Swal.fire({
+                toast: true,
+                position: 'top-end',
+                icon: eliminadoOnline ? 'success' : 'info',
+                title: eliminadoOnline ? 'Solicitud de permiso eliminada' : 'Eliminación guardada (pendiente de sincronizar)',
+                showConfirmButton: false,
+                timer: 2200
             });
         }
 

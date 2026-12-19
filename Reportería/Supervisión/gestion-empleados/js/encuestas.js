@@ -36,14 +36,26 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
 
         function _esAdminEncuestas() {
             try {
-                if (window.PB_PERFILES && typeof window.PB_PERFILES.esAdmin === 'function') {
-                    return window.PB_PERFILES.esAdmin();
+                if (window.PB_PERFILES) {
+                    if (typeof window.PB_PERFILES.esAdmin === 'function' && window.PB_PERFILES.esAdmin()) {
+                        return true;
+                    }
+                    if (typeof window.PB_PERFILES.esCapitalHumano === 'function' && window.PB_PERFILES.esCapitalHumano()) {
+                        return true;
+                    }
                 }
-                if (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH && typeof window.parent.SUPERVISION_AUTH.isAdmin === 'function') {
-                    return window.parent.SUPERVISION_AUTH.isAdmin();
-                }
-                if (window.SUPERVISION_AUTH && typeof window.SUPERVISION_AUTH.isAdmin === 'function') {
-                    return window.SUPERVISION_AUTH.isAdmin();
+                const auth = (window.parent && window.parent !== window && window.parent.SUPERVISION_AUTH)
+                    ? window.parent.SUPERVISION_AUTH
+                    : window.SUPERVISION_AUTH;
+                if (auth) {
+                    if (typeof auth.isAdmin === 'function' && auth.isAdmin()) return true;
+                    if (typeof auth.isCapitalHumano === 'function' && auth.isCapitalHumano()) return true;
+                    if (typeof auth.getSession === 'function') {
+                        const ses = auth.getSession();
+                        if (ses && (ses.role === 'admin' || ses.role === 'capital_humano' || ses.isCapitalHumano)) {
+                            return true;
+                        }
+                    }
                 }
             } catch (e) {}
             return false;
@@ -81,7 +93,7 @@ function _pbObtenerUrlPerfilAccion(accion, extraParams = '') {
                         <div class="card-body text-center py-5">
                             <i class="fas fa-lock text-danger mb-3" style="font-size: 3rem;"></i>
                             <h4 class="fw-bold mb-2">Acceso restringido</h4>
-                            <p class="text-muted mb-0">Solo los administradores tienen permiso para ver el Registro de Encuestas.</p>
+                            <p class="text-muted mb-0">Solo los administradores y Capital Humano tienen permiso para ver el Registro de Encuestas.</p>
                         </div>
                     </div>`);
                 return;
